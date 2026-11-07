@@ -1,0 +1,378 @@
+# Clicky for Windows: the complete guide
+
+Clicky is an AI companion that sits next to your cursor. You hold a key and ask about what's on your screen; Clicky looks
+at your monitors, answers out loud, flies its blue cursor to what it's talking about, draws on the screen as it explains,
+and can walk you through a task one step at a time.
+
+This Windows app is built on **Farza's original Clicky for Mac** ([github.com/farzaa/clicky](https://github.com/farzaa/clicky),
+MIT). The idea, the blue-cursor companion, the voice prompt it started from and the pointing format all come from his work.
+This project ports it to Windows and adds walkthroughs, drawing, tools and local speech. It's an independent community
+project, not affiliated with Farza's team or their official app, [HeyClicky](https://www.heyclicky.com/).
+
+**Contents**
+
+1. [Requirements](#1-requirements)
+2. [Install and first run](#2-install-and-first-run)
+3. [Using Clicky](#3-using-clicky)
+4. [What Clicky can show you](#4-what-clicky-can-show-you)
+5. [Guided walkthroughs](#5-guided-walkthroughs)
+6. [Tools: memory, clipboard, cards, links, web, background jobs](#6-tools)
+7. [Settings](#7-settings)
+8. [Privacy and safety](#8-privacy-and-safety)
+9. [Files Clicky keeps](#9-files-clicky-keeps)
+10. [Troubleshooting](#10-troubleshooting)
+11. [How it works inside](#11-how-it-works-inside)
+12. [Building, testing and contributing](#12-building-testing-and-contributing)
+
+---
+
+## 1. Requirements
+
+- **Windows 10 version 2004 (build 19041) or later, or Windows 11**, 64-bit (x64).
+- **A microphone.**
+- **One AI backend** (Clicky has no AI of its own and stores no API keys for it):
+  - **Claude Code CLI** (recommended): install [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and run
+    `claude` once to log in. Clicky uses that login.
+  - **Codex CLI**: install Codex and log in. It works the same way but is slower to start answering.
+  - **Cloudflare Worker**: the [`worker/`](../worker/) from this repo, deployed with your own Anthropic key. Use it if you
+    don't want a CLI on this PC.
+- **To build from source:** the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
+- **Disk space:** about 1 GB for the speech models, downloaded on first run.
+
+A GPU isn't needed. Speech runs on the CPU (Whisper can use a Vulkan GPU if there is one).
+
+## 2. Install and first run
+
+### Build and start
+
+```powershell
+git clone https://github.com/ahmadifzal21/clicky-windows.git
+cd clicky-windows\windows
+dotnet build Clicky.Windows.sln -c Release
+.\Clicky.Windows\bin\Release\net8.0-windows10.0.19041.0\Clicky.exe
+```
+
+### A portable build
+
+```powershell
+cd windows\Clicky.Windows
+dotnet publish -c Release
+```
+
+The output in `bin\Release\net8.0-windows10.0.19041.0\win-x64\publish\` is a self-contained `Clicky.exe` (no .NET install
+needed) plus two folders that must stay next to it: `runtimes\` (the speech engine's native libraries) and `voices\` (the
+Kokoro voices). Copy the whole folder.
+
+### What happens the first time
+
+1. Clicky appears as an icon in the **system tray** (it has no main window). If you don't see it, open the tray's overflow
+   arrow `^`; you can drag the icon onto the taskbar to keep it visible.
+2. It creates its settings file, `%APPDATA%\Clicky\clicky.config.json`, with the defaults.
+3. It downloads the speech models into `%LOCALAPPDATA%\Clicky\models`. Progress shows in the panel (left-click the tray
+   icon). Until the voice is ready, replies use the built-in Windows voice.
+4. Windows may ask for microphone access. If Clicky only ever hears silence, check **Settings > Privacy & security >
+   Microphone > Let desktop apps access your microphone**.
+
+Only one Clicky runs at a time; starting it again does nothing.
+
+## 3. Using Clicky
+
+### Ask with your voice
+
+| Gesture | What happens |
+|---|---|
+| **Hold `Ctrl + Alt`, speak, let go** | Clicky takes a screenshot of every monitor when you press, transcribes while you talk, and answers when you let go. |
+| **Double-tap `Ctrl + Alt`** | Hands-free: keep talking without holding the keys (up to 60 seconds). Press the shortcut once more to send. |
+| **A quick tap** | Ignored, so brushing the keys doesn't start a turn. |
+| **Press again while Clicky is talking** | Stops the current answer and starts listening to you. |
+
+The shortcut can be changed (see [Settings](#7-settings)), for example to `ctrl+shift+space` or `win+alt+f12`.
+
+### Ask by typing
+
+Right-click the tray icon and choose **Ask about my screen (typed)**. Typed answers appear as text next to the cursor, each
+line shown long enough to read, without speech.
+
+### Point while you ask ("what's this?")
+
+While you hold the talk key, move the mouse over or around what you mean: circle a chart, underline a sentence, scribble
+over a button. Clicky draws a highlighter trail as you move. When you let go, it knows the shape you drew and where, the
+trail is painted into the screenshot it sends, and the text under it is read (password boxes are always skipped). So "what
+does this mean?" while circling a word just works.
+
+### The tray menu and the panel
+
+**Left-click** the tray icon for the panel:
+
+- **Status**: Ready, listening, thinking, or downloading models.
+- **Show Clicky**: keep the blue cursor on screen all the time, or only while it's answering.
+- **Start with Windows**: open Clicky in the tray when you sign in.
+- **AI backends**: which backend answers (**Answer**), which handles point-only requests (**Pointing**), and the
+  **Fallback** tried once if the first fails: Claude, Codex, Worker, or None.
+- **Open config file**, **Open memory file**.
+- **Background jobs**: the jobs list, **Open jobs folder**, **Stop running jobs**.
+- **Quit Clicky**.
+
+**Right-click** for the menu: Open config file, Ask about my screen (typed), Test pointing, Speak test line, Save debug
+screenshots, Quit Clicky.
+
+### What goes with each question
+
+Besides your words and the screenshots, every question carries a short line of context: the time, the app in front and its
+window title, whether you spoke or typed, and the walkthrough step. If Chrome or Edge is in front, the page's address, title
+and visible text are read too (it can be turned off, see `readBrowserPage`). Your saved memory and your background jobs'
+status go along as well. That's why Clicky can say "in VS Code, press Ctrl+K then Ctrl+T" rather than guessing which app
+you mean.
+
+## 4. What Clicky can show you
+
+Clicky doesn't just talk. Each answer is a short script of spoken lines, and each line can bring drawings with it. They
+appear while that line is being spoken, so the drawing follows the words like someone sketching as they explain.
+
+| Mark | Looks like | Used for |
+|---|---|---|
+| **Cursor flight** | The blue cursor flies to a spot with a small label | "This one here" |
+| **Ring** | A hand-drawn circle | An icon, a button, a small area |
+| **Box** | A rounded rectangle | A panel, a field, a group of controls |
+| **Underline** | A line under text | A word, a menu item, a sentence |
+| **Highlight** | A translucent marker stroke | A passage of text |
+| **Arrow** | A curved arrow | From one thing to another, or "drag from here to there" |
+| **Trace** | A freehand path | The route through a diagram, a shape to follow |
+| **Label** | A small text tag | Naming something on screen |
+| **Scroll hint** | An animated chevron | "Scroll down here" |
+| **Card** | A small panel with a title, short text, bold and bullets | A shortcut, a definition, a formula |
+| **3D figure** | A lit, optionally spinning 3D scene (boxes, spheres, cylinders, cones, arrows) | Shapes and how things fit together: gears, molecules, a box in perspective |
+
+Drawings work on every monitor and at any display scaling. They disappear once the screen changes under them (you click,
+switch apps, or move the window), so they never point at something that's no longer there. Clicky's own drawings are
+excluded from its screenshots, so it never confuses them with your apps.
+
+## 5. Guided walkthroughs
+
+Ask how to do something that takes several steps ("export this as a PDF", "turn on dark mode", "bookmark this page") and
+Clicky guides you **one step at a time**, the way a friend next to you would:
+
+1. It looks at your screen and tells you only the **next step you can do right now**.
+2. If that step is a click, it puts a **ring on the exact button**. The ring is snapped to the real control on screen, so it
+   fits the button even when the AI's guess was a few pixels off.
+3. **You do the step.** Clicky notices:
+   - **you clicked the ringed button** (or rested the mouse on it, when the step is "hover over this");
+   - **you did something else that changed the screen**, like scrolling, choosing from a dropdown or typing in a box, when
+     the step had no button to ring;
+   - **a page it opened is now in front**: a Windows Settings page, or a web page you opened from its card.
+4. It **waits for the screen to settle** (menus finish opening, dialogs appear), takes a fresh screenshot, and gives the
+   next step. No need to ask again.
+5. When the task is done, it says so. If what you asked for is already set ("dark mode is already on"), it tells you and
+   rings where that shows.
+
+Some rules make it behave sensibly:
+
+- It never describes steps it can't see yet. Every step comes from the screen as it really is.
+- If you click somewhere else, it stops guiding and asks what you'd like to do.
+- If a dialog asks to **replace, overwrite or delete** something, it tells you what would be lost and points you to the
+  choice that keeps it, unless you said to replace it.
+- A walkthrough ends after 15 steps, after 10 minutes without a step, or when you switch to another app.
+- Pressing the talk key at any point asks a new question and ends the walkthrough.
+
+On a typical PC with Claude, the next step is spoken about 4 to 5 seconds after your click, including the wait for the
+screen to settle.
+
+## 6. Tools
+
+Clicky can do a few things for you, not only explain. Anything with a lasting effect needs your **own click** whenever text
+from a web page, a search or your screen could have suggested it (see [Privacy and safety](#8-privacy-and-safety)).
+
+### Memory
+
+Say "remember that I use the Dvorak layout" or "remember my project is called Atlas". Clicky keeps one fact per line in a
+plain text file, `memory.md`, next to its settings file, and reads it with every question. "Forget that…" removes a fact.
+Open the file from the panel (**Open memory file**) to read or edit it yourself.
+
+### Clipboard and result cards
+
+- Ask it to **copy** something ("copy that command for me") and it goes straight to your clipboard.
+- Longer results (a checklist, a summary, a snippet) appear on a **result card**: a small window that stays put, never steals
+  focus, and has Copy and Close buttons.
+
+### Opening Settings pages and web links
+
+- **Windows Settings pages** (Bluetooth, Display, Colors, and so on) open immediately, and the walkthrough continues from
+  the page that opened.
+- **Web links** appear on a card first. The link opens in your browser only when you click **Open**, and the walkthrough
+  continues once the page is in front.
+- Only `https`, `http` and `ms-settings` links can be opened. Nothing else can start a program or open a file.
+
+### Web search and page reading
+
+- With Claude, Clicky can **search the web** when your question needs fresh facts (prices, versions, news). With Codex it
+  uses Codex's own search. Fetching arbitrary web pages is deliberately not allowed.
+- When Chrome or Edge is in front, the **visible text of the page** goes with your question, so "summarize this article" or
+  "what does this error mean?" works without copying anything.
+
+### Background jobs
+
+For bigger tasks ("write a script that renames these photos by date", "draft a reply to this and save it"), Clicky can start
+a **background job**: a separate Claude Code (or Codex) agent that works for minutes while you carry on.
+
+- It **asks first**, and the job starts only when you click **Start** on its card.
+- Each job works inside its own folder, `%USERPROFILE%\Clicky Jobs\<job>`. A Claude job can read, edit and write files
+  there and search the web; it can't run commands or read files elsewhere. A Codex job runs in Codex's `workspace-write`
+  sandbox: it can run commands, but can only write inside its folder.
+- Clicky tells you when a job needs you or has finished, and shows its result on a card.
+- The panel lists jobs and has **Open jobs folder** and **Stop running jobs**.
+
+## 7. Settings
+
+Most settings are in the panel. Everything else is in `%APPDATA%\Clicky\clicky.config.json` (tray menu > **Open config
+file**). Edit it with Clicky closed, or restart Clicky afterwards.
+
+```json
+{
+  "jobRouting": { "answer": "claude-code-cli", "pointing": "claude-code-cli", "fallback": "codex-cli" },
+  "pushToTalkShortcut": "ctrl+alt",
+  "isClickyCursorAlwaysVisible": true,
+  "startWithWindows": false,
+  "readBrowserPage": true,
+  "saveTurns": false,
+  "claudeCodeCli": { "executablePath": "claude", "model": "sonnet", "effort": "low", "keepSessionAlive": true, "webTools": true },
+  "codexCli": { "executablePath": "codex", "model": null, "reasoningEffort": "low", "webSearch": true },
+  "cloudflareWorker": { "workerBaseUrl": "", "model": "claude-sonnet-5-5" },
+  "voice": { "speechToText": "foundry-local", "whisperModel": "base.en", "textToSpeech": "kokoro-local", "kokoroVoice": "af_heart" },
+  "agents": { "backend": "claude-code-cli", "model": null, "jobsFolder": "%USERPROFILE%\\Clicky Jobs" }
+}
+```
+
+| Setting | What it does |
+|---|---|
+| `jobRouting.answer` / `.pointing` / `.fallback` | Which backend answers questions, which handles point-only requests, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `cloudflare-worker` (fallback can be `null`). |
+| `pushToTalkShortcut` | The talk key, e.g. `ctrl+alt`, `ctrl+shift+space`, `win+alt+f12`. |
+| `isClickyCursorAlwaysVisible` | Keep the blue cursor on screen ("Show Clicky"). |
+| `startWithWindows` | Start Clicky when you sign in. |
+| `readBrowserPage` | Send the visible text of the Chrome or Edge page with each question. |
+| `saveTurns` | Developer option: save each turn's screenshots, request and reply to `%LOCALAPPDATA%\Clicky\turns` (for the bench). Off by default. |
+| `claudeCodeCli.model` | `sonnet` (default), `haiku` (faster, often points just as well) or `opus`. |
+| `claudeCodeCli.effort` | How long Claude thinks: `low` (default, fastest), `medium`, `high`. |
+| `claudeCodeCli.keepSessionAlive` | Keep one Claude process across questions, so follow-ups start faster and Claude remembers earlier screens. |
+| `claudeCodeCli.webTools` | Allow Claude to search the web. |
+| `codexCli.reasoningEffort` / `webSearch` | The same two for Codex. |
+| `cloudflareWorker.workerBaseUrl` | Your deployed Worker's URL, when using the Worker backend. |
+| `voice.speechToText` | `foundry-local` (default: Foundry Local's streaming speech model, with Whisper as fallback), `whisper-local`, or `assembly-ai` (needs `voice.assemblyAiApiKey`). |
+| `voice.whisperModel` | `base.en` (about 140 MB) or `small.en` (about 470 MB, more accurate). |
+| `voice.textToSpeech` | `kokoro-local` (default, on your PC) or `eleven-labs` (needs `voice.elevenLabsApiKey` and `voice.elevenLabsVoiceId`). |
+| `voice.kokoroVoice` | The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
+| `agents.backend` / `model` / `jobsFolder` | Which CLI runs background jobs, its model, and where job folders go. |
+
+## 8. Privacy and safety
+
+**What leaves your PC.** Your screenshots, your words, and the context line (app, window title, page text when a browser is
+in front, your memory file) go to the AI backend you chose: Anthropic through Claude Code, OpenAI through Codex, or your own
+Worker. Speech-to-text and text-to-speech stay on your PC unless you switch them to AssemblyAI or ElevenLabs.
+
+**What Clicky can and can't do on its own.**
+
+- It can't run programs, run commands, or open files. The only links it can open are `https`, `http` and `ms-settings`.
+- Web links and background jobs always wait for your click on a card.
+- When text Clicky didn't get from you (a browser page, web search results, or text read from under your highlight)
+  reached the AI, side effects need your click on a card, both in that answer and for a while after it: copying, starting or
+  messaging jobs. Remembering and forgetting are refused during that time. This stops a web page from talking Clicky into
+  doing things for it.
+- Background jobs are confined to their own folder (Claude jobs have no shell; Codex jobs use Codex's sandbox).
+
+**What stays visible only to you.** Clicky's cursor, drawings and panel are excluded from screenshots and screen sharing.
+Text read from under your highlight is never written to the log, and password boxes are never read.
+
+**Logs.** `%LOCALAPPDATA%\Clicky\logs` (one file per day, the last 7 kept) contains what you said and what Clicky answered.
+Read a log before sharing it.
+
+## 9. Files Clicky keeps
+
+| Path | What |
+|---|---|
+| `%APPDATA%\Clicky\clicky.config.json` | Settings. A `clicky.config.json` next to `Clicky.exe` takes precedence (handy for a portable copy). |
+| `%APPDATA%\Clicky\memory.md` | What you asked Clicky to remember (next to the config file in use). |
+| `%LOCALAPPDATA%\Clicky\models` | Speech models (Foundry Local, Whisper, Kokoro). Delete to re-download. |
+| `%LOCALAPPDATA%\Clicky\logs` | Daily logs, 7 days. |
+| `%LOCALAPPDATA%\Clicky\turns` | Saved turns, only if `saveTurns` is on. |
+| `%USERPROFILE%\Clicky Jobs` | One folder per background job. |
+
+## 10. Troubleshooting
+
+| Problem | What to check |
+|---|---|
+| Nothing happens when I hold the keys | Is Clicky in the tray? Is another app using `Ctrl + Alt`? Try another `pushToTalkShortcut`. Apps running as administrator don't pass keys to a normal app; run Clicky as administrator too if you need it there. |
+| It hears only silence | Windows microphone privacy setting (see [first run](#what-happens-the-first-time)) and the default input device in Sound settings. |
+| "Claude Code was not found" | Install Claude Code, or set `claudeCodeCli.executablePath` to the full path of `claude.exe` / `claude.cmd`. |
+| "Claude Code is not logged in" | Run `claude` in a terminal and log in, then ask again. |
+| Answers are slow | Use Claude rather than Codex for **Answer** (Codex takes about 6 to 8 s before its first word, Claude about 2). Keep `effort` at `low`; try `model: "haiku"`. |
+| The voice sounds robotic | The Kokoro voice is still downloading; the Windows voice fills in until then. |
+| The ring is in the wrong place | Use **Test pointing** in the tray menu to check pointing on each monitor, and **Save debug screenshots** to see what Clicky saw. |
+| A walkthrough step didn't move on | It moves on after a click on the ring, or after a click or scroll that visibly changes the screen. Typing alone doesn't count; ask "next?" by voice. |
+
+When reporting a problem, the day's log in `%LOCALAPPDATA%\Clicky\logs` shows each turn's timings and the raw reply.
+
+## 11. How it works inside
+
+```
+Hold Ctrl+Alt ──► capture every monitor (Windows Graphics Capture) ──► start the AI process early
+      │
+   speak ──► live speech-to-text (Foundry Local / Whisper, on your PC)
+      │
+Let go ──► question + screenshots + [context] ──► Claude Code / Codex / Worker
+                                                        │ streams a reply script
+                                                        ▼
+            ┌───────────── reply script (read as data, never run) ─────────────┐
+            │ say("open the File menu.")   ring(...)   click(18, 52, 44, 76, …) │
+            └──────────────────────────────────────────────────────────────────┘
+                     │ each line spoken by Kokoro (on your PC); its marks drawn as it's spoken
+                     ▼
+     overlay on each monitor (excluded from capture) ──► ring armed on the real control (UI Automation)
+                     │
+        your click / scroll / page opening ──► wait for the screen to settle ──► next step
+```
+
+**Main parts** (all in `windows/Clicky.Windows/`):
+
+| Folder | Role |
+|---|---|
+| `App.xaml.cs` | Start-up and wiring: single instance, tray, overlays, hooks, backends. |
+| `Companion/` | The turn loop (`TypedScreenQuestionRunner`), the reply-script reader and pacer (`ReplyProgramReader`, `ReplyPlayback`), walkthroughs (`GuidedWalkthrough`), highlight gestures, memory, actions, conversation history, and the system prompt (`Prompts/companion.md`). |
+| `AI/` | The backends: `claude -p` in stream-json mode with one session kept across turns, `codex exec`, the Worker; the router with fallback. |
+| `Overlay/` | The per-monitor transparent overlay, the blue cursor, the drawing layer, cards, 3D figures and result-card windows. |
+| `Input/` | Low-level keyboard hook (push-to-talk gestures) and mouse hook (walkthrough clicks, highlight trail), installed only while needed. |
+| `ScreenCapture/` | Multi-monitor capture (WGC with a GDI fallback) and the screen-settle waiter. |
+| `Automation/` | UI Automation: snapping rings to real controls, reading the browser page, reading text under a highlight. |
+| `Voice/` | Microphone, speech-to-text (Foundry Local, Whisper, AssemblyAI) and text-to-speech (Kokoro, ElevenLabs). |
+| `Agents/` | Background jobs. |
+| `Tray/`, `Configuration/`, `Display/`, `Logging/` | Tray icon and panel, settings, monitor and DPI handling, daily logs. |
+
+**The reply script.** The AI answers with a fenced block of calls such as `say("…")`, `ring(x, y, r)`,
+`click(x1, y1, x2, y2, "label")`, `card(…)`, `remember(…)`, `seen("…")`. Clicky reads it with its own small tokenizer that
+only understands strings, numbers and lists. It never runs it as code, and unknown calls are ignored. Coordinates are in
+screenshot pixels and are mapped to each monitor's physical pixels, whatever its scaling. Plain text and the original
+`[POINT:x,y:label]` tags from the Mac app still work.
+
+**Speed.** The AI process starts while you're still talking. Claude keeps one session across questions, so a follow-up
+step doesn't pay start-up time and the prompt stays cached. The first spoken line plays as soon as it has arrived, before
+the rest of the reply. Long sessions are restarted from a short text history to stay fast.
+
+## 12. Building, testing and contributing
+
+```powershell
+cd windows
+dotnet build Clicky.Windows.sln
+dotnet test Clicky.Windows.Tests        # about 500 tests: parsing, pacing, drawing, walkthroughs, sessions, tools
+```
+
+- **Drawing preview:** set `CLICKY_DRAWING_PREVIEW=C:\path\preview.png` and run the tests to render every mark kind to a
+  PNG.
+- **Pointing and speed bench:** set `CLICKY_BENCH=1` to run the opt-in bench over `windows/bench/cases`. It asks each
+  backend and model to find known controls and reports hits and timings to `windows/bench/results/`. Real cases can be
+  captured with `saveTurns`.
+- **Architecture notes for coding agents:** [AGENTS.md](../AGENTS.md) and [windows/PORTING-PLAN.md](../windows/PORTING-PLAN.md).
+
+Pull requests are welcome. Please keep the safety rules in [section 8](#8-privacy-and-safety) intact.
+
+---
+
+Clicky was created by [Farza](https://github.com/farzaa); the original Mac app lives at
+[github.com/farzaa/clicky](https://github.com/farzaa/clicky). This Windows version is MIT licensed, like the original.

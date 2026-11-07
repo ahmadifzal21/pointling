@@ -1,228 +1,92 @@
-## Get HeyClicky for Mac and Windows
+# Clicky for Windows
 
-The official app is **[HeyClicky](https://www.heyclicky.com/)**, an AI buddy for Mac and Windows, made by me and the team.
+An AI companion that lives next to your cursor. Hold a key, ask about what's on your screen, and Clicky answers out loud,
+flies its cursor to the right button, draws on your screen, and walks you through a task one click at a time.
 
-- **Mac:** [download HeyClicky for Mac](https://www.heyclicky.com/for-mac) (macOS 14.2 or later)
-- **Windows:** [download HeyClicky for Windows](https://www.heyclicky.com/for-windows) (Windows 10 and 11)
+> **Credit.** Clicky was created by **Farza** ([@farzaa](https://github.com/farzaa)), who open-sourced the original
+> macOS app under the MIT license: **[github.com/farzaa/clicky](https://github.com/farzaa/clicky)**. This repository
+> started from his code. The Windows app in `windows/` is a port and extension of it; the Mac app in `leanring-buddy/` and
+> the Cloudflare Worker in `worker/` are his original work. Thank you, Farza.
+>
+> This is an independent community project. It is not affiliated with or endorsed by Farza or his team, and it is not
+> **[HeyClicky](https://www.heyclicky.com/)**, their official app for Mac and Windows.
 
-Those are the only official downloads. Other Windows apps built from this repo are community ports, not made by us.
+![Clicky, the original Mac app](clicky-demo.gif)
 
----
+*The original Mac app, from Farza's repository.*
 
-Update: April 27, 2026.
+## What's in this repo
 
-Hi there! I'm Farza, the guy that made Clicky.
+| Folder | What it is | Status |
+|---|---|---|
+| [`windows/`](windows/) | **Clicky for Windows**: a WPF / .NET 8 tray app | Actively developed here |
+| [`leanring-buddy/`](leanring-buddy/) | **Clicky for Mac**: Farza's original Swift menu-bar app (the folder name's typo is his, and it stays) | As Farza published it |
+| [`worker/`](worker/) | A Cloudflare Worker that holds API keys for the Mac app (and, optionally, the Windows app) | From Farza's repo |
 
-The existing codebase remains open source. Tinker with it, make it yours, start a company out of it, do whatever you want I don't mind. But, for all the new stuff I'm hacking on, gonna keep it private. To get the latest version, HeyClicky for Mac or Windows, go to [heyclicky.com](https://www.heyclicky.com/).
+The `main` branch carries both apps. The `mac` branch is Farza's repository exactly as it was when this project started.
 
-I also tweeted about this [here](https://x.com/FarzaTV/status/2043402737828962489).
+## What Clicky for Windows does
 
-Go crazy with this repo!! It's an MIT license.
+- **Talk about your screen.** Hold `Ctrl + Alt`, ask a question, let go. Clicky looks at every monitor, answers in a
+  natural voice, and points at what it's talking about.
+- **Draw while it explains.** Rings, boxes, underlines, highlighter marks, arrows, freehand traces, labels, info cards
+  and even small 3D figures, drawn in time with the words being spoken.
+- **Guided walkthroughs.** Ask "how do I export this as a PDF?" and Clicky gives you one step at a time. It rings the
+  exact button to click, notices when you click it (or scroll, or a page opens), looks at the new screen, and gives you the
+  next step, until the task is done.
+- **Point at things while you ask.** Move the mouse over something while you talk ("what's this?") and Clicky knows
+  exactly what you meant.
+- **Knows where you are.** The app in front, its window title and the page you're reading in Chrome or Edge go with each
+  question.
+- **Remembers you.** Ask it to remember something and it keeps that in a plain text file you can read and edit.
+- **Does small jobs.** Copies text for you, shows results on a card you can keep, opens Windows Settings pages, searches
+  the web, and can run a longer task as a background job in its own folder, always after you say yes.
+- **Runs your speech locally.** Speech-to-text and text-to-speech run on your PC. The thinking is done by Claude Code or
+  Codex, using your existing login (no API keys in Clicky).
 
-# Hi, this is Clicky.
-It's an AI teacher that lives as a buddy next to your cursor. It can see your screen, talk to you, and even point at stuff. Kinda like having a real teacher next to you.
+**[Read the full Windows guide](docs/windows-guide.md)**: setup, every feature, settings, privacy, troubleshooting and how
+it works inside.
 
-Download HeyClicky for free for [Mac](https://www.heyclicky.com/for-mac) or [Windows](https://www.heyclicky.com/for-windows).
+## Quick start (Windows)
 
-Here's the [original tweet](https://x.com/FarzaTV/status/2041314633978659092) that kinda blew up for a demo for more context.
-
-![Clicky — an ai buddy that lives on your mac](clicky-demo.gif)
-
-This is the open-source version of Clicky for those that want to hack on it, build their own features, or just see how it works under the hood.
-
-## Get started with Claude Code
-
-The fastest way to get this running is with [Claude Code](https://docs.anthropic.com/en/docs/claude-code).
-
-Once you get Claude running, paste this:
-
-```
-Hi Claude.
-
-Clone https://github.com/farzaa/clicky.git into my current directory.
-
-Then read the CLAUDE.md. I want to get Clicky running locally on my Mac.
-
-Help me set up everything — the Cloudflare Worker with my own API keys, the proxy URLs, and getting it building in Xcode. Walk me through it.
-```
-
-That's it. It'll clone the repo, read the docs, and walk you through the whole setup. Once you're running you can just keep talking to it — build features, fix bugs, whatever. Go crazy.
-
-## Manual setup
-
-If you want to do it yourself, here's the deal.
-
-### Prerequisites
-
-- macOS 14.2+ (for ScreenCaptureKit)
-- Xcode 15+
-- Node.js 18+ (for the Cloudflare Worker)
-- A [Cloudflare](https://cloudflare.com) account (free tier works)
-- API keys for: [Anthropic](https://console.anthropic.com), [AssemblyAI](https://www.assemblyai.com), [ElevenLabs](https://elevenlabs.io)
-
-### 1. Set up the Cloudflare Worker
-
-The Worker is a tiny proxy that holds your API keys. The app talks to the Worker, the Worker talks to the APIs. This way your keys never ship in the app binary.
-
-```bash
-cd worker
-npm install
-```
-
-Now add your secrets. Wrangler will prompt you to paste each one:
-
-```bash
-npx wrangler secret put ANTHROPIC_API_KEY
-npx wrangler secret put ASSEMBLYAI_API_KEY
-npx wrangler secret put ELEVENLABS_API_KEY
-```
-
-For the ElevenLabs voice ID, open `wrangler.toml` and set it there (it's not sensitive):
-
-```toml
-[vars]
-ELEVENLABS_VOICE_ID = "your-voice-id-here"
-```
-
-Deploy it:
-
-```bash
-npx wrangler deploy
-```
-
-It'll give you a URL like `https://your-worker-name.your-subdomain.workers.dev`. Copy that.
-
-### 2. Run the Worker locally (for development)
-
-If you want to test changes to the Worker without deploying:
-
-```bash
-cd worker
-npx wrangler dev
-```
-
-This starts a local server (usually `http://localhost:8787`) that behaves exactly like the deployed Worker. You'll need to create a `.dev.vars` file in the `worker/` directory with your keys:
-
-```
-ANTHROPIC_API_KEY=sk-ant-...
-ASSEMBLYAI_API_KEY=...
-ELEVENLABS_API_KEY=...
-ELEVENLABS_VOICE_ID=...
-```
-
-Then update the proxy URLs in the Swift code to point to `http://localhost:8787` instead of the deployed Worker URL while developing. Grep for `clicky-proxy` to find them all.
-
-### 3. Update the proxy URLs in the app
-
-The app has the Worker URL hardcoded in a few places. Search for `your-worker-name.your-subdomain.workers.dev` and replace it with your Worker URL:
-
-```bash
-grep -r "clicky-proxy" leanring-buddy/
-```
-
-You'll find it in:
-- `CompanionManager.swift` — Claude chat + ElevenLabs TTS
-- `AssemblyAIStreamingTranscriptionProvider.swift` — AssemblyAI token endpoint
-
-### 4. Open in Xcode and run
-
-```bash
-open leanring-buddy.xcodeproj
-```
-
-In Xcode:
-1. Select the `leanring-buddy` scheme (yes, the typo is intentional, long story)
-2. Set your signing team under Signing & Capabilities
-3. Hit **Cmd + R** to build and run
-
-The app will appear in your menu bar (not the dock). Click the icon to open the panel, grant the permissions it asks for, and you're good.
-
-### Permissions the app needs
-
-- **Microphone** — for push-to-talk voice capture
-- **Accessibility** — for the global keyboard shortcut (Control + Option)
-- **Screen Recording** — for taking screenshots when you use the hotkey
-- **Screen Content** — for ScreenCaptureKit access
-
-## Windows port (community)
-
-`windows/` holds a community port of the open-source Clicky to Windows (WPF, .NET 8). It is not HeyClicky for Windows.
-It lives in the system tray: hold the push-to-talk shortcut (default `Ctrl+Alt`), ask about your screen, let go, and Clicky
-answers out loud and points at things on any monitor.
-
-**Requirements**
-- Windows 10 version 2004 (build 19041) or later, x64.
-- At least one AI backend:
-  - **Claude Code CLI** (`claude`, logged in): the default. Uses your Claude Code login, no API key in Clicky.
-  - **Codex CLI** (`codex`, logged in).
-  - **Cloudflare Worker**: the `worker/` from this repo, deployed, with its URL in `cloudflareWorker.workerBaseUrl`.
-- A microphone. Speech-to-text (Whisper) and text-to-speech (Kokoro) run locally; Whisper uses a Vulkan GPU when there is one
-  and falls back to the CPU.
-- To build: the .NET 8 SDK.
-
-**Build and run**
+You need Windows 10 (version 2004 or later) or Windows 11 on x64, a microphone, the
+[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) to build, and one AI backend: the
+[Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI (recommended) or the Codex CLI, installed and logged in.
 
 ```powershell
-cd windows
-dotnet build Clicky.Windows.sln -c Debug
-dotnet test
+git clone https://github.com/ahmadifzal21/clicky-windows.git
+cd clicky-windows\windows
+dotnet build Clicky.Windows.sln -c Release
+.\Clicky.Windows\bin\Release\net8.0-windows10.0.19041.0\Clicky.exe
 ```
 
-**Publish a release build**
+Clicky appears in the system tray. The first start downloads the speech models (about 0.5 to 1 GB, progress shows in the
+panel). Then hold **Ctrl + Alt**, ask "what am I looking at?", and let go.
+
+To make a portable build you can copy to another PC:
 
 ```powershell
-cd windows/Clicky.Windows
+cd windows\Clicky.Windows
 dotnet publish -c Release
-# -> bin/Release/net8.0-windows10.0.19041.0/win-x64/publish/
+# -> bin\Release\net8.0-windows10.0.19041.0\win-x64\publish\  (copy the whole folder)
 ```
 
-The output is a self-contained `Clicky.exe` (no .NET install needed) plus two folders that must stay next to it:
-`runtimes\` (Whisper's native CPU and Vulkan libraries) and `voices\` (Kokoro voices). Copy the whole folder.
+## Clicky for Mac
 
-**First run**
+The Mac app is Farza's original and is unchanged here. Setup (Xcode, the Cloudflare Worker and its API keys) is in
+**[docs/mac.md](docs/mac.md)**. For the latest Mac version, see [Farza's repository](https://github.com/farzaa/clicky) or
+the official [HeyClicky for Mac](https://www.heyclicky.com/for-mac).
 
-Clicky downloads its speech models into `%LOCALAPPDATA%\Clicky\models` the first time it starts (progress shows in the
-panel): the Whisper model (`base.en` about 140 MB, `small.en` about 470 MB) and Kokoro (about 310 MB). Until Kokoro is ready,
-replies use the built-in Windows voice. Windows may ask for microphone access; if Clicky only hears silence, check
-Settings > Privacy & security > Microphone > "Let desktop apps access your microphone".
+## Documentation
 
-**Configuration**
+- [docs/windows-guide.md](docs/windows-guide.md): the complete guide to Clicky for Windows.
+- [docs/mac.md](docs/mac.md): building and running the original Mac app.
+- [windows/PORTING-PLAN.md](windows/PORTING-PLAN.md): how each Mac part maps to its Windows counterpart.
+- [AGENTS.md](AGENTS.md): architecture notes for coding agents (Claude Code, Codex) working on this repo.
 
-`%APPDATA%\Clicky\clicky.config.json`, created with defaults on first run (tray menu > "Open config file"). The tray menu and
-panel change the common settings; the file has the rest:
-- `jobRouting`: which backend answers (`answer`), which handles pointing-only requests (`pointing`), and the `fallback` tried
-  once if that fails: `claude-code-cli`, `codex-cli` or `cloudflare-worker`.
-- `pushToTalkShortcut`: for example `ctrl+alt`, `ctrl+shift+space`, `win+alt+f12`.
-- `voice.whisperModel` (`base.en`, `small.en`, ...) and `voice.kokoroVoice` (`af_heart`, `am_michael`, `bf_emma`, ...).
-- `isClickyCursorAlwaysVisible` ("Show Clicky") and `startWithWindows`.
+## License
 
-Logs go to `%LOCALAPPDATA%\Clicky\logs` (one file per day, the last 7 kept). They include what you said and what Clicky
-answered, so read them before sharing one.
+MIT, the same as the original. See [LICENSE](LICENSE): the copyright notice for Farza's original work stays with the code
+it came with.
 
-## Architecture
-
-If you want the full technical breakdown, read `CLAUDE.md`. But here's the short version:
-
-**Menu bar app** (no dock icon) with two `NSPanel` windows — one for the control panel dropdown, one for the full-screen transparent cursor overlay. Push-to-talk streams audio over a websocket to AssemblyAI, sends the transcript + screenshot to Claude via streaming SSE, and plays the response through ElevenLabs TTS. Claude can embed `[POINT:x,y:label:screenN]` tags in its responses to make the cursor fly to specific UI elements across multiple monitors. All three APIs are proxied through a Cloudflare Worker.
-
-## Project structure
-
-```
-leanring-buddy/          # Swift source (yes, the typo stays)
-  CompanionManager.swift    # Central state machine
-  CompanionPanelView.swift  # Menu bar panel UI
-  ClaudeAPI.swift           # Claude streaming client
-  ElevenLabsTTSClient.swift # Text-to-speech playback
-  OverlayWindow.swift       # Blue cursor overlay
-  AssemblyAI*.swift         # Real-time transcription
-  BuddyDictation*.swift     # Push-to-talk pipeline
-worker/                  # Cloudflare Worker proxy
-  src/index.ts              # Three routes: /chat, /tts, /transcribe-token
-CLAUDE.md                # Full architecture doc (agents read this)
-```
-
-## Contributing
-
-PRs welcome. If you're using Claude Code, it already knows the codebase — just tell it what you want to build and point it at `CLAUDE.md`.
-
-Got feedback? DM me on X [@farzatv](https://x.com/farzatv).
+Issues and pull requests are welcome.
