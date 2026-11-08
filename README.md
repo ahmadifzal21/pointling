@@ -11,10 +11,6 @@ flies its cursor to the right button, draws on your screen, and walks you throug
 > This is an independent community project. It is not affiliated with or endorsed by Farza or his team, and it is not
 > **[HeyClicky](https://www.heyclicky.com/)**, their official app for Mac and Windows.
 
-![Clicky, the original Mac app](clicky-demo.gif)
-
-*The original Mac app, from Farza's repository.*
-
 ## What's in this repo
 
 | Folder | What it is | Status |
