@@ -27,10 +27,14 @@ public sealed class PointingBench
 
     private static readonly BenchConfig[] AllConfigs =
     [
-        new("claude-sonnet-low", () => new ClaudeCodeCliChatBackend(new ClaudeCodeCliBackendSettings { Model = "sonnet", Effort = "low", KeepSessionAlive = false, WebTools = false })),
-        new("claude-sonnet-medium", () => new ClaudeCodeCliChatBackend(new ClaudeCodeCliBackendSettings { Model = "sonnet", Effort = "medium", KeepSessionAlive = false, WebTools = false })),
-        new("claude-haiku-low", () => new ClaudeCodeCliChatBackend(new ClaudeCodeCliBackendSettings { Model = "haiku", Effort = "low", KeepSessionAlive = false, WebTools = false })),
-        new("codex-low", () => new CodexCliChatBackend(new CodexCliBackendSettings { ReasoningEffort = "low", WebSearch = false }))
+        new("claude-sonnet-low", () => new ClaudeCodeCliChatBackend(() => new ClaudeCodeCliBackendSettings { Model = "sonnet", Effort = "low", KeepSessionAlive = false, WebTools = false })),
+        new("claude-sonnet-medium", () => new ClaudeCodeCliChatBackend(() => new ClaudeCodeCliBackendSettings { Model = "sonnet", Effort = "medium", KeepSessionAlive = false, WebTools = false })),
+        new("claude-haiku-low", () => new ClaudeCodeCliChatBackend(() => new ClaudeCodeCliBackendSettings { Model = "haiku", Effort = "low", KeepSessionAlive = false, WebTools = false })),
+        new("claude-opus-low", () => new ClaudeCodeCliChatBackend(() => new ClaudeCodeCliBackendSettings { Model = "opus", Effort = "low", KeepSessionAlive = false, WebTools = false })),
+        new("codex-low", () => new CodexCliChatBackend(() => new CodexCliBackendSettings { ReasoningEffort = "low", WebSearch = false })),
+        new("codex-6.1-sol-low", () => new CodexCliChatBackend(() => new CodexCliBackendSettings { Model = "gpt-6.1-sol", ReasoningEffort = "low", WebSearch = false })),
+        new("codex-6.1-terra-low", () => new CodexCliChatBackend(() => new CodexCliBackendSettings { Model = "gpt-6.1-terra", ReasoningEffort = "low", WebSearch = false })),
+        new("codex-6-luna-low", () => new CodexCliChatBackend(() => new CodexCliBackendSettings { Model = "gpt-6-luna", ReasoningEffort = "low", WebSearch = false }))
     ];
 
     [Fact]

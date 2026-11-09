@@ -15,8 +15,6 @@ internal sealed class CompanionMemory(string memoryFilePath)
     private const int MaximumFactCharacters = 300;
     private readonly object fileGate = new();
 
-    public string MemoryFilePath => memoryFilePath;
-
     /// <summary>memory.md in the same folder as the config file, so a test run's copy keeps its own memory too.</summary>
     public static string PathNextTo(string configurationFilePath) =>
         Path.Combine(Path.GetDirectoryName(configurationFilePath) ?? ".", "memory.md");
@@ -30,8 +28,9 @@ internal sealed class CompanionMemory(string memoryFilePath)
                 try
                 {
                     return File.Exists(memoryFilePath)
-                        ? File.ReadAllLines(memoryFilePath).Select(line => line.Trim()).Where(line => line.StartsWith("- "))
-                            .Select(line => line[2..].Trim()).Where(fact => fact.Length > 0).ToArray()
+                        // Any line but a # heading is a fact, dash or not: the user may type one by hand, and Save rewrites the file.
+                        ? File.ReadAllLines(memoryFilePath).Select(line => line.Trim()).Where(line => !line.StartsWith('#'))
+                            .Select(line => line.StartsWith("- ") ? line[2..].Trim() : line).Where(fact => fact.Length > 0).ToArray()
                         : [];
                 }
                 catch (IOException exception)

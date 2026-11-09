@@ -70,7 +70,7 @@ public partial class App : Application
         speechToTextTranscriber = SpeechToTextTranscriberFactory.Create(clickyConfigurationStore.CurrentConfiguration.Voice);
         speechToTextTranscriber.StatusChanged += status => Dispatcher.BeginInvoke(() => companionPanelWindow.SetVoiceNote(status));
         speechToTextTranscriber.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
-        textToSpeechSpeaker = TextToSpeechSpeakerFactory.Create(clickyConfigurationStore.CurrentConfiguration.Voice);
+        textToSpeechSpeaker = new KokoroLocalSpeaker();
         textToSpeechSpeaker.StatusChanged += status => Dispatcher.BeginInvoke(() => companionPanelWindow.SetVoiceNote(status));
         textToSpeechSpeaker.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
         clickyConfigurationStore.ConfigurationChanged += ApplyVoiceSettings;
@@ -100,7 +100,7 @@ public partial class App : Application
         typedScreenQuestionRunner.ShouldSaveTurns = () => configurationStore.CurrentConfiguration.SaveTurns;
         // Background jobs: a finished one is announced (when Clicky isn't talking) and its summary shown on a card.
         ITextToSpeechSpeaker speaker = textToSpeechSpeaker;
-        agentJobManager = new Clicky.Windows.Agents.AgentJobManager(configurationStore.CurrentConfiguration.Agents,
+        agentJobManager = new Clicky.Windows.Agents.AgentJobManager(() => configurationStore.CurrentConfiguration.Agents,
             () => configurationStore.CurrentConfiguration.ClaudeCodeCli, () => configurationStore.CurrentConfiguration.CodexCli,
             job => Dispatcher.BeginInvoke(() =>
             {

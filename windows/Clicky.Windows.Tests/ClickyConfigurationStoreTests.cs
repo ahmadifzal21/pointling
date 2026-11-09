@@ -31,36 +31,31 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
         Assert.Contains("\"answer\": \"claude-code-cli\"", writtenConfigurationJson);
         Assert.Contains("\"speechToText\": \"foundry-local\"", writtenConfigurationJson);
         Assert.Contains("\"pushToTalkShortcut\": \"ctrl+alt\"", writtenConfigurationJson);
-        Assert.Contains("\"textToSpeech\": \"kokoro-local\"", writtenConfigurationJson);
+        Assert.DoesNotContain("ApiKey", writtenConfigurationJson); // No key fields for engines that don't exist.
         Assert.Contains("\"kokoroVoice\": \"af_heart\"", writtenConfigurationJson);
     }
 
     [Fact]
-    public void FileFromBeforeKokoro_WithEdgeTts_IsMigratedToKokoro_AndSaved_KeepingTheUsersOtherSettings()
+    public void FileFromAnOlderBuild_WithRemovedVoiceKeys_StillLoads_KeepingTheUsersOtherSettings()
     {
         Directory.CreateDirectory(temporaryTestDirectoryPath);
         File.WriteAllText(TemporaryConfigurationFilePath, """
             { "jobRouting": { "answer": "codex-cli" },
-              "voice": { "textToSpeech": "edge-tts", "edgeTtsVoice": "en-US-AvaMultilingualNeural" } }
+              "voice": { "textToSpeech": "edge-tts", "kokoroVoice": "bf_emma", "assemblyAiApiKey": "", "elevenLabsVoiceId": "" } }
             """);
 
         ClickyConfigurationStore clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath);
 
         Assert.Null(clickyConfigurationStore.ConfigurationLoadErrorMessage);
         Assert.Equal(ChatBackendKind.CodexCli, clickyConfigurationStore.CurrentConfiguration.JobRouting.Answer);
-        Assert.Equal(TextToSpeechProviderKind.KokoroLocal, clickyConfigurationStore.CurrentConfiguration.Voice.TextToSpeech);
-        Assert.Equal("af_heart", clickyConfigurationStore.CurrentConfiguration.Voice.KokoroVoice);
-        string savedConfigurationJson = File.ReadAllText(TemporaryConfigurationFilePath);
-        Assert.Contains("\"textToSpeech\": \"kokoro-local\"", savedConfigurationJson);
-        Assert.Contains("\"answer\": \"codex-cli\"", savedConfigurationJson);
-        Assert.DoesNotContain("edge", savedConfigurationJson);
+        Assert.Equal("bf_emma", clickyConfigurationStore.CurrentConfiguration.Voice.KokoroVoice);
     }
 
     [Fact]
-    public void UnknownTextToSpeechValue_IsStillAnError_AndTheFileIsLeftAlone()
+    public void UnknownSpeechToTextValue_IsStillAnError_AndTheFileIsLeftAlone()
     {
         Directory.CreateDirectory(temporaryTestDirectoryPath);
-        const string unknownEngineJson = "{ \"voice\": { \"textToSpeech\": \"not-an-engine\" } }";
+        const string unknownEngineJson = "{ \"voice\": { \"speechToText\": \"assembly-ai\" } }";
         File.WriteAllText(TemporaryConfigurationFilePath, unknownEngineJson);
 
         ClickyConfigurationStore clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath);
@@ -76,12 +71,11 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
             """
             {
               // comments and trailing commas are allowed for hand editing
-              "jobRouting": { "answer": "codex-cli", "fallback": null, },
+              "jobRouting": { "answer": "codex-cli", "pointing": "codex-cli", "fallback": null, }, // "pointing" is an old, dropped key
             }
             """);
 
         Assert.Equal(ChatBackendKind.CodexCli, parsedConfiguration.JobRouting.Answer);
-        Assert.Equal(ChatBackendKind.ClaudeCodeCli, parsedConfiguration.JobRouting.Pointing);
         Assert.Null(parsedConfiguration.JobRouting.Fallback);
         Assert.Equal("ctrl+alt", parsedConfiguration.PushToTalkShortcut);
     }
@@ -94,11 +88,11 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
         clickyConfigurationStore.ConfigurationChanged += changedConfiguration => configurationReceivedByListener = changedConfiguration;
 
         clickyConfigurationStore.UpdateAndSave(configuration =>
-            configuration.JobRouting.SetBackendForJob(CompanionJobKind.Pointing, ChatBackendKind.CloudflareWorker));
+            configuration.JobRouting.SetBackendForJob(CompanionJobKind.Answer, ChatBackendKind.CloudflareWorker));
 
         Assert.NotNull(configurationReceivedByListener);
         ClickyConfigurationStore reloadedConfigurationStore = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath);
-        Assert.Equal(ChatBackendKind.CloudflareWorker, reloadedConfigurationStore.CurrentConfiguration.JobRouting.Pointing);
+        Assert.Equal(ChatBackendKind.CloudflareWorker, reloadedConfigurationStore.CurrentConfiguration.JobRouting.Answer);
     }
 
     [Fact]
@@ -149,11 +143,11 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
         clickyConfigurationStore.ReloadFromDisk();
 
         clickyConfigurationStore.UpdateAndSave(configuration =>
-            configuration.JobRouting.SetBackendForJob(CompanionJobKind.Pointing, ChatBackendKind.CloudflareWorker));
+            configuration.JobRouting.SetBackendForJob(CompanionJobKind.Answer, ChatBackendKind.CloudflareWorker));
 
         ClickyConfiguration savedConfiguration = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath).CurrentConfiguration;
         Assert.Equal("small.en", savedConfiguration.Voice.WhisperModel);
-        Assert.Equal(ChatBackendKind.CloudflareWorker, savedConfiguration.JobRouting.Pointing);
+        Assert.Equal(ChatBackendKind.CloudflareWorker, savedConfiguration.JobRouting.Answer);
     }
 
     [Fact]

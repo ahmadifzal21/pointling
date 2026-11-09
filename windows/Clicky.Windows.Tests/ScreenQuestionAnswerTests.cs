@@ -319,6 +319,48 @@ public class ScreenQuestionAnswerTests
             Assert.Equal("that's the save button.\nclick it.\n[showed: save]", history.GetExchanges()[0].AssistantResponse);
         });
 
+    /// <summary>Reads "web results" (as Claude's WebSearch does), then replies.</summary>
+    private sealed class WebReadingBackend(string reply) : ICompanionChatBackend
+    {
+        public ChatBackendKind BackendKind => ChatBackendKind.ClaudeCodeCli;
+        public string DisplayName => "web-reading fake";
+
+        public Task<string> GetResponseTextAsync(CompanionChatRequest companionChatRequest, CancellationToken cancellationToken,
+            Action<string>? onTextDelta = null)
+        {
+            companionChatRequest.OnWebContent?.Invoke();
+            return Task.FromResult(reply);
+        }
+    }
+
+    [Fact]
+    public void AfterReadingWebText_AReplyCanNotStopABackgroundJob() =>
+        StaTestThread.Run(() =>
+        {
+            string root = Path.Combine(Path.GetTempPath(), "clicky-gate-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            string slowAgent = Path.Combine(root, "claude.cmd");
+            File.WriteAllText(slowAgent, "@ping -n 30 127.0.0.1 >nul\r\n");
+            using DisplayMonitorCatalog displayMonitorCatalog = new();
+            using CursorOverlayManager cursorOverlayManager = new(displayMonitorCatalog, isCursorAlwaysVisible: false);
+            using Clicky.Windows.Agents.AgentJobManager jobs = new(() => new AgentSettings { JobsFolder = root },
+                () => new ClaudeCodeCliBackendSettings { ExecutablePath = slowAgent }, () => new CodexCliBackendSettings(), _ => { });
+            Clicky.Windows.Agents.AgentJob job = jobs.Start("Site", "make a site");
+            ChatBackendRouter router = new(() => new JobBackendRouting { Answer = ChatBackendKind.ClaudeCodeCli, Fallback = null },
+                [new WebReadingBackend("""
+                    ```clicky
+                    say("done.")
+                    agent_stop("j1")
+                    ```
+                    """)]);
+            TypedScreenQuestionRunner runner = new(cursorOverlayManager, displayMonitorCatalog, router, new CompanionConversationHistory(),
+                textToSpeechSpeaker: new FakeSpeaker()) { AgentJobs = jobs };
+
+            StaTestThread.WaitFor(runner.AnswerAsync("what does this page say"));
+
+            Assert.Equal(Clicky.Windows.Agents.AgentJobStatus.Working, job.Status);
+        });
+
     [Fact]
     public void PointNone_PointsNowhere_AndIsNotSpoken()
     {

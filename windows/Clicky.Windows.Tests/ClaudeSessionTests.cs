@@ -47,7 +47,7 @@ public sealed class ClaudeSessionTests : IDisposable
         catch (UnauthorizedAccessException) { }
     }
 
-    private ClaudeCodeCliChatBackend Backend(bool keepSessionAlive = true) => new(new ClaudeCodeCliBackendSettings
+    private ClaudeCodeCliChatBackend Backend(bool keepSessionAlive = true) => new(() => new ClaudeCodeCliBackendSettings
     {
         ExecutablePath = Path.Combine(fakeFolder, "claude.cmd"), Model = null, Effort = null, KeepSessionAlive = keepSessionAlive,
         ResponseTimeoutSeconds = 20

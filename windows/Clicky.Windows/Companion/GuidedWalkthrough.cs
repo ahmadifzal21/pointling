@@ -132,7 +132,6 @@ internal sealed partial class GuidedWalkthrough : IDisposable
 
     public bool HasTarget => target is not null;
     public bool IsWatchingForAStep => stepWatch is not null;
-    public bool IsWatchingTheDrawing => staleWatch is not null;
     public GuidedTarget? Target => target;
 
     /// <summary>Notes for the next turn (e.g. "they clicked somewhere else"); taking them empties the list.</summary>

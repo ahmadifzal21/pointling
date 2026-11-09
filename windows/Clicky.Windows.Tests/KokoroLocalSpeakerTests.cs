@@ -474,16 +474,6 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         Assert.True(fakeKokoroModel.IsReleased);
     }
 
-    [Theory]
-    [InlineData(TextToSpeechProviderKind.KokoroLocal)]
-    [InlineData(TextToSpeechProviderKind.ElevenLabs)]
-    public void EveryProvider_SpeaksWithKokoroForNow(TextToSpeechProviderKind textToSpeechProviderKind)
-    {
-        using ITextToSpeechSpeaker textToSpeechSpeaker = TextToSpeechSpeakerFactory.Create(new VoiceSettings { TextToSpeech = textToSpeechProviderKind });
-
-        Assert.IsType<KokoroLocalSpeaker>(textToSpeechSpeaker);
-    }
-
     private sealed class FakeHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

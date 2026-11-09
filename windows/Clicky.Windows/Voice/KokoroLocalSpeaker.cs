@@ -73,23 +73,6 @@ internal static class SpokenLines
     }
 }
 
-internal static class TextToSpeechSpeakerFactory
-{
-    /// <summary>
-    /// Only Kokoro exists for now: ElevenLabs (T7.4) is built only if local speech feels slow or flat after E8, so
-    /// "eleven-labs" still gets Kokoro, with a log line saying so.
-    /// </summary>
-    public static ITextToSpeechSpeaker Create(VoiceSettings voiceSettings)
-    {
-        if (voiceSettings.TextToSpeech != TextToSpeechProviderKind.KokoroLocal)
-        {
-            Console.WriteLine($"Text-to-speech \"{voiceSettings.TextToSpeech}\" isn't built yet; using local Kokoro.");
-        }
-
-        return new KokoroLocalSpeaker();
-    }
-}
-
 /// <summary>The loaded model, reduced to what the speaker needs, so tests can stand in a fake that fails or is slow.</summary>
 /// <param name="Synthesize">Tokens + voice style -> 24 kHz mono samples. Can't be interrupted once started (one ONNX run).</param>
 internal sealed record KokoroInference(Func<int[], float[,,], float[]> Synthesize, Action Release)

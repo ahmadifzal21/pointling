@@ -46,10 +46,11 @@ internal sealed class AgentJob(string id, string title, string task, string fold
 /// <c>agent_send(id, "…")</c> continues a job (Claude resumes its session; Codex starts a new run in the same folder with the
 /// earlier task), <c>agent_stop(id)</c> kills it. Quitting Clicky stops every job.
 /// </summary>
-internal sealed partial class AgentJobManager(AgentSettings settings, Func<ClaudeCodeCliBackendSettings> claudeSettings,
+internal sealed partial class AgentJobManager(Func<AgentSettings> getSettings, Func<ClaudeCodeCliBackendSettings> claudeSettings,
     Func<CodexCliBackendSettings> codexSettings, Action<AgentJob> onJobFinished) : IDisposable
 {
     private static readonly TimeSpan RecentJobWindow = TimeSpan.FromMinutes(30);
+    private AgentSettings settings => getSettings(); // Read each time: a hand edit of the config file replaces the object.
     private readonly object jobsGate = new();
     private readonly List<AgentJob> jobs = [];
     private int nextJobNumber = 1;
@@ -130,8 +131,9 @@ internal sealed partial class AgentJobManager(AgentSettings settings, Func<Claud
     {
         bool useCodex = settings.Backend == ChatBackendKind.CodexCli;
         ProcessStartInfo startInfo = useCodex
-            ? BuildCodexStartInfo(codexSettings(), job, resume ? $"Earlier task in this folder: {job.Task}\n\nNow: {message}" : message)
-            : BuildClaudeStartInfo(claudeSettings(), settings, job, message, resume ? job.SessionId : null);
+            ? BuildCodexStartInfo(codexSettings(), job)
+            : BuildClaudeStartInfo(claudeSettings(), settings, job, resume ? job.SessionId : null);
+        string prompt = useCodex && resume ? $"Earlier task in this folder: {job.Task}\n\nNow: {message}" : message;
         startInfo.FileName = CliChatProcess.ResolveExecutablePath(startInfo.FileName, Environment.GetEnvironmentVariable("PATH"));
         Process process = new() { StartInfo = startInfo, EnableRaisingEvents = true };
         StringBuilder errors = new();
@@ -160,6 +162,10 @@ internal sealed partial class AgentJobManager(AgentSettings settings, Func<Claud
             job.Process = process;
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
+            // The task goes by stdin, never as an argument: an npm "claude.cmd"/"codex.cmd" shim runs through cmd.exe, which
+            // re-parses arguments, so a task holding "&calc&" would run calc.
+            try { process.StandardInput.Write(prompt); }
+            catch (IOException) { } // It exited already; Exited reports how.
             process.StandardInput.Close();
         }
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -218,11 +224,10 @@ internal sealed partial class AgentJobManager(AgentSettings settings, Func<Claud
     internal const string JobDeniedTools = "Bash,PowerShell,WebFetch,Glob,Grep";
 
     internal static ProcessStartInfo BuildClaudeStartInfo(ClaudeCodeCliBackendSettings claude, AgentSettings agentSettings, AgentJob job,
-        string message, string? resumeSessionId)
+        string? resumeSessionId)
     {
         ProcessStartInfo startInfo = NewStartInfo(claude.ExecutablePath, job.Folder);
-        // The task goes as the prompt argument after "--": a new line in it survives because ArgumentList quotes it, and cmd's
-        // shim is not involved for claude.exe. Print mode can't ask permission, so commands are refused; edits in the folder aren't.
+        // The task goes by stdin (see Run). Print mode can't ask permission, so commands are refused; edits in the folder aren't.
         // File tools are allowed only under the job folder (the working directory); the shell is denied outright.
         string[] arguments =
         [
@@ -237,19 +242,16 @@ internal sealed partial class AgentJobManager(AgentSettings settings, Func<Claud
         startInfo.ArgumentList.Add("--append-system-prompt");
         startInfo.ArgumentList.Add($"You are a background helper started by Clicky, a desktop companion. Work only inside {job.Folder}. " +
             "When you finish, reply with a short summary of what you made and where. If you need a decision from the user, end with one clear question.");
-        startInfo.ArgumentList.Add("--");
-        startInfo.ArgumentList.Add(message);
         return startInfo;
     }
 
-    internal static ProcessStartInfo BuildCodexStartInfo(CodexCliBackendSettings codex, AgentJob job, string message)
+    internal static ProcessStartInfo BuildCodexStartInfo(CodexCliBackendSettings codex, AgentJob job)
     {
         ProcessStartInfo startInfo = NewStartInfo(codex.ExecutablePath, job.Folder);
         string[] arguments = ["exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "-C", job.Folder, "--color", "never", "--json"];
         foreach (string argument in arguments) startInfo.ArgumentList.Add(argument);
         if (!string.IsNullOrWhiteSpace(codex.Model)) { startInfo.ArgumentList.Add("--model"); startInfo.ArgumentList.Add(codex.Model); }
-        startInfo.ArgumentList.Add("--");
-        startInfo.ArgumentList.Add(message);
+        startInfo.ArgumentList.Add("-"); // Read the task from stdin (see Run).
         return startInfo;
     }
 
@@ -261,6 +263,7 @@ internal sealed partial class AgentJobManager(AgentSettings settings, Func<Claud
         RedirectStandardInput = true,
         RedirectStandardOutput = true,
         RedirectStandardError = true,
+        StandardInputEncoding = new UTF8Encoding(false),
         StandardOutputEncoding = Encoding.UTF8,
         StandardErrorEncoding = Encoding.UTF8
     };

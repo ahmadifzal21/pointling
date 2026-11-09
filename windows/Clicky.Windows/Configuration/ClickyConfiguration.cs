@@ -22,32 +22,19 @@ public enum ChatBackendKind
 public enum CompanionJobKind
 {
     /// The push-to-talk voice reply: spoken text plus an inline [POINT] tag.
-    Answer,
-
-    /// Point-only requests ("find something on screen and point at it").
-    Pointing
+    Answer
 }
 
-/// <summary>Speech-to-text engines. Serialized as "foundry-local" / "whisper-local" / "assembly-ai".</summary>
+/// <summary>Speech-to-text engines. Serialized as "foundry-local" / "whisper-local".</summary>
 public enum SpeechToTextProviderKind
 {
     WhisperLocal,
-    AssemblyAi,
 
     /// <summary>
     /// Foundry Local's live model (Nemotron Speech Streaming 0.6B, on the CPU), transcribing while the shortcut is held, with
     /// local Whisper as the fallback (E10 T10.8).
     /// </summary>
     FoundryLocal
-}
-
-/// <summary>Text-to-speech engines. Serialized as "kokoro-local" / "eleven-labs".</summary>
-public enum TextToSpeechProviderKind
-{
-    /// Kokoro-82M in-process (KokoroSharp, ONNX on the CPU).
-    KokoroLocal,
-
-    ElevenLabs
 }
 
 /// <summary>
@@ -99,8 +86,6 @@ public sealed class JobBackendRouting
 {
     public ChatBackendKind Answer { get; set; } = ChatBackendKind.ClaudeCodeCli;
 
-    public ChatBackendKind Pointing { get; set; } = ChatBackendKind.ClaudeCodeCli;
-
     /// <summary>
     /// Tried once when the routed backend throws or times out. Null disables fallback.
     /// Ignored when it's the same backend that just failed.
@@ -112,7 +97,6 @@ public sealed class JobBackendRouting
         return companionJobKind switch
         {
             CompanionJobKind.Answer => Answer,
-            CompanionJobKind.Pointing => Pointing,
             _ => throw new ArgumentOutOfRangeException(nameof(companionJobKind), companionJobKind, "Unknown job kind")
         };
     }
@@ -123,9 +107,6 @@ public sealed class JobBackendRouting
         {
             case CompanionJobKind.Answer:
                 Answer = chatBackendKind;
-                break;
-            case CompanionJobKind.Pointing:
-                Pointing = chatBackendKind;
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(companionJobKind), companionJobKind, "Unknown job kind");
@@ -202,16 +183,6 @@ public sealed class VoiceSettings
     /// <summary>Whisper GGML model name, downloaded on first use (for example "base.en", "small.en"); also Foundry's fallback.</summary>
     public string WhisperModel { get; set; } = "base.en";
 
-    public TextToSpeechProviderKind TextToSpeech { get; set; } = TextToSpeechProviderKind.KokoroLocal;
-
-    /// <summary>Kokoro voice name, e.g. "af_heart", "am_michael", "bf_emma" (the .npy files in the voices folder).</summary>
+    /// <summary>Speech is always Kokoro-82M in-process (KokoroSharp, ONNX on the CPU). Its voice name, e.g. "af_heart", "am_michael", "bf_emma" (the .npy files in the voices folder).</summary>
     public string KokoroVoice { get; set; } = "af_heart";
-
-    /// <summary>Only needed when SpeechToText is "assembly-ai".</summary>
-    public string AssemblyAiApiKey { get; set; } = "";
-
-    /// <summary>Only needed when TextToSpeech is "eleven-labs".</summary>
-    public string ElevenLabsApiKey { get; set; } = "";
-
-    public string ElevenLabsVoiceId { get; set; } = "";
 }

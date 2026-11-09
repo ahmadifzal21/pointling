@@ -4,7 +4,7 @@ using Clicky.Windows.Configuration;
 namespace Clicky.Windows.Tray;
 
 /// <summary>
-/// One backend picker (Answer, Pointing, or Fallback). Shared by the panel's segmented pickers and
+/// One backend picker (Answer or Fallback). Shared by the panel's segmented pickers and
 /// the tray menu's submenus, so both always offer the same choices and write the same setting.
 /// A null option means "None" (only offered for Fallback, where null disables fallback).
 /// </summary>
@@ -22,7 +22,6 @@ internal static class BackendRoutingPickerRows
     public static IReadOnlyList<BackendRoutingPickerRow> All { get; } =
     [
         CreateJobRow("Answer", CompanionJobKind.Answer),
-        CreateJobRow("Pointing", CompanionJobKind.Pointing),
         new BackendRoutingPickerRow(
             "Fallback",
             [.. AllBackends, null],

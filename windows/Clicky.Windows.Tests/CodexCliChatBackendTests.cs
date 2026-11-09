@@ -9,7 +9,7 @@ public class CodexCliChatBackendTests
     public async Task MissingExecutable_ExplainsInstallationAndDeletesTempScreenshots()
     {
         string[] temporaryFoldersBefore = Directory.GetDirectories(Path.GetTempPath(), "clicky-codex-*");
-        var backend = new CodexCliChatBackend(new CodexCliBackendSettings
+        var backend = new CodexCliChatBackend(() => new CodexCliBackendSettings
         {
             ExecutablePath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "codex.exe")
         });
@@ -27,9 +27,21 @@ public class CodexCliChatBackendTests
     [Fact]
     public async Task CancelledBeforeStart_ThrowsWithoutCreatingTempFolder()
     {
-        var backend = new CodexCliChatBackend(new CodexCliBackendSettings { ExecutablePath = "does-not-exist.exe" });
+        var backend = new CodexCliChatBackend(() => new CodexCliBackendSettings { ExecutablePath = "does-not-exist.exe" });
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             backend.GetResponseTextAsync(new("system", [], [], "hello"), new CancellationToken(canceled: true)));
+    }
+
+    [Fact]
+    public async Task EachRequest_UsesTheSettingsAsTheyAreNow()
+    {
+        CodexCliBackendSettings current = new() { ExecutablePath = "first-missing.exe" };
+        var backend = new CodexCliChatBackend(() => current);
+        current = new CodexCliBackendSettings { ExecutablePath = "second-missing.exe" }; // As reloading a hand-edited config file does.
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            backend.GetResponseTextAsync(new("system", [], [], "hello"), CancellationToken.None));
+        Assert.Contains("second-missing.exe", error.Message);
     }
 }

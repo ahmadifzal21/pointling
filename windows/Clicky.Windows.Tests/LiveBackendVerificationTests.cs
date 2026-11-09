@@ -102,8 +102,8 @@ public sealed class LiveBackendVerificationTests(ITestOutputHelper output)
         ChatBackendRouter router = new(() => new JobBackendRouting
             { Answer = ChatBackendKind.CloudflareWorker, Fallback = ChatBackendKind.ClaudeCodeCli },
         [
-            new ClaudeCodeCliChatBackend(configuration.ClaudeCodeCli),
-            new CloudflareWorkerChatBackend(new CloudflareWorkerBackendSettings { WorkerBaseUrl = "http://127.0.0.1:9" })
+            new ClaudeCodeCliChatBackend(() => configuration.ClaudeCodeCli),
+            new CloudflareWorkerChatBackend(() => new CloudflareWorkerBackendSettings { WorkerBaseUrl = "http://127.0.0.1:9" })
         ]);
 
         RoutedChatResponse response = router.GetResponseAsync(CompanionJobKind.Answer,
@@ -185,9 +185,9 @@ public sealed class LiveBackendVerificationTests(ITestOutputHelper output)
         ClickyConfiguration configuration = ClickyConfigurationStore.LoadOrCreateDefault().CurrentConfiguration;
         return new ChatBackendRouter(() => routing,
         [
-            new RecordingBackend(new ClaudeCodeCliChatBackend(configuration.ClaudeCodeCli), this),
-            new RecordingBackend(new CodexCliChatBackend(configuration.CodexCli), this),
-            new RecordingBackend(new CloudflareWorkerChatBackend(configuration.CloudflareWorker), this)
+            new RecordingBackend(new ClaudeCodeCliChatBackend(() => configuration.ClaudeCodeCli), this),
+            new RecordingBackend(new CodexCliChatBackend(() => configuration.CodexCli), this),
+            new RecordingBackend(new CloudflareWorkerChatBackend(() => configuration.CloudflareWorker), this)
         ]);
     }
 
@@ -213,7 +213,9 @@ public sealed class LiveBackendVerificationTests(ITestOutputHelper output)
         PointingParseResult pointingParseResult = PointTagParser.ParsePointingCoordinates(lastRawResponse!);
         var screenCaptures = Task.Run(() => Clicky.Windows.ScreenCapture.CompanionScreenCaptureUtility
             .CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, CancellationToken.None)).GetAwaiter().GetResult();
-        Point? pointTarget = CompanionScreenQuestion.ResolvePointTarget(pointingParseResult, screenCaptures);
+        Point? pointTarget = pointingParseResult.ScreenshotCoordinate is { } coordinate
+            ? CompanionScreenQuestion.ResolveScreenshotPoint(coordinate, pointingParseResult.ScreenNumber, screenCaptures)
+            : null;
         Assert.True(pointTarget.HasValue, "The answer had no usable [POINT] tag.");
         return pointTarget!.Value;
     }

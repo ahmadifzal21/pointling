@@ -32,21 +32,16 @@ public class CompanionScreenQuestionTests
     }
 
     [Theory]
-    [InlineData("go here [POINT:640,400:middle]", 1280, 800)]          // no screen number -> cursor screen
-    [InlineData("there [POINT:640,360:middle:screen2]", -960, 540)]     // screen 2, negative origin
-    [InlineData("there [POINT:640,400:middle:screen9]", 1280, 800)]     // out of range -> cursor screen
-    public void ResolvePointTarget_MapsScreenshotPixelsOntoTheRightMonitor(string reply, double expectedX, double expectedY)
+    [InlineData(640, 400, null, 1280, 800)]   // no screen number -> cursor screen
+    [InlineData(640, 360, 2, -960, 540)]      // screen 2, negative origin
+    [InlineData(640, 400, 9, 1280, 800)]      // out of range -> cursor screen
+    public void ResolveScreenshotPoint_MapsScreenshotPixelsOntoTheRightMonitor(double x, double y, int? screenNumber,
+        double expectedX, double expectedY)
     {
-        var target = CompanionScreenQuestion.ResolvePointTarget(PointTagParser.ParsePointingCoordinates(reply), Captures);
+        var target = CompanionScreenQuestion.ResolveScreenshotPoint(new ScreenshotPixelCoordinate(x, y), screenNumber, Captures);
 
         Assert.Equal(new System.Windows.Point(expectedX, expectedY), target);
     }
-
-    [Theory]
-    [InlineData("nothing to point at [POINT:none]")]
-    [InlineData("no tag at all")]
-    public void ResolvePointTarget_NoCoordinateMeansNoPointing(string reply) =>
-        Assert.Null(CompanionScreenQuestion.ResolvePointTarget(PointTagParser.ParsePointingCoordinates(reply), Captures));
 
     private static CompanionScreenCapture Capture(string label, bool isCursorScreen, PixelRect bounds, int width, int height) =>
         new([0xFF, 0xD8], label, isCursorScreen, new DisplayMonitor("D", bounds, bounds, 96, 96, isCursorScreen), width, height,

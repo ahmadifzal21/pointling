@@ -34,11 +34,6 @@ internal sealed partial class ScreenDrawingLayer : Canvas
 
     public bool HasMarks => markKinds.Count > 0;
 
-    /// <summary>How many marks of each kind are on screen; tests read it.</summary>
-    public IReadOnlyList<ScreenMarkKind> MarkKinds => Children.OfType<UIElement>().Where(markKinds.ContainsKey).Select(element => markKinds[element]).ToArray();
-
-    public bool HasHighlightTrail => highlightTrail is not null;
-
     /// <summary>The user's highlighter trail while they talk (E11 T11.23), in DIPs; not a mark, so it doesn't hold the overlay up.</summary>
     public void SetHighlightTrail(IReadOnlyList<Point> points)
     {

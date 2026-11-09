@@ -107,8 +107,8 @@ does this mean?" while circling a word just works.
 - **Status**: Ready, listening, thinking, or downloading models.
 - **Show Clicky**: keep the blue cursor on screen all the time, or only while it's answering.
 - **Start with Windows**: open Clicky in the tray when you sign in.
-- **AI backends**: which backend answers (**Answer**), which handles point-only requests (**Pointing**), and the
-  **Fallback** tried once if the first fails: Claude, Codex, Worker, or None.
+- **AI backends**: which backend answers (**Answer**) and the **Fallback** tried once if the first fails: Claude, Codex,
+  Worker, or None.
 - **Open config file**, **Open memory file**.
 - **Background jobs**: the jobs list, **Open jobs folder**, **Stop running jobs**.
 - **Quit Clicky**.
@@ -228,7 +228,7 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 
 ```json
 {
-  "jobRouting": { "answer": "claude-code-cli", "pointing": "claude-code-cli", "fallback": "codex-cli" },
+  "jobRouting": { "answer": "claude-code-cli", "fallback": "codex-cli" },
   "pushToTalkShortcut": "ctrl+alt",
   "isClickyCursorAlwaysVisible": true,
   "startWithWindows": false,
@@ -237,14 +237,14 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
   "claudeCodeCli": { "executablePath": "claude", "model": "sonnet", "effort": "low", "keepSessionAlive": true, "webTools": true },
   "codexCli": { "executablePath": "codex", "model": null, "reasoningEffort": "low", "webSearch": true },
   "cloudflareWorker": { "workerBaseUrl": "", "model": "claude-sonnet-5-5" },
-  "voice": { "speechToText": "foundry-local", "whisperModel": "base.en", "textToSpeech": "kokoro-local", "kokoroVoice": "af_heart" },
+  "voice": { "speechToText": "foundry-local", "whisperModel": "base.en", "kokoroVoice": "af_heart" },
   "agents": { "backend": "claude-code-cli", "model": null, "jobsFolder": "%USERPROFILE%\\Clicky Jobs" }
 }
 ```
 
 | Setting | What it does |
 |---|---|
-| `jobRouting.answer` / `.pointing` / `.fallback` | Which backend answers questions, which handles point-only requests, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `cloudflare-worker` (fallback can be `null`). |
+| `jobRouting.answer` / `.fallback` | Which backend answers questions, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `cloudflare-worker` (fallback can be `null`). |
 | `pushToTalkShortcut` | The talk key, e.g. `ctrl+alt`, `ctrl+shift+space`, `win+alt+f12`. |
 | `isClickyCursorAlwaysVisible` | Keep the blue cursor on screen ("Show Clicky"). |
 | `startWithWindows` | Start Clicky when you sign in. |
@@ -256,17 +256,16 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | `claudeCodeCli.webTools` | Allow Claude to search the web. |
 | `codexCli.reasoningEffort` / `webSearch` | The same two for Codex. |
 | `cloudflareWorker.workerBaseUrl` | Your deployed Worker's URL, when using the Worker backend. |
-| `voice.speechToText` | `foundry-local` (default: Foundry Local's streaming speech model, with Whisper as fallback), `whisper-local`, or `assembly-ai` (needs `voice.assemblyAiApiKey`). |
+| `voice.speechToText` | `foundry-local` (default: Foundry Local's streaming speech model, with Whisper as fallback), or `whisper-local`. |
 | `voice.whisperModel` | `base.en` (about 140 MB) or `small.en` (about 470 MB, more accurate). |
-| `voice.textToSpeech` | `kokoro-local` (default, on your PC) or `eleven-labs` (needs `voice.elevenLabsApiKey` and `voice.elevenLabsVoiceId`). |
-| `voice.kokoroVoice` | The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
+| `voice.kokoroVoice` | Clicky speaks with Kokoro, on your PC. The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
 | `agents.backend` / `model` / `jobsFolder` | Which CLI runs background jobs, its model, and where job folders go. |
 
 ## 8. Privacy and safety
 
 **What leaves your PC.** Your screenshots, your words, and the context line (app, window title, page text when a browser is
 in front, your memory file) go to the AI backend you chose: Anthropic through Claude Code, OpenAI through Codex, or your own
-Worker. Speech-to-text and text-to-speech stay on your PC unless you switch them to AssemblyAI or ElevenLabs.
+Worker. Speech-to-text and text-to-speech always stay on your PC.
 
 **What Clicky can and can't do on its own.**
 
@@ -341,7 +340,7 @@ Let go ──► question + screenshots + [context] ──► Claude Code / Code
 | `Input/` | Low-level keyboard hook (push-to-talk gestures) and mouse hook (walkthrough clicks, highlight trail), installed only while needed. |
 | `ScreenCapture/` | Multi-monitor capture (WGC with a GDI fallback) and the screen-settle waiter. |
 | `Automation/` | UI Automation: snapping rings to real controls, reading the browser page, reading text under a highlight. |
-| `Voice/` | Microphone, speech-to-text (Foundry Local, Whisper, AssemblyAI) and text-to-speech (Kokoro, ElevenLabs). |
+| `Voice/` | Microphone, speech-to-text (Foundry Local, Whisper) and text-to-speech (Kokoro). |
 | `Agents/` | Background jobs. |
 | `Tray/`, `Configuration/`, `Display/`, `Logging/` | Tray icon and panel, settings, monitor and DPI handling, daily logs. |
 

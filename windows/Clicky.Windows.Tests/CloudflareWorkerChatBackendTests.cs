@@ -162,7 +162,7 @@ public class CloudflareWorkerChatBackendTests
 
     private static CloudflareWorkerChatBackend CreateBackend(
         Func<HttpRequestMessage, Task<HttpResponseMessage>> respond, int responseTimeoutSeconds = 30, bool honourCancellation = false) =>
-        new(new CloudflareWorkerBackendSettings { WorkerBaseUrl = "https://worker.test", ResponseTimeoutSeconds = responseTimeoutSeconds },
+        new(() => new CloudflareWorkerBackendSettings { WorkerBaseUrl = "https://worker.test", ResponseTimeoutSeconds = responseTimeoutSeconds },
             new HttpClient(new FakeHttpMessageHandler(respond, honourCancellation)));
 
     /// <summary>Stands in for the network. With honourCancellation it waits for the request token, like a hung server.</summary>

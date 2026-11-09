@@ -265,10 +265,10 @@ internal sealed class TypedScreenQuestionRunner(
                 case "clear":
                     cursorOverlayManager.ClearDrawing();
                     break;
-                case "remember" or "forget" or "agent" or "agent_send" when turnHasUntrustedText:
+                case "remember" or "forget" or "agent" or "agent_send" or "agent_stop" when turnHasUntrustedText:
                     Trace.WriteLine($"{call.Name}() refused: page or web text was read recently, and it could have asked for it.");
                     break;
-                case "remember" or "forget" or "agent" or "agent_send" when trigger.IsWalkthrough:
+                case "remember" or "forget" or "agent" or "agent_send" or "agent_stop" when trigger.IsWalkthrough:
                     Trace.WriteLine($"{call.Name}() refused: it only follows something the user said, not a walkthrough step.");
                     break;
                 case "remember" when call.Text(0) is { Length: > 0 } fact:
@@ -536,15 +536,12 @@ internal sealed class TypedScreenQuestionRunner(
         cursorOverlayManager.FinishResponse();
     }
 
-    /// <summary>The three backends, sharing the live settings objects so config edits made in the app apply on the next question.</summary>
-    public static ChatBackendRouter CreateRouter(ClickyConfigurationStore clickyConfigurationStore)
-    {
-        ClickyConfiguration configuration = clickyConfigurationStore.CurrentConfiguration;
-        return new ChatBackendRouter(() => clickyConfigurationStore.CurrentConfiguration.JobRouting,
+    /// <summary>The three backends, reading the current settings on each question so any config change (panel or file) applies.</summary>
+    public static ChatBackendRouter CreateRouter(ClickyConfigurationStore clickyConfigurationStore) =>
+        new(() => clickyConfigurationStore.CurrentConfiguration.JobRouting,
         [
-            new ClaudeCodeCliChatBackend(configuration.ClaudeCodeCli),
-            new CodexCliChatBackend(configuration.CodexCli),
-            new CloudflareWorkerChatBackend(configuration.CloudflareWorker)
+            new ClaudeCodeCliChatBackend(() => clickyConfigurationStore.CurrentConfiguration.ClaudeCodeCli),
+            new CodexCliChatBackend(() => clickyConfigurationStore.CurrentConfiguration.CodexCli),
+            new CloudflareWorkerChatBackend(() => clickyConfigurationStore.CurrentConfiguration.CloudflareWorker)
         ]);
-    }
 }

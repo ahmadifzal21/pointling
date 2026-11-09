@@ -35,6 +35,18 @@ public sealed class CompanionToolsTests : IDisposable
     }
 
     [Fact]
+    public void Memory_KeepsALineTheUserTypedWithoutADash_WhenItSavesAgain()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(memoryFilePath)!);
+        File.WriteAllLines(memoryFilePath, ["# What Clicky remembers about you.", "- name is Sam", "I use dark mode", ""]);
+        CompanionMemory memory = new(memoryFilePath);
+
+        memory.Remember("has a 3D printer");
+
+        Assert.Equal(["name is Sam", "I use dark mode", "has a 3D printer"], memory.Facts);
+    }
+
+    [Fact]
     public void Memory_KeepsTheNewestFacts_WhenTheContextCapIsReached()
     {
         CompanionMemory memory = new(memoryFilePath);

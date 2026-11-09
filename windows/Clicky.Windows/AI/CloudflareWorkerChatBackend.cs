@@ -9,9 +9,10 @@ namespace Clicky.Windows.AI;
 /// Sends the request through the user's deployed <c>worker/</c> (<c>POST /chat</c>), which adds the Anthropic API key and
 /// streams the Messages API SSE back. Same request shape and parsing as the Mac's ClaudeAPI.analyzeImageStreaming.
 /// </summary>
-internal sealed class CloudflareWorkerChatBackend(CloudflareWorkerBackendSettings settings, HttpClient? httpClient = null)
+internal sealed class CloudflareWorkerChatBackend(Func<CloudflareWorkerBackendSettings> getSettings, HttpClient? httpClient = null)
     : ICompanionChatBackend
 {
+    private CloudflareWorkerBackendSettings settings => getSettings(); // Read per request: a hand edit of the config file replaces the object.
     /// <summary>One shared client keeps the TLS connection warm between questions; timeouts come from our own token.</summary>
     private static readonly HttpClient SharedHttpClient = new() { Timeout = Timeout.InfiniteTimeSpan };
 

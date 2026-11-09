@@ -7,18 +7,17 @@ public class ChatBackendRouterTests
 {
     private static readonly CompanionChatRequest SampleRequest = new("system", [], [], "hello");
 
-    [Theory]
-    [InlineData(CompanionJobKind.Answer, ChatBackendKind.CodexCli)]
-    [InlineData(CompanionJobKind.Pointing, ChatBackendKind.CloudflareWorker)]
-    public async Task RoutesEachJobToItsConfiguredBackend(CompanionJobKind job, ChatBackendKind expectedBackend)
+    [Fact]
+    public async Task RoutesTheAnswerToItsConfiguredBackend()
     {
+        const ChatBackendKind expectedBackend = ChatBackendKind.CodexCli;
         var backends = AllBackends();
         var router = new ChatBackendRouter(() => new JobBackendRouting
         {
-            Answer = ChatBackendKind.CodexCli, Pointing = ChatBackendKind.CloudflareWorker, Fallback = ChatBackendKind.ClaudeCodeCli
+            Answer = expectedBackend, Fallback = ChatBackendKind.ClaudeCodeCli
         }, backends);
 
-        RoutedChatResponse response = await router.GetResponseAsync(job, SampleRequest, CancellationToken.None);
+        RoutedChatResponse response = await router.GetResponseAsync(CompanionJobKind.Answer, SampleRequest, CancellationToken.None);
 
         Assert.Equal(expectedBackend, response.AnsweringBackendKind);
         Assert.Equal($"reply from {expectedBackend}", response.ResponseText);

@@ -35,24 +35,11 @@ internal interface ILiveTranscription : IDisposable
 
 internal static class SpeechToTextTranscriberFactory
 {
-    /// <summary>
-    /// "foundry-local" (the default) is Foundry Local with Whisper as its fallback. AssemblyAI (T6.3) isn't built, so
-    /// "assembly-ai" gets Whisper, with a log line saying so.
-    /// </summary>
-    public static ISpeechToTextTranscriber Create(VoiceSettings voiceSettings)
-    {
-        switch (voiceSettings.SpeechToText)
-        {
-            case SpeechToTextProviderKind.FoundryLocal:
-                return new FallbackSpeechToTextTranscriber(
-                    onUnavailable => new FoundryLocalTranscriber(onUnavailable), () => new WhisperLocalTranscriber());
-            case SpeechToTextProviderKind.WhisperLocal:
-                return new WhisperLocalTranscriber();
-            default:
-                Console.WriteLine($"Speech-to-text \"{voiceSettings.SpeechToText}\" isn't built yet; using local Whisper.");
-                return new WhisperLocalTranscriber();
-        }
-    }
+    /// <summary>"foundry-local" (the default) is Foundry Local with Whisper as its fallback; "whisper-local" is Whisper alone.</summary>
+    public static ISpeechToTextTranscriber Create(VoiceSettings voiceSettings) =>
+        voiceSettings.SpeechToText == SpeechToTextProviderKind.WhisperLocal
+            ? new WhisperLocalTranscriber()
+            : new FallbackSpeechToTextTranscriber(onUnavailable => new FoundryLocalTranscriber(onUnavailable), () => new WhisperLocalTranscriber());
 }
 
 /// <summary>

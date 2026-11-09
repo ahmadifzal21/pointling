@@ -13,8 +13,9 @@ namespace Clicky.Windows.AI;
 /// paths and the request writes the screenshots there just before sending the prompt: a walkthrough step can prestart before
 /// its screenshot exists.
 /// </summary>
-internal sealed class CodexCliChatBackend(CodexCliBackendSettings settings) : ICompanionChatBackend
+internal sealed class CodexCliChatBackend(Func<CodexCliBackendSettings> getSettings) : ICompanionChatBackend
 {
+    private CodexCliBackendSettings settings => getSettings(); // Read per request: a hand edit of the config file replaces the object.
     private readonly PrestartedCliProcessSlot prestartedProcess = new();
 
     public ChatBackendKind BackendKind => ChatBackendKind.CodexCli;

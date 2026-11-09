@@ -53,8 +53,6 @@ internal sealed class HighlightGesture
         mouseEventSource.MouseEventObserved += OnMouseEventFromHookThread;
     }
 
-    public bool IsWatching => mouseLease is not null;
-
     /// <summary>The talk key went down: start following the mouse.</summary>
     public void Begin()
     {

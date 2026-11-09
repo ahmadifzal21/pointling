@@ -8,7 +8,7 @@ public class ClaudeCodeCliChatBackendTests
     [Fact]
     public async Task MissingExecutable_ExplainsInstallationAndConfig()
     {
-        var backend = new ClaudeCodeCliChatBackend(new ClaudeCodeCliBackendSettings
+        var backend = new ClaudeCodeCliChatBackend(() => new ClaudeCodeCliBackendSettings
         {
             ExecutablePath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "claude.exe")
         });
@@ -27,7 +27,7 @@ public class ClaudeCodeCliChatBackendTests
     [InlineData(-1)]
     public async Task InvalidTimeout_IsRejectedBeforeStarting(int responseTimeoutSeconds)
     {
-        var backend = new ClaudeCodeCliChatBackend(new ClaudeCodeCliBackendSettings
+        var backend = new ClaudeCodeCliChatBackend(() => new ClaudeCodeCliBackendSettings
         {
             ExecutablePath = "does-not-exist.exe", ResponseTimeoutSeconds = responseTimeoutSeconds
         });

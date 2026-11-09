@@ -208,13 +208,11 @@ public class WhisperLocalTranscriberTests
         Assert.Equal("Downloading speech model base.en: 42%", exception.Message);
     }
 
-    [Theory]
-    [InlineData(SpeechToTextProviderKind.WhisperLocal)]
-    [InlineData(SpeechToTextProviderKind.AssemblyAi)] // Not built yet: still gets Whisper.
-    public void Factory_CreatesLocalWhisper_ForWhisperAndUnbuiltProviders(SpeechToTextProviderKind speechToTextProviderKind)
+    [Fact]
+    public void Factory_CreatesLocalWhisper_ForWhisperLocal()
     {
         using ISpeechToTextTranscriber speechToTextTranscriber =
-            SpeechToTextTranscriberFactory.Create(new VoiceSettings { SpeechToText = speechToTextProviderKind });
+            SpeechToTextTranscriberFactory.Create(new VoiceSettings { SpeechToText = SpeechToTextProviderKind.WhisperLocal });
 
         Assert.IsType<WhisperLocalTranscriber>(speechToTextTranscriber);
     }

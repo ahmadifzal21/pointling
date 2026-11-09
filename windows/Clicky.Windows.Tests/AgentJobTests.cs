@@ -24,7 +24,7 @@ public sealed class AgentJobTests : IDisposable
     {
         AgentJob job = new("j1", "Site", "make a site", @"C:\Jobs\site");
         var startInfo = AgentJobManager.BuildClaudeStartInfo(new ClaudeCodeCliBackendSettings { Model = "sonnet" }, new AgentSettings(), job,
-            "make a site\nwith a menu", resumeSessionId: null);
+            resumeSessionId: null);
 
         List<string> arguments = [.. startInfo.ArgumentList];
         Assert.Equal(@"C:\Jobs\site", startInfo.WorkingDirectory);
@@ -33,19 +33,19 @@ public sealed class AgentJobTests : IDisposable
         Assert.DoesNotContain("Bash", allowed);
         Assert.Contains("Write", allowed);
         Assert.DoesNotContain("--dangerously-skip-permissions", arguments);
-        Assert.Equal(["--", "make a site\nwith a menu"], arguments.TakeLast(2));
         Assert.DoesNotContain("--resume", arguments);
 
-        var resumed = AgentJobManager.BuildClaudeStartInfo(new ClaudeCodeCliBackendSettings(), new AgentSettings(), job, "more", "session-42");
+        var resumed = AgentJobManager.BuildClaudeStartInfo(new ClaudeCodeCliBackendSettings(), new AgentSettings(), job, "session-42");
         Assert.Equal("session-42", resumed.ArgumentList[resumed.ArgumentList.IndexOf("--resume") + 1]);
     }
 
     [Fact]
     public void CodexJob_IsSandboxedToItsFolder()
     {
-        var startInfo = AgentJobManager.BuildCodexStartInfo(new CodexCliBackendSettings(), new AgentJob("j1", "x", "t", @"C:\Jobs\x"), "task");
+        var startInfo = AgentJobManager.BuildCodexStartInfo(new CodexCliBackendSettings(), new AgentJob("j1", "x", "t", @"C:\Jobs\x"));
 
         List<string> arguments = [.. startInfo.ArgumentList];
+        Assert.Equal("-", arguments[^1]); // The task comes on stdin.
         Assert.Equal("workspace-write", arguments[arguments.IndexOf("--sandbox") + 1]);
         Assert.Equal(@"C:\Jobs\x", arguments[arguments.IndexOf("-C") + 1]);
         Assert.DoesNotContain("danger-full-access", arguments);
@@ -90,7 +90,7 @@ public sealed class AgentJobTests : IDisposable
     private (AgentJobManager Manager, TaskCompletionSource<AgentJob> Finished) Manager(string fakeClaude)
     {
         TaskCompletionSource<AgentJob> finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        AgentJobManager manager = new(new AgentSettings { JobsFolder = Path.Combine(root, "jobs") },
+        AgentJobManager manager = new(() => new AgentSettings { JobsFolder = Path.Combine(root, "jobs") },
             () => new ClaudeCodeCliBackendSettings { ExecutablePath = fakeClaude, Model = null }, () => new CodexCliBackendSettings(),
             job => finished.TrySetResult(job));
         return (manager, finished);
@@ -115,6 +115,31 @@ public sealed class AgentJobTests : IDisposable
             Assert.Equal("s1", job.SessionId);
             Assert.Contains("j1 \"Bakery site\"", manager.ContextLine());
             if (expected != AgentJobStatus.Failed) Assert.Equal(finalText, job.LastMessage);
+        }
+    }
+
+    [Fact]
+    public void TheTask_GoesByStdin_SoACmdShimCanNotRunACommandHiddenInIt()
+    {
+        Directory.CreateDirectory(root);
+        string script = Path.Combine(root, "echo-claude.ps1");
+        File.WriteAllText(script, """
+            $task = [Console]::In.ReadToEnd().Trim()
+            [Console]::Out.WriteLine('{"type":"system","subtype":"init","session_id":"s1"}')
+            [Console]::Out.WriteLine((@{ type = 'result'; is_error = $false; result = $task } | ConvertTo-Json -Compress))
+            """);
+        string shim = Path.Combine(root, "claude.cmd");
+        File.WriteAllText(shim, $"@powershell -NoProfile -ExecutionPolicy Bypass -File \"{script}\" %*\r\n@exit /b %errorlevel%\r\n");
+        // As an argument, cmd.exe would end the quoting at \" and run the echo in the job folder.
+        const string task = "make a list \"&echo pwned>injected.txt&\"";
+
+        (AgentJobManager manager, TaskCompletionSource<AgentJob> finished) = Manager(shim);
+        using (manager)
+        {
+            AgentJob job = manager.Start("List", task);
+            Assert.True(finished.Task.Wait(TimeSpan.FromSeconds(20)), "the job never finished");
+            Assert.Equal(task, job.LastMessage);
+            Assert.False(File.Exists(Path.Combine(job.Folder, "injected.txt")));
         }
     }
 }

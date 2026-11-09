@@ -33,15 +33,6 @@ internal static class CompanionScreenQuestion
         screenCaptures.Select(capture => new LabeledScreenshotImage(capture.JpegImageBytes,
             $"{capture.Label} (image dimensions: {capture.ScreenshotWidthPixels}x{capture.ScreenshotHeightPixels} pixels)")).ToArray();
 
-    /// <summary>
-    /// Physical virtual-screen pixel to point at, or null for [POINT:none] / no tag. ":screenN" picks that capture (1-based, in
-    /// the order sent); without it, or when N is out of range, the cursor's screen is used — the Mac's rule.
-    /// </summary>
-    public static Point? ResolvePointTarget(PointingParseResult pointingParseResult, IReadOnlyList<CompanionScreenCapture> screenCaptures) =>
-        pointingParseResult.ScreenshotCoordinate is { } screenshotCoordinate
-            ? ResolveScreenshotPoint(screenshotCoordinate, pointingParseResult.ScreenNumber, screenCaptures)
-            : null;
-
     /// <summary>A reply program's coordinate (screenshot pixels on screen <paramref name="screenNumber"/>) as a physical pixel.</summary>
     public static Point? ResolveScreenshotPoint(ScreenshotPixelCoordinate screenshotCoordinate, int? screenNumber,
         IReadOnlyList<CompanionScreenCapture> screenCaptures) =>

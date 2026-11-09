@@ -14,8 +14,9 @@ namespace Clicky.Windows.AI;
 /// no history version) each request gets one process, as before. Either way a press can prestart the process
 /// (<see cref="Prestart"/>): Claude Code spends about a second starting up before it reads stdin.
 /// </summary>
-internal sealed class ClaudeCodeCliChatBackend(ClaudeCodeCliBackendSettings settings) : ICompanionChatBackend
+internal sealed class ClaudeCodeCliChatBackend(Func<ClaudeCodeCliBackendSettings> getSettings) : ICompanionChatBackend
 {
+    private ClaudeCodeCliBackendSettings settings => getSettings(); // Read per request: a hand edit of the config file replaces the object.
     internal static readonly TimeSpan SessionIdleLimit = TimeSpan.FromMinutes(10);
     internal const int SessionScreenshotLimit = 32;
     internal const int SessionInputTokenLimit = 60_000;
