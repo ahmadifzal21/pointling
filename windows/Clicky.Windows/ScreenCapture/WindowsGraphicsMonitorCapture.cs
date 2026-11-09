@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Windows.Graphics.Capture;
+using Windows.Security.Authorization.AppCapabilityAccess;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.DirectX.Direct3D11;
 using Windows.Graphics.Imaging;
@@ -26,8 +28,8 @@ internal sealed class WindowsGraphicsMonitorCapture : IDisposable
     public static bool IsSupportedOnThisMachine => GraphicsCaptureSession.IsSupported();
 
     /// <summary>
-    /// Captures the monitor's current contents without the mouse pointer. The yellow capture border stays on:
-    /// turning it off needs package identity (PORTING-PLAN step 9).
+    /// Captures the monitor's current contents without the mouse pointer, and without the yellow capture border where
+    /// Windows allows it (Windows 11 / Server 2022+; Windows 10 always draws it).
     /// </summary>
     public async Task<SoftwareBitmap> CaptureMonitorAsync(IntPtr monitorHandle, CancellationToken cancellationToken)
     {
@@ -36,6 +38,8 @@ internal sealed class WindowsGraphicsMonitorCapture : IDisposable
             direct3DDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, numberOfBuffers: 1, monitorCaptureItem.Size);
         using GraphicsCaptureSession captureSession = framePool.CreateCaptureSession(monitorCaptureItem);
         captureSession.IsCursorCaptureEnabled = false;
+        // If access was denied, Windows ignores this and keeps the border; it never fails the capture.
+        if (await BorderlessAccess.Value) captureSession.IsBorderRequired = false;
 
         TaskCompletionSource firstFrameArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
         framePool.FrameArrived += (_, _) => firstFrameArrived.TrySetResult();
@@ -46,6 +50,25 @@ internal sealed class WindowsGraphicsMonitorCapture : IDisposable
             ?? throw new InvalidOperationException("Windows Graphics Capture signalled a frame but returned none.");
         // Copies the GPU texture into CPU memory before the frame (and its texture) goes back to the pool.
         return await SoftwareBitmap.CreateCopyFromSurfaceAsync(capturedFrame.Surface, BitmapAlphaMode.Premultiplied);
+    }
+
+    /// <summary>Asked once per run, shared by the parallel per-monitor captures.</summary>
+    private static readonly Lazy<Task<bool>> BorderlessAccess = new(RequestBorderlessAccessAsync);
+
+    private static async Task<bool> RequestBorderlessAccessAsync()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348)) return false;
+        try
+        {
+            AppCapabilityAccessStatus status = await GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless);
+            Trace.WriteLine($"Borderless screen capture: {status}.");
+            return status == AppCapabilityAccessStatus.Allowed;
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceWarning($"Couldn't ask for borderless screen capture, the yellow border stays: {exception.Message}");
+            return false;
+        }
     }
 
     private static GraphicsCaptureItem CreateCaptureItemForMonitor(IntPtr monitorHandle)

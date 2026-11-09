@@ -89,11 +89,11 @@ Backends: `claude-code-cli`, `codex-cli`, `cloudflare-worker`.
    shows listening state. Tray shows the shortcut.
 4. **Screen capture**: per-monitor JPEG capture, cursor screen first, labels match the Mac.
    Primary method is Windows Graphics Capture (`Windows.Graphics.Capture`, one frame per
-   monitor via `CreateForMonitor`, system cursor turned off; the yellow capture border stays on
-   in the portable build, see step 9). It reads what the
+   monitor via `CreateForMonitor`, system cursor turned off; the yellow capture border is turned off on Windows 11, which grants
+   unpackaged apps borderless access without a prompt; Windows 10 keeps it). It reads what the
    compositor shows, so GPU-drawn apps and HDR monitors come out right where `BitBlt` can
    return black or washed-out frames. GDI `BitBlt` stays as a per-monitor fallback if WGC
-   fails to start. Requires targeting `net8.0-windows10.0.19041.0`. Tray item "Save debug screenshots" writes them to a folder so you can check them.
+   fails to start. Requires targeting `net8.0-windows10.0.22000.0`. Tray item "Save debug screenshots" writes them to a folder so you can check them.
 5. **AI backends + router**: Claude Code CLI, Codex CLI, Worker; fallback; history (last 10).
    Tray item "Ask about my screen (typed)" for testing without voice.
 6. **Speech-to-text**: NAudio mic capture → Whisper.net in-process (`base.en` first, `small.en`
@@ -110,8 +110,7 @@ Backends: `claude-code-cli`, `codex-cli`, `cloudflare-worker`.
    Windows' built-in voice speaks while Kokoro isn't ready or if it fails.
 8. **Full pipeline**: hotkey → record → transcribe → capture → answer → speak → point;
    transient cursor mode; single-file publish.
-9. **Package identity + installer (after step 8, optional)**: only if the capture border bothers
-   you, or for OCR snapping / sharing Clicky with others.
+9. **Package identity + installer (after step 8, optional)**: for OCR snapping / sharing Clicky with others.
    - 9a. *Identity on your PC (~1-2 days, no outside parties)*: self-signed dev certificate
      trusted in `CurrentUser\TrustedPeople`; an identity manifest ("packaged with external
      location": `AllowExternalContent`, `runFullTrust`, `unvirtualizedResources`,
@@ -139,9 +138,8 @@ Backends: `claude-code-cli`, `codex-cli`, `cloudflare-worker`.
   on the dev PC (Intel Arc), so the CPU runtime first; Whisper.net's Vulkan runtime is an option
   to measure if decoding is slow.
 - **Model downloads** on first use: Whisper `base.en` ~140 MB, Kokoro ~320 MB.
-- **WGC capture border**: Windows draws a yellow border around a captured screen. Turning it
-  off needs package identity with the `graphicsCaptureWithoutBorder` capability plus a one-time
-  user consent, so the portable `.exe` shows the border briefly per capture on Windows 10 and 11
-  alike. Step 9 removes it.
+- **WGC capture border**: Windows draws a yellow border around a captured screen. On Windows 11
+  `RequestAccessAsync(Borderless)` returns Allowed for the unpackaged `.exe` with no prompt (checked
+  2026-11-09, build 26300), so the border is off; Windows 10 can't turn it off and flashes it per capture.
   DRM-protected video is black with either capture method.
 - `ctrl+alt` is AltGr on some keyboard layouts; the shortcut is configurable.

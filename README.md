@@ -53,7 +53,7 @@ You need Windows 10 (version 2004 or later) or Windows 11 on x64, a microphone, 
 git clone https://github.com/ahmadifzal21/clicky-windows.git
 cd clicky-windows\windows
 dotnet build Clicky.Windows.sln -c Release
-.\Clicky.Windows\bin\Release\net8.0-windows10.0.19041.0\Clicky.exe
+.\Clicky.Windows\bin\Release\net8.0-windows10.0.22000.0\Clicky.exe
 ```
 
 Clicky appears in the system tray. The first start downloads the speech models (about 0.5 to 1 GB, progress shows in the
@@ -64,7 +64,7 @@ To make a portable build you can copy to another PC:
 ```powershell
 cd windows\Clicky.Windows
 dotnet publish -c Release
-# -> bin\Release\net8.0-windows10.0.19041.0\win-x64\publish\  (copy the whole folder)
+# -> bin\Release\net8.0-windows10.0.22000.0\win-x64\publish\  (copy the whole folder)
 ```
 
 ## Clicky for Mac

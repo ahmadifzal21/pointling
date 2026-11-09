@@ -49,7 +49,7 @@ A GPU isn't needed. Speech runs on the CPU (Whisper can use a Vulkan GPU if ther
 git clone https://github.com/ahmadifzal21/clicky-windows.git
 cd clicky-windows\windows
 dotnet build Clicky.Windows.sln -c Release
-.\Clicky.Windows\bin\Release\net8.0-windows10.0.19041.0\Clicky.exe
+.\Clicky.Windows\bin\Release\net8.0-windows10.0.22000.0\Clicky.exe
 ```
 
 ### A portable build
@@ -59,7 +59,7 @@ cd windows\Clicky.Windows
 dotnet publish -c Release
 ```
 
-The output in `bin\Release\net8.0-windows10.0.19041.0\win-x64\publish\` is a self-contained `Clicky.exe` (no .NET install
+The output in `bin\Release\net8.0-windows10.0.22000.0\win-x64\publish\` is a self-contained `Clicky.exe` (no .NET install
 needed) plus two folders that must stay next to it: `runtimes\` (the speech engine's native libraries) and `voices\` (the
 Kokoro voices). Copy the whole folder.
 
