@@ -37,7 +37,7 @@ public class CodexCliProtocolTests
     [Fact]
     public void BuildStartInfo_WithoutModelOrImages_OmitsThoseFlags()
     {
-        var startInfo = CodexCliProtocol.BuildStartInfo(new CodexCliBackendSettings { ReasoningEffort = null, WebSearch = false }, [], "out.txt", ".");
+        var startInfo = CodexCliProtocol.BuildStartInfo(new CodexCliBackendSettings { Model = null, ReasoningEffort = null, WebSearch = false }, [], "out.txt", ".");
 
         Assert.DoesNotContain("--model", startInfo.ArgumentList);
         Assert.DoesNotContain("-c", startInfo.ArgumentList);

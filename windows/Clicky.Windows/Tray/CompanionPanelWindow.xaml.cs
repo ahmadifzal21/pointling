@@ -81,7 +81,7 @@ public partial class CompanionPanelWindow : Window
         VoiceNoteTextBlock.Visibility = string.IsNullOrEmpty(voiceNote) ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Controls.Primitives.ToggleButton SegmentButton, ChatBackendKind? Option)> backendSegmentButtons = [];
+    private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Controls.Primitives.ToggleButton SegmentButton, BackendPickerOption Option)> backendSegmentButtons = [];
 
     /// <summary>
     /// One labeled segmented control per picker row. Each segment is a ToggleButton whose checked
@@ -106,25 +106,25 @@ public partial class CompanionPanelWindow : Window
             });
 
             System.Windows.Controls.Primitives.UniformGrid segmentsGrid = new() { Rows = 1 };
-            foreach (ChatBackendKind? option in pickerRow.Options)
+            foreach (BackendPickerOption option in pickerRow.Options)
             {
                 System.Windows.Controls.Primitives.ToggleButton segmentButton = new()
                 {
-                    Content = BackendRoutingPickerRows.GetOptionDisplayName(option),
+                    Content = option.Label,
                     Style = segmentButtonStyle
                 };
                 // Checked/Unchecked, not Click: UI Automation's Toggle (screen readers, voice control) flips IsChecked without raising Click.
                 segmentButton.Checked += (_, _) =>
                 {
-                    if (pickerRow.GetSelectedBackend(clickyConfigurationStore.CurrentConfiguration) != option)
+                    if (!pickerRow.IsSelected(clickyConfigurationStore.CurrentConfiguration, option))
                     {
-                        clickyConfigurationStore.UpdateAndSave(configuration => pickerRow.SetSelectedBackend(configuration, option));
+                        clickyConfigurationStore.UpdateAndSave(configuration => pickerRow.SetSelectedValue(configuration, option.Value));
                     }
                 };
                 // A segment can't be turned off directly; only choosing another option moves the selection.
                 segmentButton.Unchecked += (_, _) =>
                 {
-                    if (pickerRow.GetSelectedBackend(clickyConfigurationStore.CurrentConfiguration) == option)
+                    if (pickerRow.IsSelected(clickyConfigurationStore.CurrentConfiguration, option))
                     {
                         segmentButton.IsChecked = true;
                     }
@@ -188,9 +188,9 @@ public partial class CompanionPanelWindow : Window
 
     private void ApplyConfiguration(ClickyConfiguration clickyConfiguration)
     {
-        foreach ((BackendRoutingPickerRow pickerRow, System.Windows.Controls.Primitives.ToggleButton segmentButton, ChatBackendKind? option) in backendSegmentButtons)
+        foreach ((BackendRoutingPickerRow pickerRow, System.Windows.Controls.Primitives.ToggleButton segmentButton, BackendPickerOption option) in backendSegmentButtons)
         {
-            segmentButton.IsChecked = pickerRow.GetSelectedBackend(clickyConfiguration) == option;
+            segmentButton.IsChecked = pickerRow.IsSelected(clickyConfiguration, option);
         }
 
         PushToTalkShortcutRun.Text = CompanionPanelText.FormatEffectiveShortcutForDisplay(clickyConfiguration.PushToTalkShortcut);

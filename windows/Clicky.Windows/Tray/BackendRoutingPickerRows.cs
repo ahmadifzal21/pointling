@@ -3,44 +3,47 @@ using Clicky.Windows.Configuration;
 
 namespace Clicky.Windows.Tray;
 
+/// <summary>One choice in a picker: its short label and the value written to the config (null means "None" / "Default").</summary>
+internal sealed record BackendPickerOption(string Label, object? Value);
+
 /// <summary>
-/// One backend picker (Answer or Fallback). Shared by the panel's segmented pickers and
-/// the tray menu's submenus, so both always offer the same choices and write the same setting.
-/// A null option means "None" (only offered for Fallback, where null disables fallback).
+/// One picker (Answer, Fallback, Claude model, Codex model). Shared by the panel's segmented pickers and the tray menu's
+/// submenus, so both always offer the same choices and write the same setting.
 /// </summary>
 internal sealed record BackendRoutingPickerRow(
     string Title,
-    IReadOnlyList<ChatBackendKind?> Options,
-    Func<ClickyConfiguration, ChatBackendKind?> GetSelectedBackend,
-    Action<ClickyConfiguration, ChatBackendKind?> SetSelectedBackend);
+    string MenuTitle,
+    IReadOnlyList<BackendPickerOption> Options,
+    Func<ClickyConfiguration, object?> GetSelectedValue,
+    Action<ClickyConfiguration, object?> SetSelectedValue)
+{
+    public bool IsSelected(ClickyConfiguration configuration, BackendPickerOption option) =>
+        Equals(GetSelectedValue(configuration), option.Value);
+}
 
 internal static class BackendRoutingPickerRows
 {
-    private static readonly ChatBackendKind?[] AllBackends =
-        [ChatBackendKind.ClaudeCodeCli, ChatBackendKind.CodexCli, ChatBackendKind.CloudflareWorker];
+    private static readonly BackendPickerOption[] AllBackends =
+        [new("Claude", ChatBackendKind.ClaudeCodeCli), new("Codex", ChatBackendKind.CodexCli), new("Worker", ChatBackendKind.CloudflareWorker)];
 
     public static IReadOnlyList<BackendRoutingPickerRow> All { get; } =
     [
-        CreateJobRow("Answer", CompanionJobKind.Answer),
-        new BackendRoutingPickerRow(
-            "Fallback",
-            [.. AllBackends, null],
+        new("Answer", "Answer with", AllBackends,
+            configuration => configuration.JobRouting.GetBackendForJob(CompanionJobKind.Answer),
+            (configuration, value) => configuration.JobRouting.SetBackendForJob(CompanionJobKind.Answer, (ChatBackendKind)value!)),
+        new("Fallback", "Fallback with", [.. AllBackends, new("None", null)],
             configuration => configuration.JobRouting.Fallback,
-            (configuration, selectedBackend) => configuration.JobRouting.Fallback = selectedBackend)
+            (configuration, value) => configuration.JobRouting.Fallback = (ChatBackendKind?)value),
+        // Pointing bench 2026-11-09: Sonnet (low effort) is fastest; Opus about 1 s slower and points better; Haiku is no faster.
+        new("Claude", "Claude model", [new("Sonnet", "sonnet"), new("Opus", "opus"), new("Haiku", "haiku")],
+            configuration => configuration.ClaudeCodeCli.Model,
+            (configuration, value) => configuration.ClaudeCodeCli.Model = (string?)value),
+        // shortcut: Codex's model list changes with its releases; any slug still works in clicky.config.json. Upgrade by reading
+        // ~/.codex/models_cache.json if these go stale. "Default" leaves the choice to ~/.codex/config.toml.
+        new("Codex", "Codex model", [new("Luna", "gpt-6-luna"), new("Sol", "gpt-6.1-sol"), new("Terra", "gpt-6.1-terra"), new("Default", null)],
+            configuration => configuration.CodexCli.Model,
+            (configuration, value) => configuration.CodexCli.Model = (string?)value)
     ];
-
-    /// <summary>Short label that fits a segmented picker; the tray menu uses it too.</summary>
-    public static string GetOptionDisplayName(ChatBackendKind? chatBackendKind)
-    {
-        return chatBackendKind switch
-        {
-            ChatBackendKind.ClaudeCodeCli => "Claude",
-            ChatBackendKind.CodexCli => "Codex",
-            ChatBackendKind.CloudflareWorker => "Worker",
-            null => "None",
-            _ => throw new ArgumentOutOfRangeException(nameof(chatBackendKind), chatBackendKind, "Unknown backend")
-        };
-    }
 
     /// <summary>Opens clicky.config.json in the user's .json editor, or Notepad if none is associated.</summary>
     public static void OpenConfigurationFileInEditor(string configurationFilePath)
@@ -53,15 +56,5 @@ internal static class BackendRoutingPickerRows
         {
             Process.Start(new ProcessStartInfo("notepad.exe", $"\"{configurationFilePath}\"") { UseShellExecute = true });
         }
-    }
-
-    private static BackendRoutingPickerRow CreateJobRow(string title, CompanionJobKind companionJobKind)
-    {
-        return new BackendRoutingPickerRow(
-            title,
-            AllBackends,
-            configuration => configuration.JobRouting.GetBackendForJob(companionJobKind),
-            // Job rows never offer "None", so the value is always non-null here.
-            (configuration, selectedBackend) => configuration.JobRouting.SetBackendForJob(companionJobKind, selectedBackend!.Value));
     }
 }

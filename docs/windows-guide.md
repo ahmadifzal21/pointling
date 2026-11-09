@@ -108,12 +108,13 @@ does this mean?" while circling a word just works.
 - **Show Clicky**: keep the blue cursor on screen all the time, or only while it's answering.
 - **Start with Windows**: open Clicky in the tray when you sign in.
 - **AI backends**: which backend answers (**Answer**) and the **Fallback** tried once if the first fails: Claude, Codex,
-  Worker, or None.
+  Worker, or None. **Claude** picks the Claude model (Sonnet, Opus, Haiku); **Codex** picks the Codex model (Luna, Sol,
+  Terra, or Default, which uses your `~/.codex/config.toml`).
 - **Open config file**, **Open memory file**.
 - **Background jobs**: the jobs list, **Open jobs folder**, **Stop running jobs**.
 - **Quit Clicky**.
 
-**Right-click** for the menu: Open config file, Ask about my screen (typed), Test pointing, Speak test line, Save debug
+**Right-click** for the menu: the same four pickers, Open config file, Ask about my screen (typed), Test pointing, Speak test line, Save debug
 screenshots, Quit Clicky.
 
 ### What goes with each question
@@ -235,7 +236,7 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
   "readBrowserPage": true,
   "saveTurns": false,
   "claudeCodeCli": { "executablePath": "claude", "model": "sonnet", "effort": "low", "keepSessionAlive": true, "webTools": true },
-  "codexCli": { "executablePath": "codex", "model": null, "reasoningEffort": "low", "webSearch": true },
+  "codexCli": { "executablePath": "codex", "model": "gpt-6-luna", "reasoningEffort": "low", "webSearch": true },
   "cloudflareWorker": { "workerBaseUrl": "", "model": "claude-sonnet-5-5" },
   "voice": { "speechToText": "foundry-local", "whisperModel": "base.en", "kokoroVoice": "af_heart" },
   "agents": { "backend": "claude-code-cli", "model": null, "jobsFolder": "%USERPROFILE%\\Clicky Jobs" }
@@ -250,7 +251,8 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | `startWithWindows` | Start Clicky when you sign in. |
 | `readBrowserPage` | Send the visible text of the Chrome or Edge page with each question. |
 | `saveTurns` | Developer option: save each turn's screenshots, request and reply to `%LOCALAPPDATA%\Clicky\turns` (for the bench). Off by default. |
-| `claudeCodeCli.model` | `sonnet` (default), `haiku` (faster, often points just as well) or `opus`. |
+| `claudeCodeCli.model` | `sonnet` (default, fastest), `opus` (about 1 s slower, points better) or `haiku` (no faster here). Any Claude Code model name works. |
+| `codexCli.model` | `gpt-6-luna` (default: the fastest and most accurate Codex model in the bench), `gpt-6.1-sol`, `gpt-6.1-terra`, any other Codex model, or `null` for your `~/.codex/config.toml` choice. |
 | `claudeCodeCli.effort` | How long Claude thinks: `low` (default, fastest), `medium`, `high`. |
 | `claudeCodeCli.keepSessionAlive` | Keep one Claude process across questions, so follow-ups start faster and Claude remembers earlier screens. |
 | `claudeCodeCli.webTools` | Allow Claude to search the web. |
@@ -302,7 +304,7 @@ Read a log before sharing it.
 | It hears only silence | Windows microphone privacy setting (see [first run](#what-happens-the-first-time)) and the default input device in Sound settings. |
 | "Claude Code was not found" | Install Claude Code, or set `claudeCodeCli.executablePath` to the full path of `claude.exe` / `claude.cmd`. |
 | "Claude Code is not logged in" | Run `claude` in a terminal and log in, then ask again. |
-| Answers are slow | Use Claude rather than Codex for **Answer** (Codex takes about 6 to 8 s before its first word, Claude about 2). Keep `effort` at `low`; try `model: "haiku"`. |
+| Answers are slow | Use Claude rather than Codex for **Answer** (Codex takes about 6 to 8 s before its first word, Claude about 2). Keep `effort` at `low`. Model choice changes speed by only about 1 s. |
 | The voice sounds robotic | The Kokoro voice is still downloading; the Windows voice fills in until then. |
 | The ring is in the wrong place | Use **Test pointing** in the tray menu to check pointing on each monitor, and **Save debug screenshots** to see what Clicky saw. |
 | A walkthrough step didn't move on | It moves on after a click on the ring, or after a click or scroll that visibly changes the screen. Typing alone doesn't count; ask "next?" by voice. |

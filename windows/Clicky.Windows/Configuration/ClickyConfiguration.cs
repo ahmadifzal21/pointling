@@ -142,8 +142,8 @@ public sealed class CodexCliBackendSettings
     /// <summary>Path to the codex executable. A bare name is resolved on PATH.</summary>
     public string ExecutablePath { get; set; } = "codex";
 
-    /// <summary>Passed as -m. Null uses whatever ~/.codex/config.toml defaults to.</summary>
-    public string? Model { get; set; }
+    /// <summary>Passed as -m. Null uses whatever ~/.codex/config.toml defaults to. Luna: fastest and most accurate pointer in the 2026-11-09 bench.</summary>
+    public string? Model { get; set; } = "gpt-6-luna";
 
     /// <summary>Passed as -c model_reasoning_effort=... Low cuts most of Codex's thinking time before the first word.</summary>
     public string? ReasoningEffort { get; set; } = "low";

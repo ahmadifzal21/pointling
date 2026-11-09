@@ -11,7 +11,7 @@ internal sealed class TrayContextMenu : IDisposable
 {
     private readonly ClickyConfigurationStore clickyConfigurationStore;
     private readonly System.Windows.Forms.ToolStripMenuItem startWithWindowsMenuItem = new("Start with Windows");
-    private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Forms.ToolStripMenuItem OptionItem, ChatBackendKind? Option)> backendOptionMenuItems = [];
+    private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Forms.ToolStripMenuItem OptionItem, BackendPickerOption Option)> backendOptionMenuItems = [];
 
     public System.Windows.Forms.ContextMenuStrip ContextMenuStrip { get; } = new();
 
@@ -22,11 +22,11 @@ internal sealed class TrayContextMenu : IDisposable
 
         foreach (BackendRoutingPickerRow pickerRow in BackendRoutingPickerRows.All)
         {
-            System.Windows.Forms.ToolStripMenuItem pickerSubmenu = new($"{pickerRow.Title} with");
-            foreach (ChatBackendKind? option in pickerRow.Options)
+            System.Windows.Forms.ToolStripMenuItem pickerSubmenu = new(pickerRow.MenuTitle);
+            foreach (BackendPickerOption option in pickerRow.Options)
             {
-                System.Windows.Forms.ToolStripMenuItem optionItem = new(BackendRoutingPickerRows.GetOptionDisplayName(option));
-                optionItem.Click += (_, _) => clickyConfigurationStore.UpdateAndSave(configuration => pickerRow.SetSelectedBackend(configuration, option));
+                System.Windows.Forms.ToolStripMenuItem optionItem = new(option.Label);
+                optionItem.Click += (_, _) => clickyConfigurationStore.UpdateAndSave(configuration => pickerRow.SetSelectedValue(configuration, option.Value));
                 pickerSubmenu.DropDownItems.Add(optionItem);
                 backendOptionMenuItems.Add((pickerRow, optionItem, option));
             }
@@ -65,9 +65,9 @@ internal sealed class TrayContextMenu : IDisposable
     private void RefreshCheckMarks(ClickyConfiguration clickyConfiguration)
     {
         startWithWindowsMenuItem.Checked = clickyConfiguration.StartWithWindows;
-        foreach ((BackendRoutingPickerRow pickerRow, System.Windows.Forms.ToolStripMenuItem optionItem, ChatBackendKind? option) in backendOptionMenuItems)
+        foreach ((BackendRoutingPickerRow pickerRow, System.Windows.Forms.ToolStripMenuItem optionItem, BackendPickerOption option) in backendOptionMenuItems)
         {
-            optionItem.Checked = pickerRow.GetSelectedBackend(clickyConfiguration) == option;
+            optionItem.Checked = pickerRow.IsSelected(clickyConfiguration, option);
         }
     }
 
