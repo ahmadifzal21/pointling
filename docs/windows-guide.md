@@ -36,9 +36,11 @@ project, not affiliated with Farza's team or their official app, [HeyClicky](htt
   - **Codex CLI**: install Codex and log in. It works the same way but is slower to start answering.
   - **Cloudflare Worker**: the [`worker/`](../worker/) from this repo, deployed with your own Anthropic key. Use it if you
     don't want a CLI on this PC.
-  - **A local model**: any vision model behind an OpenAI-compatible server (llama.cpp's `llama-server`, LM Studio,
-    Ollama). Nothing leaves your PC, but it needs a strong GPU: on a laptop's built-in graphics a 2B model took 3–11 s
-    and pointed at the right thing about 2 times in 8, against Claude's 5 and Codex's 8.
+  - **An API endpoint** (**API**): any vision model behind an API, in the **OpenAI** format (`/chat/completions`: llama.cpp's
+    `llama-server`, LM Studio, Ollama, OpenRouter, OpenAI…) or the **Claude** format (Anthropic's `/messages`: Anthropic's
+    own API with your key, or a server that speaks it). A local model keeps everything on your PC but needs a strong
+    GPU: on a laptop's built-in graphics a 2B model took 3–11 s and pointed at the right thing about 2 times in 8, against
+    Claude's 5 and Codex's 8.
 - **To build from source:** the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
 - **Disk space:** about 1 GB for the speech models, downloaded on first run.
 
@@ -111,13 +113,17 @@ does this mean?" while circling a word just works.
 - **Show Clicky**: keep the blue cursor on screen all the time, or only while it's answering.
 - **Start with Windows**: open Clicky in the tray when you sign in.
 - **AI backends**: which backend answers (**Answer**) and the **Fallback** tried once if the first fails: Claude, Codex,
-  Worker, Local, or None. **Claude** picks the Claude model (Sonnet, Opus, Haiku); **Codex** picks the Codex model (Luna, Sol,
-  Terra, or Default, which uses your `~/.codex/config.toml`).
+  Worker, API, or None. **Claude** picks the Claude model (Sonnet, Opus, Haiku); **Codex** picks the Codex model (Luna, Sol,
+  Terra, or Default, which uses your `~/.codex/config.toml`). **API format** picks how the API backend talks: **Claude**
+  (Anthropic's Messages API) or **OpenAI** (Chat Completions).
+- **Complex questions go to Codex.** A question with words like *why, explain, write, fix, debug, plan, draft, compare,
+  set up* (or more than 12 words) is answered by Codex, which points more accurately; the rest go to your Answer choice,
+  which is faster. Each decision is a `Route:` line in the log. Change or turn it off with `jobRouting.complex`.
 - **Open config file**, **Open memory file**.
 - **Background jobs**: the jobs list, **Open jobs folder**, **Stop running jobs**.
 - **Quit Clicky**.
 
-**Right-click** for the menu: the same four pickers, Start with Windows, **Instant listening**, Open config file, Ask about my screen (typed), Test pointing, Speak test line, Save debug
+**Right-click** for the menu: the same five pickers, Start with Windows, **Instant listening**, Open config file, Ask about my screen (typed), Test pointing, Speak test line, Save debug
 screenshots, Quit Clicky.
 
 ### What goes with each question
@@ -232,7 +238,7 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 
 ```json
 {
-  "jobRouting": { "answer": "claude-code-cli", "fallback": "codex-cli" },
+  "jobRouting": { "answer": "claude-code-cli", "fallback": "codex-cli", "complex": "codex-cli" },
   "pushToTalkShortcut": "ctrl+alt",
   "isClickyCursorAlwaysVisible": true,
   "startWithWindows": false,
@@ -241,7 +247,7 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
   "claudeCodeCli": { "executablePath": "claude", "model": "sonnet", "effort": "low", "keepSessionAlive": true, "webTools": true },
   "codexCli": { "executablePath": "codex", "model": "gpt-6-luna", "reasoningEffort": "low", "webSearch": true },
   "cloudflareWorker": { "workerBaseUrl": "", "model": "claude-sonnet-5-5" },
-  "localModel": { "baseUrl": "http://127.0.0.1:8080/v1", "model": "", "apiKey": "", "responseTimeoutSeconds": 120 },
+  "apiEndpoint": { "baseUrl": "http://127.0.0.1:8080/v1", "apiFormat": "openai", "model": "", "apiKey": "", "responseTimeoutSeconds": 120 },
   "voice": { "speechToText": "foundry-local", "whisperModel": "base.en", "kokoroVoice": "af_heart", "instantListening": false },
   "agents": { "backend": "claude-code-cli", "model": null, "jobsFolder": "%USERPROFILE%\\Clicky Jobs" }
 }
@@ -249,7 +255,8 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 
 | Setting | What it does |
 |---|---|
-| `jobRouting.answer` / `.fallback` | Which backend answers questions, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `cloudflare-worker`, `local-model` (fallback can be `null`). |
+| `jobRouting.answer` / `.fallback` | Which backend answers questions, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `cloudflare-worker`, `api-endpoint` (fallback can be `null`). |
+| `jobRouting.complex` | The backend for questions the keyword rule calls complex (default `codex-cli`). `null`, or the same as `answer`, sends every question to `answer`. If it fails, the fallback is tried, or `answer` when the fallback is the same backend. |
 | `pushToTalkShortcut` | The talk key, e.g. `ctrl+alt`, `ctrl+shift+space`, `win+alt+f12`. |
 | `isClickyCursorAlwaysVisible` | Keep the blue cursor on screen ("Show Clicky"). |
 | `startWithWindows` | Start Clicky when you sign in. |
@@ -262,18 +269,30 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | `claudeCodeCli.webTools` | Allow Claude to search the web. |
 | `codexCli.reasoningEffort` / `webSearch` | The same two for Codex. |
 | `cloudflareWorker.workerBaseUrl` | Your deployed Worker's URL, when using the Worker backend. |
-| `localModel.baseUrl` / `.model` / `.apiKey` | The local backend's OpenAI-compatible server: `llama-server` `http://127.0.0.1:8080/v1`, LM Studio `http://127.0.0.1:1234/v1`, Ollama `http://127.0.0.1:11434/v1`. Leave `model` empty for the server's loaded model (Ollama needs a name, e.g. `qwen2.5vl:7b`). Use a vision model. |
+| `apiEndpoint.apiFormat` | `openai` (POST `{baseUrl}/chat/completions`, key as a Bearer token) or `anthropic` (POST `{baseUrl}/messages`, key as `x-api-key`, `anthropic-version: 2023-06-01`). The **API format** buttons set it. |
+| `apiEndpoint.baseUrl` / `.model` / `.apiKey` | Where the API backend sends questions, usually ending in `/v1`. See the table below. Leave `model` empty only for servers that use their loaded model. The model must accept images. |
+
+| Provider | `apiFormat` | `baseUrl` | Key | `model` |
+|---|---|---|---|---|
+| llama.cpp `llama-server` (start it with `--mmproj` for images) | `openai` | `http://127.0.0.1:8080/v1` | none | optional |
+| LM Studio | `openai` | `http://127.0.0.1:1234/v1` | none | the loaded model's id |
+| Ollama | `openai` | `http://127.0.0.1:11434/v1` | none | required, e.g. `qwen2.5vl:7b` |
+| OpenRouter (paid) | `openai` | `https://openrouter.ai/api/v1` | required | required, an id from openrouter.ai/models |
+| OpenAI (paid) | `openai` | `https://api.openai.com/v1` | required | required; reasoning models get `max_completion_tokens` automatically |
+| Anthropic (paid) | `anthropic` | `https://api.anthropic.com/v1` | required | required, e.g. `claude-sonnet-5-5` |
+
+Azure OpenAI isn't supported: it uses deployment URLs and an `api-key` header. Paid APIs charge their normal price for every question: Clicky's ~5k-token instructions plus one image per screen.
 | `voice.speechToText` | `foundry-local` (default: Foundry Local's streaming speech model, with Whisper as fallback), or `whisper-local`. |
 | `voice.whisperModel` | `base.en` (about 140 MB) or `small.en` (about 470 MB, more accurate). |
 | `voice.kokoroVoice` | Clicky speaks with Kokoro, on your PC. The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
-| `voice.instantListening` | Keep the microphone open while Clicky runs, so every press records at once, including the 0.3 s before it. Off by default: Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality. When off, the microphone stays open for 2 minutes after each question, so follow-ups start at once. |
+| `voice.instantListening` | Keep the microphone open while Clicky runs, so every press records at once, including the 0.3 s before it. Off by default: Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality. When off, the microphone stays open for 2 minutes after each question, so follow-ups start at once, and Clicky opens and closes it once at startup so the first press isn't slower (the microphone icon shows for about a second). |
 | `agents.backend` / `model` / `jobsFolder` | Which CLI runs background jobs, its model, and where job folders go. |
 
 ## 8. Privacy and safety
 
 **What leaves your PC.** Your screenshots, your words, and the context line (app, window title, page text when a browser is
 in front, your memory file) go to the AI backend you chose: Anthropic through Claude Code, OpenAI through Codex, your own
-Worker, or the local model server you set up. Speech-to-text and text-to-speech always stay on your PC.
+Worker, or the API endpoint you set up (and, for a service like OpenRouter, the model's company). Speech-to-text and text-to-speech always stay on your PC.
 
 **What Clicky can and can't do on its own.**
 
@@ -343,7 +362,7 @@ Let go ──► question + screenshots + [context] ──► Claude Code / Code
 |---|---|
 | `App.xaml.cs` | Start-up and wiring: single instance, tray, overlays, hooks, backends. |
 | `Companion/` | The turn loop (`TypedScreenQuestionRunner`), the reply-script reader and pacer (`ReplyProgramReader`, `ReplyPlayback`), walkthroughs (`GuidedWalkthrough`), highlight gestures, memory, actions, conversation history, and the system prompt (`Prompts/companion.md`). |
-| `AI/` | The backends: `claude -p` in stream-json mode with one session kept across turns, `codex exec`, the Worker; the router with fallback. |
+| `AI/` | The backends: `claude -p` in stream-json mode with one session kept across turns, `codex exec`, the Worker, the API endpoint (OpenAI or Claude format); the router with keyword routing and fallback. |
 | `Overlay/` | The per-monitor transparent overlay, the blue cursor, the drawing layer, cards, 3D figures and result-card windows. |
 | `Input/` | Low-level keyboard hook (push-to-talk gestures) and mouse hook (walkthrough clicks, highlight trail), installed only while needed. |
 | `ScreenCapture/` | Multi-monitor capture (WGC with a GDI fallback) and the screen-settle waiter. |

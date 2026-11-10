@@ -25,7 +25,7 @@ internal static class BackendRoutingPickerRows
 {
     private static readonly BackendPickerOption[] AllBackends =
         [new("Claude", ChatBackendKind.ClaudeCodeCli), new("Codex", ChatBackendKind.CodexCli), new("Worker", ChatBackendKind.CloudflareWorker),
-            new("Local", ChatBackendKind.LocalModel)];
+            new("API", ChatBackendKind.ApiEndpoint)];
 
     public static IReadOnlyList<BackendRoutingPickerRow> All { get; } =
     [
@@ -43,7 +43,12 @@ internal static class BackendRoutingPickerRows
         // ~/.codex/models_cache.json if these go stale. "Default" leaves the choice to ~/.codex/config.toml.
         new("Codex", "Codex model", [new("Luna", "gpt-6-luna"), new("Sol", "gpt-6.1-sol"), new("Terra", "gpt-6.1-terra"), new("Default", null)],
             configuration => configuration.CodexCli.Model,
-            (configuration, value) => configuration.CodexCli.Model = (string?)value)
+            (configuration, value) => configuration.CodexCli.Model = (string?)value),
+        // The API backend's wire format (E12 T12.9): Claude = the Anthropic Messages API, OpenAI = Chat Completions.
+        new("API format", "API format", [new("Claude", ApiEndpointSettings.AnthropicFormat), new("OpenAI", ApiEndpointSettings.OpenAiFormat)],
+            configuration => AI.ApiEndpointChatBackend.IsAnthropicFormat(configuration.ApiEndpoint)
+                ? ApiEndpointSettings.AnthropicFormat : ApiEndpointSettings.OpenAiFormat,
+            (configuration, value) => configuration.ApiEndpoint.ApiFormat = (string)value!)
     ];
 
     /// <summary>Opens clicky.config.json in the user's .json editor, or Notepad if none is associated.</summary>

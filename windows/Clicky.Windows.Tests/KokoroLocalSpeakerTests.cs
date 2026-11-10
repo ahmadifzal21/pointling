@@ -295,6 +295,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         public void Play()
         {
             HasPlayed = true;
+            isStopped = false; // The speaker keeps one output open and plays it again for the next reply.
             PlaybackState = PlaybackState.Playing;
             byte[] readBuffer = new byte[4800];
             Task.Run(() => { while (!isStopped) { waveProvider!.Read(readBuffer, 0, readBuffer.Length); Thread.Sleep(1); } });

@@ -15,8 +15,8 @@ public enum ChatBackendKind
     /// The existing Cloudflare Worker /chat route (worker/src/index.ts), which holds an API key.
     CloudflareWorker,
 
-    /// A model the user runs behind an OpenAI-compatible server (llama-server, LM Studio, Ollama).
-    LocalModel
+    /// A model behind an API the user points Clicky at, local or paid, in the OpenAI or Claude (Anthropic) format.
+    ApiEndpoint
 }
 
 /// <summary>
@@ -54,7 +54,7 @@ public sealed class ClickyConfiguration
 
     public CloudflareWorkerBackendSettings CloudflareWorker { get; set; } = new();
 
-    public LocalModelBackendSettings LocalModel { get; set; } = new();
+    public ApiEndpointSettings ApiEndpoint { get; set; } = new();
 
     public VoiceSettings Voice { get; set; } = new();
 
@@ -96,6 +96,12 @@ public sealed class JobBackendRouting
     /// Ignored when it's the same backend that just failed.
     /// </summary>
     public ChatBackendKind? Fallback { get; set; } = ChatBackendKind.CodexCli;
+
+    /// <summary>
+    /// Questions the keyword rule calls complex (why / explain / write / fix / plan…, or more than 12 words) go to this backend;
+    /// the rest go to <see cref="Answer"/>. Null, or the same as Answer, sends every question to Answer (E12 T12.5).
+    /// </summary>
+    public ChatBackendKind? Complex { get; set; } = ChatBackendKind.CodexCli;
 
     public ChatBackendKind GetBackendForJob(CompanionJobKind companionJobKind)
     {
@@ -181,18 +187,31 @@ public sealed class CloudflareWorkerBackendSettings
     public int ResponseTimeoutSeconds { get; set; } = 120;
 }
 
-public sealed class LocalModelBackendSettings
+public sealed class ApiEndpointSettings
 {
+    public const string OpenAiFormat = "openai";
+    public const string AnthropicFormat = "anthropic";
+
     /// <summary>
-    /// The server's OpenAI-compatible base URL: llama-server "http://127.0.0.1:8080/v1", LM Studio "http://127.0.0.1:1234/v1",
-    /// Ollama "http://127.0.0.1:11434/v1". Screenshots are sent here, so point it only at a server you trust.
+    /// The API's base URL, usually ending in /v1: llama-server "http://127.0.0.1:8080/v1", LM Studio "http://127.0.0.1:1234/v1",
+    /// Ollama "http://127.0.0.1:11434/v1", OpenRouter "https://openrouter.ai/api/v1", Anthropic "https://api.anthropic.com/v1".
+    /// Screenshots are sent here, so point it only at a server you trust.
     /// </summary>
     public string BaseUrl { get; set; } = "http://127.0.0.1:8080/v1";
 
-    /// <summary>The model name; empty lets llama-server and LM Studio use the loaded model (Ollama needs one, e.g. "qwen2.5vl:7b").</summary>
+    /// <summary>
+    /// "openai" (POST {baseUrl}/chat/completions, Bearer key) or "anthropic" (POST {baseUrl}/messages, x-api-key): the two
+    /// buttons under "API format" in the panel and tray.
+    /// </summary>
+    public string ApiFormat { get; set; } = OpenAiFormat;
+
+    /// <summary>
+    /// The model name; empty lets llama-server and LM Studio use the loaded model. Ollama, OpenRouter, OpenAI and Anthropic need
+    /// one (e.g. "qwen2.5vl:7b"). It must accept images.
+    /// </summary>
     public string Model { get; set; } = "";
 
-    /// <summary>Sent as a bearer token when set; local servers usually need none.</summary>
+    /// <summary>Sent as a Bearer token (OpenAI format) or x-api-key (Claude format) when set; local servers usually need none.</summary>
     public string ApiKey { get; set; } = "";
 
     public int ResponseTimeoutSeconds { get; set; } = 120;

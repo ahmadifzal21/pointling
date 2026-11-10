@@ -154,6 +154,9 @@ internal sealed class TypedScreenQuestionRunner(
     /// <summary>The guided walkthrough (E11 T11.12-T11.17), attached after construction since it starts this runner's follow-ups.</summary>
     public GuidedWalkthrough? Walkthrough { get; set; }
 
+    /// <summary>The backend keyword routing picked for the last question; its walkthrough follow-ups use it too (null: the Answer backend).</summary>
+    private ChatBackendKind? walkthroughBackend;
+
     /// <summary>The walkthrough step the last reply was on (its step(n)); a follow-up continues from it.</summary>
     private int walkthroughStep;
     private int latestTurnId;
@@ -367,12 +370,16 @@ internal sealed class TypedScreenQuestionRunner(
                     [.. appNotes, highlightLine ?? "", pageLine ?? "", conversationHistory.EarlierSummary ?? "", .. TurnContextSources.SelectMany(source => source())]);
                 CompanionChatRequest request = CompanionScreenQuestion.BuildChatRequest(userPrompt, screenCaptures, conversationHistory.GetExchanges())
                     with { TurnContext = turnContext, HistoryVersion = conversationHistory.Version, OnWebContent = () => turnHasUntrustedText = turnReadUntrustedText = true };
+                // Keyword routing (E12 T12.5): a question picks its backend; a walkthrough's follow-ups stay with the one it picked.
+                ChatBackendKind? chosenBackend = trigger.IsWalkthrough ? walkthroughBackend : chatBackendRouter.ChooseBackendForQuestion(userQuestion);
+                if (!trigger.IsWalkthrough) walkthroughBackend = chosenBackend;
+                if (chosenBackend is not null) chatBackendRouter.DiscardPrestarted(keep: chosenBackend);
                 routedResponse = await chatBackendRouter.GetResponseAsync(CompanionJobKind.Answer, request,
                     cancellationToken, textDelta =>
                     {
                         TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.TextDelta, textDelta);
                         textDeltas.Writer.TryWrite(textDelta);
-                    });
+                    }, chosenBackend);
                 turnToSave = (request, routedResponse);
                 if (turnReadUntrustedText) untrustedTextAtVersion = conversationHistory.Version;
             }
@@ -543,6 +550,6 @@ internal sealed class TypedScreenQuestionRunner(
             new ClaudeCodeCliChatBackend(() => clickyConfigurationStore.CurrentConfiguration.ClaudeCodeCli),
             new CodexCliChatBackend(() => clickyConfigurationStore.CurrentConfiguration.CodexCli),
             new CloudflareWorkerChatBackend(() => clickyConfigurationStore.CurrentConfiguration.CloudflareWorker),
-            new LocalModelChatBackend(() => clickyConfigurationStore.CurrentConfiguration.LocalModel)
+            new ApiEndpointChatBackend(() => clickyConfigurationStore.CurrentConfiguration.ApiEndpoint)
         ]);
 }

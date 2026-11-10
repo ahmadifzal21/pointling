@@ -29,20 +29,22 @@ public sealed class VoiceTurnBench
         "Where is the start button?",
         "How do I change my display resolution?",
         "What is this window for?",
-        "Where do I close this window?"
+        "Where do I close this window?",
+        "Explain what this window is for and how I should use it" // Complex (E12 T12.5): with the claude config it goes to Codex.
     ];
 
-    private sealed record BenchConfig(string Name, ChatBackendKind Kind, Func<ICompanionChatBackend> CreateBackend);
+    private sealed record BenchConfig(string Name, ChatBackendKind Kind, ChatBackendKind? Complex);
 
     private static readonly BenchConfig[] AllConfigs =
     [
-        // App defaults: Sonnet, low effort, one session kept across turns; Codex gpt-6-luna, low.
-        new("claude", ChatBackendKind.ClaudeCodeCli, () => new ClaudeCodeCliChatBackend(() => new ClaudeCodeCliBackendSettings())),
-        new("codex", ChatBackendKind.CodexCli, () => new CodexCliChatBackend(() => new CodexCliBackendSettings()))
+        // App defaults: Answer = Claude (Sonnet, low effort, one session kept across turns), complex questions to Codex
+        // (gpt-6-luna, low; both prestarted at the press). "codex" answers everything with Codex, so it routes nothing.
+        new("claude", ChatBackendKind.ClaudeCodeCli, ChatBackendKind.CodexCli),
+        new("codex", ChatBackendKind.CodexCli, null)
     ];
 
     private sealed record TurnRow(string Config, int Turn, string Mic, double UiBlockedMs, double ListeningSetMs, double ListeningPaintedMs,
-        double MicRecordingMs, double FirstBufferMs, double HoldSeconds, IReadOnlyDictionary<string, double> FromRelease, string Transcript);
+        double MicRecordingMs, double FirstBufferMs, double HoldSeconds, IReadOnlyDictionary<string, double> FromRelease, string Transcript, string AnsweredBy);
 
     [Fact]
     public void MeasureEveryPhaseOfAVoiceTurn()
@@ -112,7 +114,8 @@ public sealed class VoiceTurnBench
             cursorOverlayManager.CompanionStatusChanged += RecordListening;
 
             CompanionInteractionStateMachine stateMachine = new(cursorOverlayManager.SetVoiceState);
-            ChatBackendRouter router = new(() => new JobBackendRouting { Answer = config.Kind, Fallback = null }, [config.CreateBackend()]);
+            ChatBackendRouter router = new(() => new JobBackendRouting { Answer = config.Kind, Fallback = null, Complex = config.Complex },
+                [new ClaudeCodeCliChatBackend(() => new ClaudeCodeCliBackendSettings()), new CodexCliChatBackend(() => new CodexCliBackendSettings())]);
             TypedScreenQuestionRunner runner = new(cursorOverlayManager, displayMonitorCatalog, router, new CompanionConversationHistory(),
                 stateMachine, speaker);
             using MicrophoneRecorder recorder = new(() => new SpeechInjectingWaveIn(speechSource), MicrophoneRecorder.GetDefaultInputDeviceCount)
@@ -126,6 +129,7 @@ public sealed class VoiceTurnBench
                     turnId: turnId, screenCapturesTask: runner.TakeCaptureFromPress()),
                 turnEventLog: runner.TurnEventLog, onReleaseWithoutQuestion: runner.DiscardPrestartedAnswer);
 
+            StaTestThread.WaitFor(StartupWarmUp.RunAsync(cursorOverlayManager, displayMonitorCatalog, recorder)); // As App does at startup.
             for (int turn = 0; turn < spokenQuestions.Length; turn++)
             {
                 StaTestThread.WaitFor(Task.Delay(TimeSpan.FromSeconds(3))); // A pause between questions, inside the warm window.
@@ -156,10 +160,12 @@ public sealed class VoiceTurnBench
                 string timingLine = WaitForLine(console, line => line.Contains(" timing from release:"), TimeSpan.FromSeconds(120), linesBefore);
                 string transcript = console.Lines.Skip(linesBefore).Select(line => Regex.Match(line, "Transcribed .*?: \"(.*)\"")).FirstOrDefault(match => match.Success)?.Groups[1].Value ?? "";
 
+                string answeredBy = console.Lines.Skip(linesBefore).Select(line => Regex.Match(line, @"Question answered by (\w+)"))
+                    .FirstOrDefault(match => match.Success)?.Groups[1].Value ?? "?";
                 Dictionary<string, double> fromRelease = Regex.Matches(timingLine, @"([a-z ]+?) ([\d.]+) s")
                     .ToDictionary(match => match.Groups[1].Value.Trim(), match => double.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture));
                 rows.Add(new TurnRow(config.Name, turn + 1, isWarm ? "warm" : "cold", uiBlockedMs, listeningSetAt, listeningPaintedAt,
-                    micRecordingAt, firstBufferAt, holdSeconds, fromRelease, transcript));
+                    micRecordingAt, firstBufferAt, holdSeconds, fromRelease, transcript, answeredBy));
                 StaTestThread.WaitFor(Task.Delay(TimeSpan.FromSeconds(1))); // Let the pointer settle and hide before the next press.
             }
 
@@ -178,14 +184,14 @@ public sealed class VoiceTurnBench
         if (sessionStarts.Count > 0)
             report.AppendLine($"Foundry streaming session start (BeginLiveTranscription on its own, {sessionStarts.Count} runs): median {sessionStarts[sessionStarts.Count / 2]:F1} ms, max {sessionStarts[^1]:F1} ms.").AppendLine();
         report.AppendLine("Press columns are ms from the key press; release columns are seconds from the release.").AppendLine();
-        report.AppendLine("| Config | Turn | Mic | UI busy | Listening set | Listening painted | Mic recording | First buffer | Hold s | Transcript | Capture | First text | Answer | First sound | Pointed | Done | Heard |");
-        report.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+        report.AppendLine("| Config | Turn | Mic | UI busy | Listening set | Listening painted | Mic recording | First buffer | Hold s | Transcript | Capture | First text | Answer | First sound | Pointed | Done | Heard | Answered by |");
+        report.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
         foreach (TurnRow row in rows)
         {
             report.AppendLine($"| {row.Config} | {row.Turn} | {row.Mic} | {Ms(row.UiBlockedMs)} | {Ms(row.ListeningSetMs)} | {Ms(row.ListeningPaintedMs)} | " +
                 $"{Ms(row.MicRecordingMs)} | {Ms(row.FirstBufferMs)} | {row.HoldSeconds:F2} | {Sec(row.FromRelease, "transcript")} | {Sec(row.FromRelease, "capture")} | " +
                 $"{Sec(row.FromRelease, "first text")} | {Sec(row.FromRelease, "answer")} | {Sec(row.FromRelease, "first sound")} | " +
-                $"{Sec(row.FromRelease, "pointed")} | {Sec(row.FromRelease, "done")} | {row.Transcript} |");
+                $"{Sec(row.FromRelease, "pointed")} | {Sec(row.FromRelease, "done")} | {row.Transcript} | {row.AnsweredBy} |");
         }
 
         return report.ToString();

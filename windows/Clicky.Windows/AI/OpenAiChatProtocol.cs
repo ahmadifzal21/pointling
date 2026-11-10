@@ -1,33 +1,23 @@
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using Clicky.Windows.Configuration;
 
 namespace Clicky.Windows.AI;
 
 /// <summary>
 /// Request building and SSE parsing for an OpenAI-compatible <c>/chat/completions</c> server: llama.cpp's llama-server,
-/// LM Studio, Ollama, vLLM and others. Kept apart from HttpClient so it is unit-testable.
+/// LM Studio, Ollama, vLLM, OpenRouter, OpenAI and others. Kept apart from HttpClient so it is unit-testable.
 /// </summary>
-internal static class LocalModelProtocol
+internal static class OpenAiChatProtocol
 {
-    /// <summary>Returns "{BaseUrl}/chat/completions", or throws an error the user can act on.</summary>
-    public static Uri BuildChatCompletionsUri(LocalModelBackendSettings settings)
-    {
-        if (string.IsNullOrWhiteSpace(settings.BaseUrl))
-            throw new InvalidOperationException("The local model backend is not set up. Set localModel.baseUrl in clicky.config.json.");
-        if (!Uri.TryCreate(settings.BaseUrl.Trim().TrimEnd('/') + "/chat/completions", UriKind.Absolute, out Uri? chatUri) ||
-            (chatUri.Scheme != Uri.UriSchemeHttps && chatUri.Scheme != Uri.UriSchemeHttp))
-            throw new InvalidOperationException(
-                $"localModel.baseUrl '{settings.BaseUrl}' is not an http(s) URL, e.g. http://127.0.0.1:8080/v1.");
-        return chatUri;
-    }
-
     /// <summary>
     /// Chat Completions body: the system prompt, history as plain text turns, then the context, each screenshot as a JPEG
     /// data URL followed by its label, and the question (the same order as the Claude backends).
     /// </summary>
-    public static string BuildRequestJson(CompanionChatRequest companionChatRequest, string model)
+    /// <param name="useMaxCompletionTokens">
+    /// Send the reply cap as <c>max_completion_tokens</c>: OpenAI's reasoning models reject <c>max_tokens</c> (E12 T12.7).
+    /// </param>
+    public static string BuildRequestJson(CompanionChatRequest companionChatRequest, string model, bool useMaxCompletionTokens = false)
     {
         var messages = new List<object> { new { role = "system", content = companionChatRequest.SystemPrompt } };
         foreach (ConversationExchange exchange in companionChatRequest.ConversationHistory)
@@ -49,7 +39,7 @@ internal static class LocalModelProtocol
 
         var body = new Dictionary<string, object>
         {
-            ["max_tokens"] = CloudflareWorkerProtocol.MaximumResponseTokens,
+            [useMaxCompletionTokens ? "max_completion_tokens" : "max_tokens"] = AnthropicMessagesProtocol.MaximumResponseTokens,
             ["stream"] = true,
             ["messages"] = messages
         };
@@ -67,7 +57,7 @@ internal static class LocalModelProtocol
         var responseText = new StringBuilder();
         while (await eventStreamReader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
         {
-            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue; // Also skips OpenRouter's ": OPENROUTER PROCESSING".
             string eventData = line[5..].TrimStart();
             if (eventData == "[DONE]") break;
 
@@ -77,7 +67,7 @@ internal static class LocalModelProtocol
             if (eventPayload.ValueKind != JsonValueKind.Object) continue;
 
             if (eventPayload.TryGetProperty("error", out _))
-                throw new InvalidOperationException($"The local model reported an error mid-answer: {DescribeApiError(eventData)}");
+                throw new InvalidOperationException($"The API endpoint reported an error mid-answer: {DescribeApiError(eventData)}");
             if (eventPayload.TryGetProperty("choices", out JsonElement choices) && choices.ValueKind == JsonValueKind.Array &&
                 choices.GetArrayLength() > 0 && choices[0].TryGetProperty("delta", out JsonElement delta) &&
                 delta.ValueKind == JsonValueKind.Object && delta.TryGetProperty("content", out JsonElement content) &&
@@ -90,24 +80,15 @@ internal static class LocalModelProtocol
 
         return responseText.Length > 0
             ? responseText.ToString()
-            : throw new InvalidOperationException("The local model returned an empty answer.");
+            : throw new InvalidOperationException("The API endpoint returned an empty answer.");
     }
 
-    /// <summary>Message for a non-2xx response, with a hint for the usual local-server mistakes.</summary>
-    public static string DescribeHttpError(int statusCode, string responseBody)
-    {
-        string details = DescribeApiError(responseBody);
-        string hint = statusCode switch
-        {
-            401 or 403 => " Check localModel.apiKey.",
-            404 => " Check localModel.baseUrl (it usually ends in /v1) and localModel.model.",
-            _ => ""
-        };
-        return $"The local model server returned HTTP {statusCode}.{hint}{(details.Length > 0 ? " " + details : "")}";
-    }
+    /// <summary>Whether a 400 is the server refusing <c>max_tokens</c> (it wants <c>max_completion_tokens</c>).</summary>
+    public static bool RejectsMaxTokens(int statusCode, string responseBody) =>
+        statusCode == 400 && responseBody.Contains("max_tokens", StringComparison.Ordinal);
 
     /// <summary>OpenAI-style <c>{"error":{"message":...}}</c> (or a plain string error); otherwise the trimmed raw body.</summary>
-    private static string DescribeApiError(string body)
+    public static string DescribeApiError(string body)
     {
         try
         {

@@ -119,7 +119,7 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
 
     private readonly Func<Action<int>, CancellationToken, Task<string>> ensureModelDownloadedAsync;
     private readonly Func<string, KokoroInference> loadKokoroInference;
-    private readonly Func<IWavePlayer> createWavePlayer;
+    private readonly KokoroAudioOutput audioOutput;
     private readonly ITextToSpeechSpeaker fallbackSpeaker;
     private readonly CancellationTokenSource disposalCancellation = new();
 
@@ -146,11 +146,12 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
     /// </summary>
     internal KokoroLocalSpeaker(Func<Action<int>, CancellationToken, Task<string>> ensureModelDownloadedAsync,
         Func<string, KokoroInference> loadKokoroInference, Func<IWavePlayer> createWavePlayer, ITextToSpeechSpeaker fallbackSpeaker,
-        Func<int, TimeSpan>? getRetryDelayAfterFailedAttempts = null)
+        Func<int, TimeSpan>? getRetryDelayAfterFailedAttempts = null, Func<string?>? getDefaultOutputDeviceId = null)
     {
         this.ensureModelDownloadedAsync = ensureModelDownloadedAsync;
         this.loadKokoroInference = loadKokoroInference;
-        this.createWavePlayer = createWavePlayer;
+        audioOutput = new KokoroAudioOutput(createWavePlayer, KokoroPlayback.waveFormat,
+            getDefaultOutputDeviceId ?? KokoroAudioOutput.GetDefaultOutputDeviceId);
         this.fallbackSpeaker = fallbackSpeaker;
         fallbackSpeaker.SoundStarted += () => SoundStarted?.Invoke();
         this.getRetryDelayAfterFailedAttempts = getRetryDelayAfterFailedAttempts ?? GetDefaultRetryDelay;
@@ -253,6 +254,7 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
         SpokenLine? lineInProgress = null;
         using CancellationTokenSource stopWatchingLineStarts = CancellationTokenSource.CreateLinkedTokenSource(speechCancellationToken);
         Task watchingLineStarts = Task.CompletedTask;
+        KokoroAudioOutput.Device? output = null;
 
         void QueueAudio(float[] samples)
         {
@@ -290,13 +292,16 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
 
         try
         {
-            using IWavePlayer wavePlayer = createWavePlayer();
-            wavePlayer.Init(queuedSpeechAudio);
-            using CancellationTokenRegistration stopPlaybackOnCancel = speechCancellationToken.Register(wavePlayer.Stop);
+            // Kept open between replies; when it has to open (first reply, new default device) it does so alongside the first chunk.
+            Task<KokoroAudioOutput.Device> openingOutput = audioOutput.GetOrOpenAsync();
+            // First-sound breakdown (E12 T12.1): where the time goes before the first chunk plays.
+            double firstLineMs = double.NaN, segmentMs = 0, synthMs = 0, outputWaitMs = 0;
+            using CancellationTokenRegistration stopPlaybackOnCancel = speechCancellationToken.Register(() => output?.Stop(queuedSpeechAudio));
 
             await foreach (SpokenLine spokenLine in spokenLines.ReadAllAsync(speechCancellationToken))
             {
                 lineInProgress = spokenLine;
+                if (double.IsNaN(firstLineMs)) firstLineMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
                 if (spokenLine.OnStarted is not null)
                 {
                     pendingLineStarts.Enqueue((queuedByteCount, spokenLine.OnStarted));
@@ -310,11 +315,14 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
                 }
 
                 // Only the very first chunk is kept short; later lines are synthesized while earlier ones are still being heard.
+                double segmentStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
                 List<int[]> tokenChunks = await RunExclusiveInferenceAsync(() => SegmentationSystem.SplitToSegments(
                     Tokenizer.Tokenize(spokenLine.Text.Trim(), KokoroLangCodeHelper.GetLangCode(kokoroVoice)),
                     hasStartedPlaying ? new DefaultSegmentationConfig() : QuickFirstSoundSegmentation), speechCancellationToken);
+                if (!hasStartedPlaying) segmentMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - segmentStartMs;
                 foreach (int[] tokenChunk in tokenChunks)
                 {
+                    double synthStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
                     float[] chunkSamples = await RunExclusiveInferenceAsync(
                         () => KokoroPlayback.PostProcessSamples(kokoroInference.Synthesize(tokenChunk, kokoroVoice.Features)),
                         speechCancellationToken);
@@ -327,12 +335,20 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
 
                     if (!hasStartedPlaying)
                     {
+                        synthMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - synthStartMs;
+                        double outputWaitStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
+                        output = await openingOutput.WaitAsync(speechCancellationToken);
+                        outputWaitMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - outputWaitStartMs;
+                        double playStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
                         hasStartedPlaying = true;
-                        wavePlayer.Play();
+                        output.Play(queuedSpeechAudio);
+                        double firstSoundMs = firstSoundStopwatch.Elapsed.TotalMilliseconds; // Before the first line's marks run.
                         SoundStarted?.Invoke();
                         RunLineStartsThatHavePlayed();
                         watchingLineStarts = WatchLineStartsAsync(stopWatchingLineStarts.Token);
-                        Console.WriteLine($"Kokoro first sound after {firstSoundStopwatch.ElapsedMilliseconds} ms");
+                        Console.WriteLine($"Kokoro first sound after {firstSoundMs:F0} ms (first line {firstLineMs:F0}, " +
+                            $"tokenize {segmentMs:F0}, synth {synthMs:F0} for {tokenChunk.Length} tokens, output wait {outputWaitMs:F0}, " +
+                            $"play {firstSoundMs - playStartMs:F0})");
                     }
                 }
                 lineInProgress = null;
@@ -345,7 +361,6 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
             }
 
             RunLineStartsThatHavePlayed(); // Everything has played, so every line has started.
-            wavePlayer.Stop();
         }
         catch (OperationCanceledException) when (speechCancellationToken.IsCancellationRequested)
         {
@@ -363,6 +378,7 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
         }
         finally
         {
+            output?.Stop(queuedSpeechAudio); // The device stays open for the next reply.
             stopWatchingLineStarts.Cancel();
             await watchingLineStarts;
         }
@@ -457,6 +473,7 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
             }
 
             loadedKokoroInference = kokoroInference;
+            _ = audioOutput.GetOrOpenAsync(); // Open the sound device now too, so the first reply doesn't wait for it.
             Console.WriteLine($"Kokoro loaded and warmed up in {loadStopwatch.ElapsedMilliseconds} ms from {modelFilePath}");
             if (selectedKokoroVoice is not null)
             {
@@ -493,6 +510,7 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
         disposalCancellation.Cancel();
         StopSpeaking();
         fallbackSpeaker.Dispose();
+        audioOutput.Dispose();
         // Released only when no synthesis is mid-run (an ONNX run can't be interrupted); at exit the OS frees it otherwise.
         if (loadedKokoroInference is { } kokoroInference && inferenceLock.Wait(TimeSpan.FromSeconds(2)))
         {

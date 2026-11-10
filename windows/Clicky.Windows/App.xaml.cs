@@ -196,6 +196,9 @@ public partial class App : Application
         trayIconManager = new TrayIconManager(trayContextMenu.ContextMenuStrip);
         trayIconManager.TrayIconLeftClicked += companionPanelWindow.TogglePanel;
         clickyConfigurationStore.WatchForHandEdits(Dispatcher);
+        // Once startup has settled: pay the first press's one-time costs now (E12 T12.4).
+        Dispatcher.BeginInvoke(async () => await StartupWarmUp.RunAsync(cursorOverlayManager, displayMonitorCatalog, microphoneRecorder),
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
     private void ApplyShowClickySetting(ClickyConfiguration clickyConfiguration)

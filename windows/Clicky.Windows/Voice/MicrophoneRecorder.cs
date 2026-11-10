@@ -299,6 +299,29 @@ internal sealed class MicrophoneRecorder : IDisposable
         microphone.WaveIn.Dispose();
     }
 
+    /// <summary>
+    /// Startup (E12 T12.4): opens the device once and closes it again, so the first press pays a normal cold open (0.35–0.9 s)
+    /// instead of the first-in-process one (about 1.3 s). Windows shows its microphone icon for that moment; nothing is kept.
+    /// Leaves the device open when a press took it meanwhile or instant listening keeps it. Call on the UI thread.
+    /// </summary>
+    public async Task WarmUpAsync()
+    {
+        if (IsRecording || IsDeviceOpen) return;
+        OpenMicrophone microphone;
+        try
+        {
+            microphone = await GetOrOpenMicrophoneAsync();
+        }
+        catch (MicrophoneUnavailableException microphoneUnavailableException)
+        {
+            Console.WriteLine($"Microphone warm-up: {microphoneUnavailableException.Message}"); // The next press shows it too.
+            return;
+        }
+
+        if (IsRecording || KeepOpenAfterRecording == Timeout.InfiniteTimeSpan) return;
+        await CloseAsync(microphone);
+    }
+
     private async Task OpenInBackgroundAsync()
     {
         try

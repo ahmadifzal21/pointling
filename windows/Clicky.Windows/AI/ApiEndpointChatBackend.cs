@@ -1,0 +1,131 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using Clicky.Windows.Configuration;
+
+namespace Clicky.Windows.AI;
+
+/// <summary>
+/// A model behind an API the user points Clicky at, local or paid, in one of two formats (<c>apiEndpoint.apiFormat</c>):
+/// <list type="bullet">
+/// <item>"openai": <c>POST {baseUrl}/chat/completions</c>, Bearer key — llama-server, LM Studio, Ollama, OpenRouter, OpenAI…</item>
+/// <item>"anthropic": <c>POST {baseUrl}/messages</c>, <c>x-api-key</c> — Anthropic's API, or a server that speaks it.</item>
+/// </list>
+/// It needs a vision model. Measured on a Core Ultra 5 laptop (10 Nov), a 2B local vision model was too slow and too inaccurate,
+/// so a local model is for PCs with a strong GPU.
+/// </summary>
+internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettings, HttpClient? httpClient = null)
+    : ICompanionChatBackend
+{
+    private ApiEndpointSettings settings => getSettings(); // Read per request: a hand edit of the config file replaces the object.
+    private static readonly HttpClient SharedHttpClient = new() { Timeout = Timeout.InfiniteTimeSpan };
+
+    private readonly HttpClient httpClient = httpClient ?? SharedHttpClient;
+
+    /// <summary>OpenAI-format base URLs that refused <c>max_tokens</c> once; they get <c>max_completion_tokens</c> from then on.</summary>
+    private readonly ConcurrentDictionary<string, bool> wantsMaxCompletionTokens = new(StringComparer.OrdinalIgnoreCase);
+
+    public ChatBackendKind BackendKind => ChatBackendKind.ApiEndpoint;
+    public string DisplayName => "API endpoint";
+
+    /// <summary>"anthropic" picks the Claude (Messages) format; anything else is the OpenAI format.</summary>
+    internal static bool IsAnthropicFormat(ApiEndpointSettings settings) =>
+        string.Equals(settings.ApiFormat?.Trim(), ApiEndpointSettings.AnthropicFormat, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Returns "{BaseUrl}/{route}", or throws an error the user can act on.</summary>
+    internal static Uri BuildUri(ApiEndpointSettings settings, string route)
+    {
+        if (string.IsNullOrWhiteSpace(settings.BaseUrl))
+            throw new InvalidOperationException("The API endpoint is not set up. Set apiEndpoint.baseUrl in clicky.config.json.");
+        if (!Uri.TryCreate(settings.BaseUrl.Trim().TrimEnd('/') + "/" + route, UriKind.Absolute, out Uri? uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            throw new InvalidOperationException(
+                $"apiEndpoint.baseUrl '{settings.BaseUrl}' is not an http(s) URL, e.g. http://127.0.0.1:8080/v1 or https://api.anthropic.com/v1.");
+        return uri;
+    }
+
+    public async Task<string> GetResponseTextAsync(CompanionChatRequest companionChatRequest, CancellationToken cancellationToken,
+        Action<string>? onTextDelta = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ApiEndpointSettings requestSettings = settings;
+        bool isAnthropicFormat = IsAnthropicFormat(requestSettings);
+        Uri requestUri = BuildUri(requestSettings, isAnthropicFormat ? "messages" : "chat/completions");
+        using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutSource.CancelAfter(TimeSpan.FromSeconds(requestSettings.ResponseTimeoutSeconds));
+        try
+        {
+            bool useMaxCompletionTokens = wantsMaxCompletionTokens.ContainsKey(requestUri.AbsoluteUri);
+            while (true)
+            {
+                using HttpRequestMessage httpRequest = BuildRequest(companionChatRequest, requestSettings, requestUri, isAnthropicFormat, useMaxCompletionTokens);
+                using HttpResponseMessage httpResponse = await httpClient
+                    .SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, timeoutSource.Token).ConfigureAwait(false);
+                if (!httpResponse.IsSuccessStatusCode)
+                {
+                    string errorBody = await httpResponse.Content.ReadAsStringAsync(timeoutSource.Token).ConfigureAwait(false);
+                    if (!isAnthropicFormat && !useMaxCompletionTokens && OpenAiChatProtocol.RejectsMaxTokens((int)httpResponse.StatusCode, errorBody))
+                    {
+                        // OpenAI's reasoning models: retry once with the newer name, and use it for this server from now on.
+                        wantsMaxCompletionTokens[requestUri.AbsoluteUri] = true;
+                        useMaxCompletionTokens = true;
+                        continue;
+                    }
+
+                    throw new InvalidOperationException(DescribeHttpError((int)httpResponse.StatusCode, errorBody, isAnthropicFormat));
+                }
+
+                await using Stream eventStream = await httpResponse.Content.ReadAsStreamAsync(timeoutSource.Token).ConfigureAwait(false);
+                using var eventStreamReader = new StreamReader(eventStream, Encoding.UTF8);
+                return isAnthropicFormat
+                    ? await AnthropicMessagesProtocol.ReadResponseTextAsync(eventStreamReader, "The API endpoint", timeoutSource.Token, onTextDelta).ConfigureAwait(false)
+                    : await OpenAiChatProtocol.ReadResponseTextAsync(eventStreamReader, timeoutSource.Token, onTextDelta).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"The API endpoint did not answer within {requestSettings.ResponseTimeoutSeconds} seconds.", exception);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new InvalidOperationException(
+                $"Could not reach the API endpoint at {requestUri.GetLeftPart(UriPartial.Authority)}. Is it running? {exception.Message}", exception);
+        }
+    }
+
+    private static HttpRequestMessage BuildRequest(CompanionChatRequest companionChatRequest, ApiEndpointSettings requestSettings, Uri requestUri,
+        bool isAnthropicFormat, bool useMaxCompletionTokens)
+    {
+        string body = isAnthropicFormat
+            ? AnthropicMessagesProtocol.BuildRequestJson(companionChatRequest, requestSettings.Model)
+            : OpenAiChatProtocol.BuildRequestJson(companionChatRequest, requestSettings.Model, useMaxCompletionTokens);
+        HttpRequestMessage httpRequest = new(HttpMethod.Post, requestUri) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        string apiKey = requestSettings.ApiKey?.Trim() ?? "";
+        if (isAnthropicFormat)
+        {
+            httpRequest.Headers.Add("anthropic-version", AnthropicMessagesProtocol.ApiVersion);
+            if (apiKey.Length > 0) httpRequest.Headers.Add("x-api-key", apiKey);
+        }
+        else if (apiKey.Length > 0)
+        {
+            httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        }
+
+        return httpRequest;
+    }
+
+    /// <summary>Message for a non-2xx response, with a hint for the usual setup mistakes.</summary>
+    internal static string DescribeHttpError(int statusCode, string responseBody, bool isAnthropicFormat)
+    {
+        string details = isAnthropicFormat ? AnthropicMessagesProtocol.DescribeApiError(responseBody) : OpenAiChatProtocol.DescribeApiError(responseBody);
+        string hint = statusCode switch
+        {
+            401 or 403 => " Check apiEndpoint.apiKey.",
+            404 => " Check apiEndpoint.baseUrl (it usually ends in /v1), apiEndpoint.model and apiEndpoint.apiFormat.",
+            _ => ""
+        };
+        return $"The API endpoint returned HTTP {statusCode}.{hint}{(details.Length > 0 ? " " + details : "")}";
+    }
+}

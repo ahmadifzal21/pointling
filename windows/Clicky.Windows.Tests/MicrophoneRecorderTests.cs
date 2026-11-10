@@ -187,6 +187,49 @@ public class MicrophoneRecorderTests
         Assert.True(fakeWaveIn.IsStarted);
     }
 
+    [Fact]
+    public async Task WarmUp_OpensAndClosesTheDevice()
+    {
+        FakeWaveIn fakeWaveIn = new();
+        MicrophoneRecorder microphoneRecorder = new(() => fakeWaveIn, () => 1) { KeepOpenAfterRecording = TimeSpan.FromMinutes(2) };
+
+        await microphoneRecorder.WarmUpAsync();
+
+        Assert.True(fakeWaveIn.IsStarted);
+        Assert.True(fakeWaveIn.IsDisposed);
+        Assert.False(microphoneRecorder.IsDeviceOpen);
+    }
+
+    [Fact]
+    public async Task WarmUp_LeavesTheDeviceOpen_ForInstantListeningOrAPressThatTookIt()
+    {
+        FakeWaveIn instantWaveIn = new();
+        MicrophoneRecorder instantRecorder = new(() => instantWaveIn, () => 1) { KeepOpenAfterRecording = Timeout.InfiniteTimeSpan };
+        await instantRecorder.WarmUpAsync();
+        Assert.False(instantWaveIn.IsDisposed);
+
+        using ManualResetEventSlim openGate = new();
+        FakeWaveIn pressedWaveIn = new() { StartGate = openGate };
+        MicrophoneRecorder pressedRecorder = new(() => pressedWaveIn, () => 1) { KeepOpenAfterRecording = TimeSpan.FromMinutes(2) };
+        Task warmUp = pressedRecorder.WarmUpAsync();
+        Task press = pressedRecorder.StartAsync(); // Pressed while the warm-up was still opening the device.
+        openGate.Set();
+        await warmUp;
+        await press;
+        Assert.False(pressedWaveIn.IsDisposed);
+        Assert.True(pressedRecorder.IsRecording);
+    }
+
+    [Fact]
+    public async Task WarmUp_WithoutAMicrophone_IsQuiet()
+    {
+        MicrophoneRecorder microphoneRecorder = new(() => new FakeWaveIn(), () => 0);
+
+        await microphoneRecorder.WarmUpAsync();
+
+        Assert.False(microphoneRecorder.IsDeviceOpen);
+    }
+
     private static async Task WaitUntil(Func<bool> condition)
     {
         Stopwatch stopwatch = Stopwatch.StartNew();

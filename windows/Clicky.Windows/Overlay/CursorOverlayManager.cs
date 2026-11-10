@@ -56,6 +56,9 @@ internal sealed class CursorOverlayManager : IDisposable
 
     public bool IsOverlayVisible { get; private set; }
 
+    /// <summary>Whether any overlay window is shown right now (even invisibly, during <see cref="WarmUp"/>).</summary>
+    internal bool IsAnyOverlayWindowShown => cursorOverlayWindows.Any(cursorOverlayWindow => cursorOverlayWindow.IsVisible);
+
     /// <summary>True while any overlay's buddy is flying to, pointing at, or flying back from a target.</summary>
     public bool IsPointing => cursorOverlayWindows.Any(cursorOverlayWindow => cursorOverlayWindow.IsPointing);
 
@@ -83,6 +86,34 @@ internal sealed class CursorOverlayManager : IDisposable
         dispatcher.VerifyAccess();
         transientHideCountdownSeconds = null;
         if (!IsOverlayVisible || fadeOutElapsedSeconds is not null) ShowOverlays();
+    }
+
+    /// <summary>
+    /// Startup (E12 T12.4): with "Show Clicky" off the overlays start hidden, and their first show (window handle, layout, first
+    /// render) delayed the first press's Listening by 0.2–0.4 s. Show them once, invisible, and hide them after that render.
+    /// </summary>
+    public void WarmUp()
+    {
+        dispatcher.VerifyAccess();
+        if (isCursorAlwaysVisible || IsOverlayVisible) return;
+        foreach (CursorOverlayWindow cursorOverlayWindow in cursorOverlayWindows)
+        {
+            cursorOverlayWindow.Opacity = 0;
+            try
+            {
+                cursorOverlayWindow.Show();
+            }
+            catch (Win32Exception exception)
+            {
+                Trace.TraceWarning($"Could not warm up a Clicky overlay: {exception.Message}");
+            }
+        }
+
+        dispatcher.BeginInvoke(() =>
+        {
+            if (IsOverlayVisible) return; // A press showed them for real meanwhile.
+            foreach (CursorOverlayWindow cursorOverlayWindow in cursorOverlayWindows) cursorOverlayWindow.Hide();
+        }, DispatcherPriority.ContextIdle);
     }
 
     /// <summary>

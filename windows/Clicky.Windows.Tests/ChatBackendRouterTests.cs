@@ -152,6 +152,59 @@ public class ChatBackendRouterTests
         Assert.All(backends, backend => Assert.Equal(1, backend.DiscardCount));
     }
 
+    [Theory]
+    [InlineData("where is the save button", ChatBackendKind.ClaudeCodeCli)]
+    [InlineData("write a formula that sums column B where column A is March", ChatBackendKind.CodexCli)]
+    public void ChooseBackendForQuestion_SendsComplexQuestionsToTheComplexBackend(string question, ChatBackendKind expected)
+    {
+        var router = new ChatBackendRouter(() => new JobBackendRouting { Answer = ChatBackendKind.ClaudeCodeCli, Complex = ChatBackendKind.CodexCli },
+            AllBackends());
+
+        Assert.Equal(expected, router.ChooseBackendForQuestion(question));
+    }
+
+    [Theory]
+    [InlineData(null, "why is this broken")] // Routing off.
+    [InlineData(ChatBackendKind.ClaudeCodeCli, "why is this broken")] // Complex is the Answer backend: nothing to choose.
+    [InlineData(ChatBackendKind.CodexCli, "")] // A follow-up has no question.
+    public void ChooseBackendForQuestion_IsNullWhenThereIsNothingToRoute(ChatBackendKind? complex, string question)
+    {
+        var router = new ChatBackendRouter(() => new JobBackendRouting { Answer = ChatBackendKind.ClaudeCodeCli, Complex = complex }, AllBackends());
+
+        Assert.Null(router.ChooseBackendForQuestion(question));
+    }
+
+    [Fact]
+    public async Task ARoutedBackendThatFails_FallsBackToTheAnswerBackend_WhenTheFallbackIsTheSameOne()
+    {
+        var backends = AllBackends(ChatBackendKind.CodexCli);
+        var router = new ChatBackendRouter(() => new JobBackendRouting
+        {
+            Answer = ChatBackendKind.ClaudeCodeCli, Fallback = ChatBackendKind.CodexCli, Complex = ChatBackendKind.CodexCli
+        }, backends);
+
+        RoutedChatResponse response = await router.GetResponseAsync(CompanionJobKind.Answer, SampleRequest, CancellationToken.None,
+            backendOverride: ChatBackendKind.CodexCli);
+
+        Assert.Equal(ChatBackendKind.ClaudeCodeCli, response.AnsweringBackendKind);
+    }
+
+    [Fact]
+    public void WhileRoutingIsOn_BothBackendsArePrestarted_AndTheUnchosenOneIsDiscarded()
+    {
+        var backends = AllBackends();
+        var router = new ChatBackendRouter(() => new JobBackendRouting { Answer = ChatBackendKind.ClaudeCodeCli, Complex = ChatBackendKind.CodexCli },
+            backends);
+
+        router.Prestart(CompanionJobKind.Answer, "system", []);
+        router.DiscardPrestarted(keep: ChatBackendKind.CodexCli);
+
+        Assert.Equal([ChatBackendKind.ClaudeCodeCli, ChatBackendKind.CodexCli],
+            backends.Where(backend => backend.PrestartCount > 0).Select(backend => backend.BackendKind));
+        Assert.Equal(0, backends.Single(backend => backend.BackendKind == ChatBackendKind.CodexCli).DiscardCount);
+        Assert.Equal(1, backends.Single(backend => backend.BackendKind == ChatBackendKind.ClaudeCodeCli).DiscardCount);
+    }
+
     private static FakeChatBackend[] AllBackends(params ChatBackendKind[] failing) =>
         Enum.GetValues<ChatBackendKind>().Select(kind => new FakeChatBackend(kind)
         {

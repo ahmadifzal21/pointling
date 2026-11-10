@@ -16,12 +16,34 @@ internal sealed class ChatBackendRouter(Func<JobBackendRouting> getCurrentRoutin
     private readonly IReadOnlyDictionary<ChatBackendKind, ICompanionChatBackend> chatBackendsByKind =
         chatBackends.ToDictionary(chatBackend => chatBackend.BackendKind);
 
-    public async Task<RoutedChatResponse> GetResponseAsync(
-        CompanionJobKind companionJobKind, CompanionChatRequest companionChatRequest, CancellationToken cancellationToken,
-        Action<string>? onTextDelta = null)
+    /// <summary>
+    /// The keyword rule's pick for a question (E12 T12.5), logged; null when routing is off (no Complex backend, or the same as
+    /// Answer) or there is no question (a follow-up), so the job's backend answers.
+    /// </summary>
+    public ChatBackendKind? ChooseBackendForQuestion(string question)
     {
         JobBackendRouting routing = getCurrentRouting();
-        ChatBackendKind routedBackendKind = routing.GetBackendForJob(companionJobKind);
+        if (routing.Complex is not { } complexBackendKind || complexBackendKind == routing.Answer || string.IsNullOrWhiteSpace(question)) return null;
+        (bool isComplex, string reason) = Companion.QuestionComplexityRule.Classify(question);
+        ChatBackendKind chosenBackendKind = isComplex ? complexBackendKind : routing.Answer;
+        Console.WriteLine($"Route: {(isComplex ? "complex" : "simple")} ({reason}) -> {chosenBackendKind}");
+        return chosenBackendKind;
+    }
+
+    /// <param name="backendOverride">
+    /// The backend <see cref="ChooseBackendForQuestion"/> picked (or a walkthrough's), instead of the job's. If it fails, the
+    /// fallback is tried, or the job's own backend when the fallback is the one that just failed.
+    /// </param>
+    public async Task<RoutedChatResponse> GetResponseAsync(
+        CompanionJobKind companionJobKind, CompanionChatRequest companionChatRequest, CancellationToken cancellationToken,
+        Action<string>? onTextDelta = null, ChatBackendKind? backendOverride = null)
+    {
+        JobBackendRouting routing = getCurrentRouting();
+        ChatBackendKind jobBackendKind = routing.GetBackendForJob(companionJobKind);
+        ChatBackendKind routedBackendKind = backendOverride ?? jobBackendKind;
+        ChatBackendKind? fallbackBackendKind = routing.Fallback is { } configuredFallback && configuredFallback != routedBackendKind
+            ? configuredFallback
+            : routedBackendKind != jobBackendKind ? jobBackendKind : null;
         bool hasStreamedText = false;
         Action<string>? onRoutedTextDelta = onTextDelta is null ? null : textDelta =>
         {
@@ -33,33 +55,43 @@ internal sealed class ChatBackendRouter(Func<JobBackendRouting> getCurrentRoutin
             return await GetResponseFromAsync(routedBackendKind, companionChatRequest, cancellationToken, onRoutedTextDelta).ConfigureAwait(false);
         }
         catch (Exception routedException) when (!cancellationToken.IsCancellationRequested && !hasStreamedText &&
-                                                routing.Fallback is { } fallbackBackendKind && fallbackBackendKind != routedBackendKind)
+                                                fallbackBackendKind is { } fallbackKind)
         {
-            Trace.TraceWarning($"{companionJobKind} via {routedBackendKind} failed, trying {fallbackBackendKind}: {routedException.Message}");
+            Trace.TraceWarning($"{companionJobKind} via {routedBackendKind} failed, trying {fallbackKind}: {routedException.Message}");
             try
             {
-                return await GetResponseFromAsync(fallbackBackendKind, companionChatRequest, cancellationToken, onTextDelta).ConfigureAwait(false);
+                return await GetResponseFromAsync(fallbackKind, companionChatRequest, cancellationToken, onTextDelta).ConfigureAwait(false);
             }
             catch (Exception fallbackException) when (!cancellationToken.IsCancellationRequested)
             {
                 // Both messages matter: the first says why the user's choice failed, the second why the rescue did.
                 throw new InvalidOperationException(
-                    $"{routedException.Message} Fallback {DescribeBackend(fallbackBackendKind)} also failed: {fallbackException.Message}",
+                    $"{routedException.Message} Fallback {DescribeBackend(fallbackKind)} also failed: {fallbackException.Message}",
                     new AggregateException(routedException, fallbackException));
             }
         }
     }
 
-    /// <summary>Prestarts the request on the backend the job is routed to now (see <see cref="ICompanionChatBackend.Prestart"/>).</summary>
+    /// <summary>
+    /// Prestarts the request on the backend the job is routed to now (see <see cref="ICompanionChatBackend.Prestart"/>), and on the
+    /// Complex backend too while routing is on: at the press the question isn't known yet. The one not chosen is discarded.
+    /// </summary>
     public void Prestart(CompanionJobKind companionJobKind, string systemPrompt, IReadOnlyList<LabeledScreenshotImage> screenshots)
     {
-        if (chatBackendsByKind.TryGetValue(getCurrentRouting().GetBackendForJob(companionJobKind), out ICompanionChatBackend? chatBackend))
+        JobBackendRouting routing = getCurrentRouting();
+        ChatBackendKind jobBackendKind = routing.GetBackendForJob(companionJobKind);
+        if (chatBackendsByKind.TryGetValue(jobBackendKind, out ICompanionChatBackend? chatBackend))
             chatBackend.Prestart(systemPrompt, screenshots);
+        if (routing.Complex is { } complexBackendKind && complexBackendKind != jobBackendKind &&
+            chatBackendsByKind.TryGetValue(complexBackendKind, out ICompanionChatBackend? complexBackend))
+            complexBackend.Prestart(systemPrompt, screenshots);
     }
 
-    public void DiscardPrestarted()
+    /// <summary>Kills prestarted processes nobody will use; <paramref name="keep"/> is the backend about to answer.</summary>
+    public void DiscardPrestarted(ChatBackendKind? keep = null)
     {
-        foreach (ICompanionChatBackend chatBackend in chatBackendsByKind.Values) chatBackend.DiscardPrestarted();
+        foreach (ICompanionChatBackend chatBackend in chatBackendsByKind.Values)
+            if (chatBackend.BackendKind != keep) chatBackend.DiscardPrestarted();
     }
 
     /// <summary>Clicky is quitting: every backend stops what it keeps alive (prestarted processes, a Claude session).</summary>
