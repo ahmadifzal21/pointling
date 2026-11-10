@@ -198,10 +198,16 @@ internal sealed class CursorOverlayManager : IDisposable
         if (hasDrawing)
         {
             drawingAgeSeconds += elapsedSeconds;
-            if (drawingAgeSeconds >= DrawingLifetimeSeconds)
+            double secondsLeft = DrawingLifetimeSeconds - drawingAgeSeconds;
+            if (secondsLeft <= 0)
             {
                 ClearDrawing();
                 hasDrawing = false;
+            }
+            else if (secondsLeft < DrawingFadeSeconds)
+            {
+                foreach (CursorOverlayWindow cursorOverlayWindow in cursorOverlayWindows)
+                    cursorOverlayWindow.ScreenDrawingLayer.SetMarksOpacity(secondsLeft / DrawingFadeSeconds);
             }
         }
 
@@ -245,8 +251,13 @@ internal sealed class CursorOverlayManager : IDisposable
     /// <summary>True while any monitor shows marks; the transient hide waits for them (E11 T11.8).</summary>
     public bool HasDrawing => cursorOverlayWindows.Any(cursorOverlayWindow => cursorOverlayWindow.ScreenDrawingLayer.HasMarks);
 
-    /// <summary>Drawings go away on their own this long after the last mark, if nothing cleared them first.</summary>
-    internal const double DrawingLifetimeSeconds = 120;
+    /// <summary>
+    /// Drawings, a guided step's target ring included, fade out this long after the last mark (over the last
+    /// <see cref="DrawingFadeSeconds"/>) when nothing happened meanwhile; the walkthrough stops waiting for that step then too.
+    /// Tune here; DrawingPresenceTests measures it.
+    /// </summary>
+    internal const double DrawingLifetimeSeconds = 30;
+    internal const double DrawingFadeSeconds = 0.5;
     private double drawingAgeSeconds;
 
     /// <summary>Draws a mark (physical pixels) on the overlay of the monitor holding its anchor point.</summary>
@@ -263,6 +274,7 @@ internal sealed class CursorOverlayManager : IDisposable
         }
         targetOverlayWindow.Draw(mark);
         drawingAgeSeconds = 0;
+        foreach (CursorOverlayWindow cursorOverlayWindow in cursorOverlayWindows) cursorOverlayWindow.ScreenDrawingLayer.SetMarksOpacity(1); // A new mark revives a fading drawing.
     }
 
     /// <summary>The user's highlighter trail while talking (physical pixels), on the monitor where it started.</summary>

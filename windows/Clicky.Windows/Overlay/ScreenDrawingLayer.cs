@@ -105,6 +105,12 @@ internal sealed partial class ScreenDrawingLayer : Canvas
         }
     }
 
+    /// <summary>The drawing fading out (or back to full on a new mark).</summary>
+    public void SetMarksOpacity(double opacity)
+    {
+        foreach (UIElement element in markKinds.Keys) element.Opacity = opacity;
+    }
+
     public void Clear()
     {
         foreach (UIElement mark in markKinds.Keys) Children.Remove(mark);

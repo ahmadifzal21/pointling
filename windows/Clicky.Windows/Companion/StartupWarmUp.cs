@@ -17,9 +17,22 @@ internal static class StartupWarmUp
     public static async Task RunAsync(CursorOverlayManager cursorOverlayManager, DisplayMonitorCatalog displayMonitorCatalog,
         MicrophoneRecorder microphoneRecorder)
     {
+        try
+        {
+            await WarmUpAsync(cursorOverlayManager, displayMonitorCatalog, microphoneRecorder);
+        }
+        catch (Exception exception)
+        {
+            // Started from the dispatcher, which drops the task: without this a failure would vanish. The press still works.
+            Console.WriteLine($"Startup warm-up failed: {exception.Message}");
+        }
+    }
+
+    private static async Task WarmUpAsync(CursorOverlayManager cursorOverlayManager, DisplayMonitorCatalog displayMonitorCatalog,
+        MicrophoneRecorder microphoneRecorder)
+    {
         Stopwatch stopwatch = Stopwatch.StartNew();
         cursorOverlayManager.WarmUp();
-        _ = ForegroundAppInfo.Read();
         double overlaysMs = stopwatch.Elapsed.TotalMilliseconds;
 
         // The capture path (and the cached Direct3D device, and the borderless-capture request) as the press runs it.

@@ -188,16 +188,38 @@ public class MicrophoneRecorderTests
     }
 
     [Fact]
-    public async Task WarmUp_OpensAndClosesTheDevice()
+    public async Task WarmUp_KeepsTheDeviceOpenForTheStartupWindow_ThenClosesIt()
     {
         FakeWaveIn fakeWaveIn = new();
-        MicrophoneRecorder microphoneRecorder = new(() => fakeWaveIn, () => 1) { KeepOpenAfterRecording = TimeSpan.FromMinutes(2) };
+        MicrophoneRecorder microphoneRecorder = new(() => fakeWaveIn, () => 1)
+        {
+            KeepOpenAfterRecording = TimeSpan.FromMinutes(2), StartupWarmWindow = TimeSpan.FromMilliseconds(200)
+        };
 
         await microphoneRecorder.WarmUpAsync();
 
         Assert.True(fakeWaveIn.IsStarted);
-        Assert.True(fakeWaveIn.IsDisposed);
+        Assert.True(microphoneRecorder.IsDeviceOpen); // A press now records at once.
+        await WaitUntil(() => fakeWaveIn.IsDisposed);
         Assert.False(microphoneRecorder.IsDeviceOpen);
+    }
+
+    [Fact]
+    public async Task APressInTheStartupWindow_UsesTheWarmDevice_AndKeepsItPastTheWindow()
+    {
+        int createdWaveInCount = 0;
+        FakeWaveIn fakeWaveIn = new();
+        MicrophoneRecorder microphoneRecorder = new(() => { createdWaveInCount++; return fakeWaveIn; }, () => 1)
+        {
+            KeepOpenAfterRecording = TimeSpan.FromMinutes(2), StartupWarmWindow = TimeSpan.FromMilliseconds(200)
+        };
+
+        await microphoneRecorder.WarmUpAsync();
+        Assert.True(microphoneRecorder.StartAsync().IsCompleted); // Already open: no wait.
+        await Task.Delay(400); // Past the startup window: the press cancelled its close.
+
+        Assert.Equal(1, createdWaveInCount);
+        Assert.False(fakeWaveIn.IsDisposed);
     }
 
     [Fact]

@@ -147,7 +147,18 @@ public partial class CompanionPanelWindow : Window
             BackendPickersSection.Children.Add(pickerRowGrid);
             backendPickerRowGrids.Add((pickerRow, pickerRowGrid));
         }
+
+        routingNoteTextBlock.Foreground = (Brush)FindResource("DS.TextSecondary");
+        BackendPickersSection.Children.Add(routingNoteTextBlock);
     }
+
+    /// <summary>Under the pickers: says when complex questions go to another backend (keyword routing).</summary>
+    private readonly System.Windows.Controls.TextBlock routingNoteTextBlock = new()
+    {
+        FontSize = 11,
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(0, 2, 0, 6)
+    };
 
     private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Controls.Grid RowGrid)> backendPickerRowGrids = [];
 
@@ -201,6 +212,10 @@ public partial class CompanionPanelWindow : Window
         {
             rowGrid.Visibility = pickerRow.IsShown(clickyConfiguration) ? Visibility.Visible : Visibility.Collapsed;
         }
+
+        string? routingNote = CompanionPanelText.GetRoutingNote(clickyConfiguration.JobRouting);
+        routingNoteTextBlock.Text = routingNote ?? "";
+        routingNoteTextBlock.Visibility = routingNote is null ? Visibility.Collapsed : Visibility.Visible;
 
         PushToTalkShortcutRun.Text = CompanionPanelText.FormatEffectiveShortcutForDisplay(clickyConfiguration.PushToTalkShortcut);
         string? shortcutNote = CompanionPanelText.GetShortcutNote(clickyConfiguration.PushToTalkShortcut);

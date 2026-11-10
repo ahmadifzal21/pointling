@@ -53,4 +53,17 @@ public sealed class CompanionPanelTextTests
         Assert.Null(CompanionPanelText.GetShortcutNote("ctrl+shift+space"));
         Assert.Null(CompanionPanelText.GetShortcutNote("alt+f1"));
     }
+
+    [Theory]
+    [InlineData(Configuration.ChatBackendKind.ClaudeCodeCli, Configuration.ChatBackendKind.CodexCli, "Codex")]
+    [InlineData(Configuration.ChatBackendKind.CodexCli, Configuration.ChatBackendKind.ApiEndpoint, "the API endpoint")]
+    [InlineData(Configuration.ChatBackendKind.CodexCli, Configuration.ChatBackendKind.CodexCli, null)] // Same backend: no routing.
+    [InlineData(Configuration.ChatBackendKind.ClaudeCodeCli, null, null)] // Routing off.
+    public void RoutingNote_SaysWhereComplexQuestionsGo(Configuration.ChatBackendKind answer, Configuration.ChatBackendKind? complex, string? target)
+    {
+        string? note = CompanionPanelText.GetRoutingNote(new Configuration.JobBackendRouting { Answer = answer, Complex = complex });
+
+        if (target is null) Assert.Null(note);
+        else Assert.StartsWith($"Complex questions (why, explain, fix, plan…) go to {target}.", note);
+    }
 }

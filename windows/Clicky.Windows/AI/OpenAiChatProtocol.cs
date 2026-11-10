@@ -67,7 +67,7 @@ internal static class OpenAiChatProtocol
             if (eventPayload.ValueKind != JsonValueKind.Object) continue;
 
             if (eventPayload.TryGetProperty("error", out _))
-                throw new InvalidOperationException($"The API endpoint reported an error mid-answer: {DescribeApiError(eventData)}");
+                throw new InvalidOperationException($"The API endpoint reported an error mid-answer: {AnthropicMessagesProtocol.DescribeApiError(eventData)}");
             if (eventPayload.TryGetProperty("choices", out JsonElement choices) && choices.ValueKind == JsonValueKind.Array &&
                 choices.GetArrayLength() > 0 && choices[0].TryGetProperty("delta", out JsonElement delta) &&
                 delta.ValueKind == JsonValueKind.Object && delta.TryGetProperty("content", out JsonElement content) &&
@@ -86,22 +86,4 @@ internal static class OpenAiChatProtocol
     /// <summary>Whether a 400 is the server refusing <c>max_tokens</c> (it wants <c>max_completion_tokens</c>).</summary>
     public static bool RejectsMaxTokens(int statusCode, string responseBody) =>
         statusCode == 400 && responseBody.Contains("max_tokens", StringComparison.Ordinal);
-
-    /// <summary>OpenAI-style <c>{"error":{"message":...}}</c> (or a plain string error); otherwise the trimmed raw body.</summary>
-    public static string DescribeApiError(string body)
-    {
-        try
-        {
-            JsonElement root = JsonSerializer.Deserialize<JsonElement>(body);
-            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out JsonElement error))
-            {
-                if (error.ValueKind == JsonValueKind.String) return error.GetString()!;
-                if (error.ValueKind == JsonValueKind.Object && error.TryGetProperty("message", out JsonElement message) &&
-                    message.ValueKind == JsonValueKind.String) return message.GetString()!;
-            }
-        }
-        catch (JsonException) { }
-        string trimmed = body.Trim();
-        return trimmed.Length > 1500 ? trimmed[..1500] + "…" : trimmed;
-    }
 }

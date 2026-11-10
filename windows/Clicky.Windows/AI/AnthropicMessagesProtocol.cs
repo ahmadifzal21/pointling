@@ -76,7 +76,10 @@ internal static class AnthropicMessagesProtocol
         return RequireText(responseText, sourceName);
     }
 
-    /// <summary>Pulls error.message out of Anthropic's {"type":"error","error":{...}} JSON; otherwise the trimmed raw body.</summary>
+    /// <summary>
+    /// Pulls error.message (with error.type when there is one) out of Anthropic's or OpenAI's error JSON, or a plain string
+    /// error; otherwise the trimmed raw body.
+    /// </summary>
     public static string DescribeApiError(string body)
     {
         try

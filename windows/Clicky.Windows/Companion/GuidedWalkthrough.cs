@@ -79,9 +79,9 @@ internal interface IMouseEventSource
 /// <list type="bullet">
 /// <item>A step's <c>click</c>/<c>hover</c> target gets a ring (after 450 ms). A click inside it, or a 2 s rest on a hover
 /// target, interrupts the reply, waits for the screen to settle and starts the next step's turn. A click elsewhere ends the
-/// guide and leaves a note for the next turn. The target expires after 10 minutes, when another app comes to the front, or
+/// guide and leaves a note for the next turn. The target expires once its ring has faded (30 s without a click), when another app comes to the front, or
 /// at the 15th step.</item>
-/// <item>A step without a target whose last line is an instruction arms a step watcher for 120 s: the next click or scroll
+/// <item>A step without a target whose last line is an instruction arms a step watcher for 30 s: the next click or scroll
 /// (not while the talk key is held; typing never counts) that changes the screen by 3% or more starts the next turn.</item>
 /// <item>Marks left on screen are cleared once the screen changes under them (a click that changes it, or an app switch).</item>
 /// </list>
@@ -90,10 +90,11 @@ internal interface IMouseEventSource
 internal sealed partial class GuidedWalkthrough : IDisposable
 {
     public const int MaximumSteps = 15;
-    internal static readonly TimeSpan TargetLifetime = TimeSpan.FromMinutes(10);
     internal static readonly TimeSpan RingDelay = TimeSpan.FromMilliseconds(450);
+    // Without a click, the target stops waiting when its ring has faded from the overlay (the ring is drawn after RingDelay).
+    internal static readonly TimeSpan TargetLifetime = RingDelay + TimeSpan.FromSeconds(Overlay.CursorOverlayManager.DrawingLifetimeSeconds);
     internal static readonly TimeSpan HoverRest = TimeSpan.FromSeconds(2);
-    internal static readonly TimeSpan StepWatchLifetime = TimeSpan.FromSeconds(120);
+    internal static readonly TimeSpan StepWatchLifetime = TimeSpan.FromSeconds(Overlay.CursorOverlayManager.DrawingLifetimeSeconds);
     internal const double StepChangeFraction = 0.03;
     private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(120);
     private static readonly TimeSpan AfterClickFallback = TimeSpan.FromMilliseconds(900);

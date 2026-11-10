@@ -104,8 +104,8 @@ public sealed class ScreenDrawingTests
         Assert.True(cursorOverlayManager.HasDrawing);
 
         cursorOverlayManager.ScheduleTransientHide();
-        cursorOverlayManager.AdvanceFrame(middle.X, middle.Y, 5);
-        cursorOverlayManager.AdvanceFrame(middle.X, middle.Y, 5);
+        cursorOverlayManager.AdvanceFrame(middle.X, middle.Y, 4);
+        cursorOverlayManager.AdvanceFrame(middle.X, middle.Y, 4); // Within the drawing's 10 s lifetime.
         Assert.True(cursorOverlayManager.IsOverlayVisible); // The marks hold it up.
 
         cursorOverlayManager.ClearDrawing();

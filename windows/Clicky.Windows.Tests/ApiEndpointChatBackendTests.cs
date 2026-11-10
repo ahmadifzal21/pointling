@@ -47,6 +47,13 @@ public class ApiEndpointChatBackendTests
             ApiEndpointChatBackend.BuildUri(new() { BaseUrl = baseUrl }, "messages")).Message);
 
     [Theory]
+    [InlineData("http://192.168.1.20:8080/v1")]
+    [InlineData("http://api.example.com/v1")]
+    public void PlainHttp_IsOnlyForAServerOnThisPc(string baseUrl) =>
+        Assert.Contains("must use https://", Assert.Throws<InvalidOperationException>(() =>
+            ApiEndpointChatBackend.BuildUri(new() { BaseUrl = baseUrl }, "messages")).Message);
+
+    [Theory]
     [InlineData("anthropic", true)]
     [InlineData(" Anthropic ", true)]
     [InlineData("openai", false)]

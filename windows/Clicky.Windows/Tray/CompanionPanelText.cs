@@ -121,4 +121,18 @@ internal static class CompanionPanelText
             _ => keyName.Length <= 1 ? keyName.ToUpperInvariant() : char.ToUpperInvariant(keyName[0]) + keyName[1..]
         };
     }
+
+    /// <summary>
+    /// Says that keyword routing sends some questions (with their screenshots) to another backend; null while it is off
+    /// (jobRouting.complex unset, or the same as the Answer backend).
+    /// </summary>
+    public static string? GetRoutingNote(Configuration.JobBackendRouting routing) =>
+        routing.Complex is { } complexBackendKind && complexBackendKind != routing.Answer
+            ? $"Complex questions (why, explain, fix, plan…) go to {complexBackendKind switch
+            {
+                Configuration.ChatBackendKind.ClaudeCodeCli => "Claude",
+                Configuration.ChatBackendKind.CodexCli => "Codex",
+                _ => "the API endpoint"
+            }}. Change it with jobRouting.complex in the config file."
+            : null;
 }

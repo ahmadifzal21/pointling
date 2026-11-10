@@ -20,7 +20,8 @@ internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettin
     : ICompanionChatBackend
 {
     private ApiEndpointSettings settings => getSettings(); // Read per request: a hand edit of the config file replaces the object.
-    private static readonly HttpClient SharedHttpClient = new() { Timeout = Timeout.InfiniteTimeSpan };
+    // No redirects: .NET drops Authorization on a redirect but would carry x-api-key to the other host.
+    private static readonly HttpClient SharedHttpClient = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
     private readonly HttpClient httpClient = httpClient ?? SharedHttpClient;
 
@@ -43,6 +44,10 @@ internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettin
             (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
             throw new InvalidOperationException(
                 $"apiEndpoint.baseUrl '{settings.BaseUrl}' is not an http(s) URL, e.g. http://127.0.0.1:8080/v1 or https://api.anthropic.com/v1.");
+        // Screenshots and the key would cross the network unencrypted; plain http is only for a server on this PC.
+        if (uri.Scheme == Uri.UriSchemeHttp && !uri.IsLoopback)
+            throw new InvalidOperationException(
+                $"apiEndpoint.baseUrl '{settings.BaseUrl}' must use https:// (http:// is only allowed for a server on this PC, like http://127.0.0.1:8080/v1).");
         return uri;
     }
 
@@ -74,7 +79,7 @@ internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettin
                         continue;
                     }
 
-                    throw new InvalidOperationException(DescribeHttpError((int)httpResponse.StatusCode, errorBody, isAnthropicFormat));
+                    throw new InvalidOperationException(DescribeHttpError((int)httpResponse.StatusCode, errorBody));
                 }
 
                 await using Stream eventStream = await httpResponse.Content.ReadAsStreamAsync(timeoutSource.Token).ConfigureAwait(false);
@@ -117,9 +122,9 @@ internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettin
     }
 
     /// <summary>Message for a non-2xx response, with a hint for the usual setup mistakes.</summary>
-    internal static string DescribeHttpError(int statusCode, string responseBody, bool isAnthropicFormat)
+    internal static string DescribeHttpError(int statusCode, string responseBody)
     {
-        string details = isAnthropicFormat ? AnthropicMessagesProtocol.DescribeApiError(responseBody) : OpenAiChatProtocol.DescribeApiError(responseBody);
+        string details = AnthropicMessagesProtocol.DescribeApiError(responseBody); // Reads OpenAI's {"error":{"message"}} too.
         string hint = statusCode switch
         {
             401 or 403 => " Check apiEndpoint.apiKey.",

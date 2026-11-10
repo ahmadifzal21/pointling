@@ -117,7 +117,7 @@ does this mean?" while circling a word just works.
   Completions).
 - **Complex questions go to Codex.** A question with words like *why, explain, write, fix, debug, plan, draft, compare,
   set up* (or more than 12 words) is answered by Codex, which points more accurately; the rest go to your Answer choice,
-  which is faster. Each decision is a `Route:` line in the log. Change or turn it off with `jobRouting.complex`.
+  which is faster. The panel says so under the pickers, and each decision is a `Route:` line in the log. Change or turn it off with `jobRouting.complex`.
 - **Open config file**, **Open memory file**.
 - **Background jobs**: the jobs list, **Open jobs folder**, **Stop running jobs**.
 - **Quit Clicky**.
@@ -153,7 +153,9 @@ appear while that line is being spoken, so the drawing follows the words like so
 | **3D figure** | A lit, optionally spinning 3D scene (boxes, spheres, cylinders, cones, arrows) | Shapes and how things fit together: gears, molecules, a box in perspective |
 
 Drawings work on every monitor and at any display scaling. They disappear once the screen changes under them (you click,
-switch apps, or move the window), so they never point at something that's no longer there. Clicky's own drawings are
+switch apps, or move the window), so they never point at something that's no longer there, and otherwise fade out 30
+seconds after the last one is drawn. That includes a guided step's circle: if you don't click it within 30 seconds, it
+fades and Clicky stops waiting for that step. Clicky's own drawings are
 excluded from its screenshots, so it never confuses them with your apps.
 
 ## 5. Guided walkthroughs
@@ -267,7 +269,7 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | `claudeCodeCli.webTools` | Allow Claude to search the web. |
 | `codexCli.reasoningEffort` / `webSearch` | The same two for Codex. |
 | `apiEndpoint.apiFormat` | `openai` (POST `{baseUrl}/chat/completions`, key as a Bearer token) or `anthropic` (POST `{baseUrl}/messages`, key as `x-api-key`, `anthropic-version: 2023-06-01`). The **API format** buttons set it. |
-| `apiEndpoint.baseUrl` / `.model` / `.apiKey` | Where the API backend sends questions, usually ending in `/v1`. See the table below. Leave `model` empty only for servers that use their loaded model. The model must accept images. |
+| `apiEndpoint.baseUrl` / `.model` / `.apiKey` | Where the API backend sends questions, usually ending in `/v1`. It must be `https://` unless the server is on this PC (`127.0.0.1` / `localhost`), so your key and screenshots never cross the network unencrypted; redirects aren't followed. See the table below. Leave `model` empty only for servers that use their loaded model. The model must accept images. |
 
 | Provider | `apiFormat` | `baseUrl` | Key | `model` |
 |---|---|---|---|---|
@@ -282,7 +284,7 @@ Azure OpenAI isn't supported: it uses deployment URLs and an `api-key` header. P
 | `voice.speechToText` | `foundry-local` (default: Foundry Local's streaming speech model, with Whisper as fallback), or `whisper-local`. |
 | `voice.whisperModel` | `base.en` (about 140 MB) or `small.en` (about 470 MB, more accurate). |
 | `voice.kokoroVoice` | Clicky speaks with Kokoro, on your PC. The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
-| `voice.instantListening` | Keep the microphone open while Clicky runs, so every press records at once, including the 0.3 s before it. Off by default: Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality. When off, the microphone stays open for 2 minutes after each question, so follow-ups start at once, and Clicky opens and closes it once at startup so the first press isn't slower (the microphone icon shows for about a second). |
+| `voice.instantListening` | Keep the microphone open while Clicky runs, so every press records at once, including the 0.3 s before it. Off by default: Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality. When off, the microphone stays open for 2 minutes after each question, so follow-ups start at once, and Clicky keeps it open for 10 seconds after it starts, so the first press of the session isn't slower (the microphone icon shows for those 10 seconds). |
 | `agents.backend` / `model` / `jobsFolder` | Which CLI runs background jobs, its model, and where job folders go. |
 
 ## 8. Privacy and safety

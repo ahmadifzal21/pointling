@@ -84,7 +84,7 @@ internal sealed class MicrophoneRecorder : IDisposable
             lock (stateLock) pendingClose?.Cancel();
             if (IsRecording) return; // Applied when this recording stops.
             if (value == Timeout.InfiniteTimeSpan) _ = OpenInBackgroundAsync();
-            else if (CurrentMicrophone() is { } idleMicrophone) CloseLater(idleMicrophone);
+            else if (CurrentMicrophone() is { } idleMicrophone) CloseLater(idleMicrophone, value);
         }
     }
 
@@ -156,7 +156,7 @@ internal sealed class MicrophoneRecorder : IDisposable
         }
 
         AudioPowerLevelChanged?.Invoke(0);
-        if (KeepOpenAfterRecording != TimeSpan.Zero && !IsRecording) CloseLater(microphone);
+        if (KeepOpenAfterRecording != TimeSpan.Zero && !IsRecording) CloseLater(microphone, KeepOpenAfterRecording);
         return recordedSamples;
     }
 
@@ -267,10 +267,10 @@ internal sealed class MicrophoneRecorder : IDisposable
         }
     }
 
-    /// <summary>Closes an idle device after <see cref="KeepOpenAfterRecording"/>, unless a press comes first.</summary>
-    private void CloseLater(OpenMicrophone microphone)
+    /// <summary>Closes an idle device after <paramref name="closeAfter"/>, unless a press comes first.</summary>
+    private void CloseLater(OpenMicrophone microphone, TimeSpan closeAfter)
     {
-        if (KeepOpenAfterRecording == Timeout.InfiniteTimeSpan) return;
+        if (closeAfter == Timeout.InfiniteTimeSpan) return;
         CancellationTokenSource closeCancellation = new();
         lock (stateLock)
         {
@@ -278,7 +278,7 @@ internal sealed class MicrophoneRecorder : IDisposable
             pendingClose = closeCancellation;
         }
 
-        _ = Task.Delay(KeepOpenAfterRecording, closeCancellation.Token).ContinueWith(_ =>
+        _ = Task.Delay(closeAfter, closeCancellation.Token).ContinueWith(_ =>
         {
             lock (stateLock)
             {
@@ -299,10 +299,14 @@ internal sealed class MicrophoneRecorder : IDisposable
         microphone.WaveIn.Dispose();
     }
 
+    /// <summary>How long <see cref="WarmUpAsync"/> keeps the device open after launch (tests shorten it).</summary>
+    internal TimeSpan StartupWarmWindow { get; init; } = TimeSpan.FromSeconds(10);
+
     /// <summary>
-    /// Startup (E12 T12.4): opens the device once and closes it again, so the first press pays a normal cold open (0.35–0.9 s)
-    /// instead of the first-in-process one (about 1.3 s). Windows shows its microphone icon for that moment; nothing is kept.
-    /// Leaves the device open when a press took it meanwhile or instant listening keeps it. Call on the UI thread.
+    /// Startup (E12 T12.4): opens the device and keeps it open for <see cref="StartupWarmWindow"/>, so a press soon after launch
+    /// records at once, and a later one pays a normal cold open (0.35–0.9 s) instead of the first-in-process one (about 1.3 s).
+    /// Windows shows its microphone icon meanwhile; only the 0.3 s pre-roll is kept, in memory. A press in the window keeps the
+    /// device (then the usual warm window applies); instant listening keeps it for good. Call on the UI thread.
     /// </summary>
     public async Task WarmUpAsync()
     {
@@ -319,7 +323,7 @@ internal sealed class MicrophoneRecorder : IDisposable
         }
 
         if (IsRecording || KeepOpenAfterRecording == Timeout.InfiniteTimeSpan) return;
-        await CloseAsync(microphone);
+        CloseLater(microphone, StartupWarmWindow);
     }
 
     private async Task OpenInBackgroundAsync()
