@@ -45,7 +45,7 @@ public class ChatBackendRouterTests
         RoutedChatResponse response = await router.GetResponseAsync(CompanionJobKind.Answer, SampleRequest, CancellationToken.None);
 
         Assert.Equal(ChatBackendKind.CodexCli, response.AnsweringBackendKind);
-        Assert.Equal([1, 1, 0], backends.Select(backend => backend.CallCount));
+        Assert.Equal([1, 1, 0, 0], backends.Select(backend => backend.CallCount));
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public class ChatBackendRouterTests
             router.GetResponseAsync(CompanionJobKind.Answer, SampleRequest, CancellationToken.None));
 
         Assert.Equal("ClaudeCodeCli broke. Fallback CodexCli display also failed: CodexCli broke.", exception.Message);
-        Assert.Equal([1, 1, 0], backends.Select(backend => backend.CallCount));
+        Assert.Equal([1, 1, 0, 0], backends.Select(backend => backend.CallCount));
     }
 
     [Theory]
@@ -73,7 +73,7 @@ public class ChatBackendRouterTests
             router.GetResponseAsync(CompanionJobKind.Answer, SampleRequest, CancellationToken.None));
 
         Assert.Equal("ClaudeCodeCli broke.", exception.Message);
-        Assert.Equal([1, 0, 0], backends.Select(backend => backend.CallCount));
+        Assert.Equal([1, 0, 0, 0], backends.Select(backend => backend.CallCount));
     }
 
     [Fact]

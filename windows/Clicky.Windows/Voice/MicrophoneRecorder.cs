@@ -1,21 +1,47 @@
+using System.Diagnostics;
 using NAudio.Wave;
 
 namespace Clicky.Windows.Voice;
 
 /// <summary>
-/// Records the default microphone while push-to-talk is held: 16 kHz mono PCM16, the format
-/// Whisper wants, so no resampling is needed (the WinMM driver converts). A new WaveIn device is
-/// opened per recording so a microphone plugged in or switched since the last press is picked up.
+/// Records the default microphone while push-to-talk is held: 16 kHz mono PCM16, the format Whisper wants, so no
+/// resampling is needed (the WinMM driver converts).
+/// Opening a WinMM device blocks for 0.35–1.3 s, so it is opened on a worker thread. After a recording the device can
+/// stay open for <see cref="KeepOpenAfterRecording"/>, so a follow-up press records within one 50 ms buffer.
+/// <see cref="Timeout.InfiniteTimeSpan"/> keeps it open while Clicky runs ("instant listening"). While open and idle,
+/// only the last <see cref="PreRollMilliseconds"/> of audio are kept in memory, to catch words started as the key went down.
+/// Called from the UI thread; buffers arrive on NAudio's capture thread.
 /// </summary>
-internal sealed class MicrophoneRecorder
+internal sealed class MicrophoneRecorder : IDisposable
 {
-    private readonly object recordedSamplesLock = new();
-    private List<float> recordedSamples = [];
-    private IWaveIn? activeWaveIn;
-    private TaskCompletionSource? recordingStoppedCompletion;
-    private double currentAudioPowerLevel;
+    public const int PreRollMilliseconds = 300;
+
+    /// <summary>One open (or opening) device, and the recording it is feeding right now, if any.</summary>
+    private sealed class OpenMicrophone(IWaveIn waveIn, int inputDeviceCount)
+    {
+        public IWaveIn WaveIn { get; } = waveIn;
+        public int InputDeviceCount { get; } = inputDeviceCount;
+        public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Recording? Recording; // Guarded by stateLock.
+        public readonly Queue<float[]> PreRollBuffers = new(); // Guarded by stateLock.
+    }
+
+    private sealed class Recording(List<float> preRollSamples)
+    {
+        public List<float> Samples { get; } = preRollSamples;
+        public float[]? UnsentPreRoll = preRollSamples.Count > 0 ? preRollSamples.ToArray() : null;
+        public TaskCompletionSource? NextBuffer;
+        public double AudioPowerLevel;
+    }
+
+    private readonly object stateLock = new();
     private readonly Func<IWaveIn> createWaveIn;
     private readonly Func<int> getInputDeviceCount;
+    private Task<OpenMicrophone>? openMicrophoneTask; // Guarded by stateLock: the device that is open, or being opened.
+    private Recording? activeRecording; // Guarded by stateLock: only its buffers reach the events.
+    private Task<OpenMicrophone>? currentStart; // UI thread: set from the press until the release.
+    private CancellationTokenSource? pendingClose; // UI thread.
+    private TimeSpan keepOpenAfterRecording = TimeSpan.Zero;
 
     public MicrophoneRecorder() : this(CreateDefaultMicrophoneWaveIn, GetDefaultInputDeviceCount)
     {
@@ -39,74 +65,156 @@ internal sealed class MicrophoneRecorder
     /// <summary>Raised on the NAudio callback thread with each new buffer of samples (-1..1), for live transcription.</summary>
     public event Action<float[]>? SamplesRecorded;
 
-    public bool IsRecording => activeWaveIn is not null;
+    /// <summary>True from <see cref="StartAsync"/> until <see cref="StopAsync"/>, including while the device is still opening.</summary>
+    public bool IsRecording => currentStart is not null;
 
-    /// <summary>Starts recording. Throws <see cref="MicrophoneUnavailableException"/> with a fix-it message.</summary>
-    public void Start()
+    /// <summary>Whether a device is open right now (between recordings: within the warm window, or instant listening).</summary>
+    public bool IsDeviceOpen => CurrentMicrophone() is not null;
+
+    /// <summary>
+    /// How long the device stays open after a recording: zero closes it at once, <see cref="Timeout.InfiniteTimeSpan"/>
+    /// keeps it open (and opens it now). Windows shows its "microphone in use" icon for as long as it is open.
+    /// </summary>
+    public TimeSpan KeepOpenAfterRecording
     {
-        if (activeWaveIn is not null)
+        get => keepOpenAfterRecording;
+        set
         {
-            return;
+            keepOpenAfterRecording = value;
+            lock (stateLock) pendingClose?.Cancel();
+            if (IsRecording) return; // Applied when this recording stops.
+            if (value == Timeout.InfiniteTimeSpan) _ = OpenInBackgroundAsync();
+            else if (CurrentMicrophone() is { } idleMicrophone) CloseLater(idleMicrophone);
+        }
+    }
+
+    /// <summary>
+    /// Starts recording. Returns at once when the device is already open; otherwise the device opens on a worker thread.
+    /// Throws <see cref="MicrophoneUnavailableException"/> with a fix-it message.
+    /// </summary>
+    public Task StartAsync()
+    {
+        if (currentStart is not null) return currentStart;
+        lock (stateLock) pendingClose?.Cancel(); // Under the lock, so a close that is due either sees this or already let go.
+        currentStart = StartRecordingAsync(); // A failed start stays here until StopAsync, like a recording.
+        return currentStart;
+    }
+
+    private async Task<OpenMicrophone> StartRecordingAsync()
+    {
+        OpenMicrophone microphone = await GetOrOpenMicrophoneAsync();
+        lock (stateLock)
+        {
+            Recording recording = new(microphone.PreRollBuffers.SelectMany(buffer => buffer).ToList());
+            microphone.PreRollBuffers.Clear();
+            microphone.Recording = recording;
+            activeRecording = recording;
         }
 
-        if (getInputDeviceCount() == 0)
+        return microphone;
+    }
+
+    /// <summary>Stops recording and returns everything captured since <see cref="StartAsync"/>, as -1..1 floats.</summary>
+    public async Task<float[]> StopAsync()
+    {
+        Task<OpenMicrophone>? start = currentStart;
+        currentStart = null;
+        if (start is null) return [];
+
+        OpenMicrophone microphone;
+        try
+        {
+            microphone = await start;
+        }
+        catch (MicrophoneUnavailableException)
+        {
+            return []; // The press already showed why.
+        }
+
+        Recording? recording;
+        lock (stateLock) recording = microphone.Recording;
+        if (recording is null) return []; // The device failed and was dropped mid-recording.
+
+        if (KeepOpenAfterRecording == TimeSpan.Zero)
+        {
+            await CloseAsync(microphone); // The driver hands over the last buffers before it reports stopped.
+        }
+        else
+        {
+            // The device stays open: wait for the buffer holding the audio up to the release (50 ms buffers).
+            TaskCompletionSource nextBuffer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (stateLock) recording.NextBuffer = nextBuffer;
+            await Task.WhenAny(nextBuffer.Task, Task.Delay(150));
+        }
+
+        float[] recordedSamples;
+        lock (stateLock)
+        {
+            if (microphone.Recording == recording) microphone.Recording = null;
+            if (activeRecording == recording) activeRecording = null;
+            recordedSamples = recording.Samples.ToArray();
+        }
+
+        AudioPowerLevelChanged?.Invoke(0);
+        if (KeepOpenAfterRecording != TimeSpan.Zero && !IsRecording) CloseLater(microphone);
+        return recordedSamples;
+    }
+
+    private Task<OpenMicrophone> GetOrOpenMicrophoneAsync()
+    {
+        lock (stateLock)
+        {
+            if (openMicrophoneTask is { IsCompletedSuccessfully: true } openTask
+                && openTask.Result.InputDeviceCount != getInputDeviceCount())
+            {
+                // A microphone was plugged in or removed while this one stayed open: reopen to pick up the change.
+                _ = CloseAsync(openTask.Result);
+            }
+
+            if (openMicrophoneTask is null || openMicrophoneTask.IsFaulted || openMicrophoneTask.IsCanceled)
+            {
+                openMicrophoneTask = Task.Run(OpenMicrophoneDevice);
+            }
+
+            return openMicrophoneTask;
+        }
+    }
+
+    private OpenMicrophone OpenMicrophoneDevice()
+    {
+        int inputDeviceCount = getInputDeviceCount();
+        if (inputDeviceCount == 0)
         {
             throw new MicrophoneUnavailableException("Clicky can't find a microphone. Plug one in or turn one on in Windows sound settings.");
         }
 
-        lock (recordedSamplesLock)
+        Stopwatch openStopwatch = Stopwatch.StartNew();
+        OpenMicrophone microphone = new(createWaveIn(), inputDeviceCount);
+        microphone.WaveIn.DataAvailable += (_, waveInEventArgs) => HandleDataAvailable(microphone, waveInEventArgs);
+        microphone.WaveIn.RecordingStopped += (_, _) =>
         {
-            recordedSamples = [];
-        }
-
-        currentAudioPowerLevel = 0;
-        IWaveIn waveIn = createWaveIn();
-        TaskCompletionSource stoppedCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        waveIn.DataAvailable += HandleWaveInDataAvailable;
-        waveIn.RecordingStopped += (_, _) => stoppedCompletion.TrySetResult();
+            microphone.Stopped.TrySetResult();
+            ForgetMicrophone(microphone); // Also when the driver stops on its own (unplugged): the next press reopens.
+        };
 
         try
         {
-            waveIn.StartRecording();
+            microphone.WaveIn.StartRecording();
         }
         catch (NAudio.MmException mmException)
         {
-            waveIn.Dispose();
+            microphone.WaveIn.Dispose();
             string? privacyMessage = MicrophonePrivacy.GetBlockedMessage();
             throw new MicrophoneUnavailableException(
                 privacyMessage ?? $"Clicky couldn't open the microphone ({mmException.Result}). Another app may be using it exclusively.",
                 mmException);
         }
 
-        activeWaveIn = waveIn;
-        recordingStoppedCompletion = stoppedCompletion;
+        Console.WriteLine($"Microphone opened in {openStopwatch.ElapsedMilliseconds} ms");
+        return microphone;
     }
 
-    /// <summary>Stops recording and returns everything captured since <see cref="Start"/>, as -1..1 floats.</summary>
-    public async Task<float[]> StopAsync()
-    {
-        IWaveIn? waveIn = activeWaveIn;
-        TaskCompletionSource? stoppedCompletion = recordingStoppedCompletion;
-        activeWaveIn = null;
-        recordingStoppedCompletion = null;
-        if (waveIn is null || stoppedCompletion is null)
-        {
-            return [];
-        }
-
-        waveIn.StopRecording();
-        // The last buffers arrive before RecordingStopped; the timeout guards a driver that never reports it.
-        await Task.WhenAny(stoppedCompletion.Task, Task.Delay(TimeSpan.FromSeconds(1)));
-        waveIn.Dispose();
-        AudioPowerLevelChanged?.Invoke(0);
-
-        lock (recordedSamplesLock)
-        {
-            return recordedSamples.ToArray();
-        }
-    }
-
-    private void HandleWaveInDataAvailable(object? sender, WaveInEventArgs waveInEventArgs)
+    private void HandleDataAvailable(OpenMicrophone microphone, WaveInEventArgs waveInEventArgs)
     {
         int sampleCount = waveInEventArgs.BytesRecorded / 2;
         float[] bufferSamples = new float[sampleCount];
@@ -115,14 +223,98 @@ internal sealed class MicrophoneRecorder
             bufferSamples[sampleIndex] = BitConverter.ToInt16(waveInEventArgs.Buffer, sampleIndex * 2) / 32768f;
         }
 
-        lock (recordedSamplesLock)
+        Recording? recording;
+        float[]? unsentPreRoll = null;
+        lock (stateLock)
         {
-            recordedSamples.AddRange(bufferSamples);
+            recording = microphone.Recording;
+            if (recording is null)
+            {
+                // Idle but open: keep only the pre-roll, never more.
+                microphone.PreRollBuffers.Enqueue(bufferSamples);
+                int preRollSampleLimit = SpeechClip.SampleRateHertz * PreRollMilliseconds / 1000;
+                while (microphone.PreRollBuffers.Sum(buffer => buffer.Length) - microphone.PreRollBuffers.Peek().Length >= preRollSampleLimit)
+                {
+                    microphone.PreRollBuffers.Dequeue();
+                }
+
+                return;
+            }
+
+            recording.Samples.AddRange(bufferSamples);
+            recording.NextBuffer?.TrySetResult();
+            if (recording != activeRecording) return; // An older recording's last buffers, after a newer press.
+            (unsentPreRoll, recording.UnsentPreRoll) = (recording.UnsentPreRoll, null);
         }
 
+        // Raised on this one capture thread, in order, so live transcription gets the pre-roll first.
+        if (unsentPreRoll is not null) SamplesRecorded?.Invoke(unsentPreRoll);
         SamplesRecorded?.Invoke(bufferSamples);
-        currentAudioPowerLevel = SpeechClip.GetSmoothedAudioPowerLevel(bufferSamples, currentAudioPowerLevel);
-        AudioPowerLevelChanged?.Invoke(currentAudioPowerLevel);
+        recording.AudioPowerLevel = SpeechClip.GetSmoothedAudioPowerLevel(bufferSamples, recording.AudioPowerLevel);
+        AudioPowerLevelChanged?.Invoke(recording.AudioPowerLevel);
+    }
+
+    private OpenMicrophone? CurrentMicrophone()
+    {
+        lock (stateLock) return openMicrophoneTask is { IsCompletedSuccessfully: true } openTask ? openTask.Result : null;
+    }
+
+    private void ForgetMicrophone(OpenMicrophone microphone)
+    {
+        lock (stateLock)
+        {
+            if (openMicrophoneTask is { IsCompletedSuccessfully: true } openTask && openTask.Result == microphone) openMicrophoneTask = null;
+        }
+    }
+
+    /// <summary>Closes an idle device after <see cref="KeepOpenAfterRecording"/>, unless a press comes first.</summary>
+    private void CloseLater(OpenMicrophone microphone)
+    {
+        if (KeepOpenAfterRecording == Timeout.InfiniteTimeSpan) return;
+        CancellationTokenSource closeCancellation = new();
+        lock (stateLock)
+        {
+            pendingClose?.Cancel();
+            pendingClose = closeCancellation;
+        }
+
+        _ = Task.Delay(KeepOpenAfterRecording, closeCancellation.Token).ContinueWith(_ =>
+        {
+            lock (stateLock)
+            {
+                if (closeCancellation.IsCancellationRequested || microphone.Recording is not null) return;
+                ForgetMicrophone(microphone);
+            }
+
+            _ = CloseAsync(microphone);
+        }, closeCancellation.Token, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+    }
+
+    private async Task CloseAsync(OpenMicrophone microphone)
+    {
+        ForgetMicrophone(microphone); // A press from now on opens a new device.
+        microphone.WaveIn.StopRecording();
+        // The timeout guards a driver that never reports stopped.
+        await Task.WhenAny(microphone.Stopped.Task, Task.Delay(TimeSpan.FromSeconds(1)));
+        microphone.WaveIn.Dispose();
+    }
+
+    private async Task OpenInBackgroundAsync()
+    {
+        try
+        {
+            await GetOrOpenMicrophoneAsync();
+        }
+        catch (MicrophoneUnavailableException microphoneUnavailableException)
+        {
+            Console.WriteLine($"Instant listening: {microphoneUnavailableException.Message}"); // The next press shows it too.
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (stateLock) pendingClose?.Cancel();
+        if (CurrentMicrophone() is { } microphone) _ = CloseAsync(microphone);
     }
 }
 

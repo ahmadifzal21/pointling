@@ -36,6 +36,9 @@ project, not affiliated with Farza's team or their official app, [HeyClicky](htt
   - **Codex CLI**: install Codex and log in. It works the same way but is slower to start answering.
   - **Cloudflare Worker**: the [`worker/`](../worker/) from this repo, deployed with your own Anthropic key. Use it if you
     don't want a CLI on this PC.
+  - **A local model**: any vision model behind an OpenAI-compatible server (llama.cpp's `llama-server`, LM Studio,
+    Ollama). Nothing leaves your PC, but it needs a strong GPU: on a laptop's built-in graphics a 2B model took 3–11 s
+    and pointed at the right thing about 2 times in 8, against Claude's 5 and Codex's 8.
 - **To build from source:** the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
 - **Disk space:** about 1 GB for the speech models, downloaded on first run.
 
@@ -108,13 +111,13 @@ does this mean?" while circling a word just works.
 - **Show Clicky**: keep the blue cursor on screen all the time, or only while it's answering.
 - **Start with Windows**: open Clicky in the tray when you sign in.
 - **AI backends**: which backend answers (**Answer**) and the **Fallback** tried once if the first fails: Claude, Codex,
-  Worker, or None. **Claude** picks the Claude model (Sonnet, Opus, Haiku); **Codex** picks the Codex model (Luna, Sol,
+  Worker, Local, or None. **Claude** picks the Claude model (Sonnet, Opus, Haiku); **Codex** picks the Codex model (Luna, Sol,
   Terra, or Default, which uses your `~/.codex/config.toml`).
 - **Open config file**, **Open memory file**.
 - **Background jobs**: the jobs list, **Open jobs folder**, **Stop running jobs**.
 - **Quit Clicky**.
 
-**Right-click** for the menu: the same four pickers, Open config file, Ask about my screen (typed), Test pointing, Speak test line, Save debug
+**Right-click** for the menu: the same four pickers, Start with Windows, **Instant listening**, Open config file, Ask about my screen (typed), Test pointing, Speak test line, Save debug
 screenshots, Quit Clicky.
 
 ### What goes with each question
@@ -238,14 +241,15 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
   "claudeCodeCli": { "executablePath": "claude", "model": "sonnet", "effort": "low", "keepSessionAlive": true, "webTools": true },
   "codexCli": { "executablePath": "codex", "model": "gpt-6-luna", "reasoningEffort": "low", "webSearch": true },
   "cloudflareWorker": { "workerBaseUrl": "", "model": "claude-sonnet-5-5" },
-  "voice": { "speechToText": "foundry-local", "whisperModel": "base.en", "kokoroVoice": "af_heart" },
+  "localModel": { "baseUrl": "http://127.0.0.1:8080/v1", "model": "", "apiKey": "", "responseTimeoutSeconds": 120 },
+  "voice": { "speechToText": "foundry-local", "whisperModel": "base.en", "kokoroVoice": "af_heart", "instantListening": false },
   "agents": { "backend": "claude-code-cli", "model": null, "jobsFolder": "%USERPROFILE%\\Clicky Jobs" }
 }
 ```
 
 | Setting | What it does |
 |---|---|
-| `jobRouting.answer` / `.fallback` | Which backend answers questions, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `cloudflare-worker` (fallback can be `null`). |
+| `jobRouting.answer` / `.fallback` | Which backend answers questions, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `cloudflare-worker`, `local-model` (fallback can be `null`). |
 | `pushToTalkShortcut` | The talk key, e.g. `ctrl+alt`, `ctrl+shift+space`, `win+alt+f12`. |
 | `isClickyCursorAlwaysVisible` | Keep the blue cursor on screen ("Show Clicky"). |
 | `startWithWindows` | Start Clicky when you sign in. |
@@ -258,16 +262,18 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | `claudeCodeCli.webTools` | Allow Claude to search the web. |
 | `codexCli.reasoningEffort` / `webSearch` | The same two for Codex. |
 | `cloudflareWorker.workerBaseUrl` | Your deployed Worker's URL, when using the Worker backend. |
+| `localModel.baseUrl` / `.model` / `.apiKey` | The local backend's OpenAI-compatible server: `llama-server` `http://127.0.0.1:8080/v1`, LM Studio `http://127.0.0.1:1234/v1`, Ollama `http://127.0.0.1:11434/v1`. Leave `model` empty for the server's loaded model (Ollama needs a name, e.g. `qwen2.5vl:7b`). Use a vision model. |
 | `voice.speechToText` | `foundry-local` (default: Foundry Local's streaming speech model, with Whisper as fallback), or `whisper-local`. |
 | `voice.whisperModel` | `base.en` (about 140 MB) or `small.en` (about 470 MB, more accurate). |
 | `voice.kokoroVoice` | Clicky speaks with Kokoro, on your PC. The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
+| `voice.instantListening` | Keep the microphone open while Clicky runs, so every press records at once, including the 0.3 s before it. Off by default: Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality. When off, the microphone stays open for 2 minutes after each question, so follow-ups start at once. |
 | `agents.backend` / `model` / `jobsFolder` | Which CLI runs background jobs, its model, and where job folders go. |
 
 ## 8. Privacy and safety
 
 **What leaves your PC.** Your screenshots, your words, and the context line (app, window title, page text when a browser is
-in front, your memory file) go to the AI backend you chose: Anthropic through Claude Code, OpenAI through Codex, or your own
-Worker. Speech-to-text and text-to-speech always stay on your PC.
+in front, your memory file) go to the AI backend you chose: Anthropic through Claude Code, OpenAI through Codex, your own
+Worker, or the local model server you set up. Speech-to-text and text-to-speech always stay on your PC.
 
 **What Clicky can and can't do on its own.**
 

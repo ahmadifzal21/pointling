@@ -24,7 +24,8 @@ internal sealed record BackendRoutingPickerRow(
 internal static class BackendRoutingPickerRows
 {
     private static readonly BackendPickerOption[] AllBackends =
-        [new("Claude", ChatBackendKind.ClaudeCodeCli), new("Codex", ChatBackendKind.CodexCli), new("Worker", ChatBackendKind.CloudflareWorker)];
+        [new("Claude", ChatBackendKind.ClaudeCodeCli), new("Codex", ChatBackendKind.CodexCli), new("Worker", ChatBackendKind.CloudflareWorker),
+            new("Local", ChatBackendKind.LocalModel)];
 
     public static IReadOnlyList<BackendRoutingPickerRow> All { get; } =
     [

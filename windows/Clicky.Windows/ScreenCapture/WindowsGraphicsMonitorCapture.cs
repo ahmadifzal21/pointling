@@ -52,6 +52,9 @@ internal sealed class WindowsGraphicsMonitorCapture : IDisposable
         return await SoftwareBitmap.CreateCopyFromSurfaceAsync(capturedFrame.Surface, BitmapAlphaMode.Premultiplied);
     }
 
+    /// <summary>False on Windows 10 (before build 20348), where WGC always draws the yellow border, or when access was denied.</summary>
+    public static Task<bool> CanHideCaptureBorderAsync() => BorderlessAccess.Value;
+
     /// <summary>Asked once per run, shared by the parallel per-monitor captures.</summary>
     private static readonly Lazy<Task<bool>> BorderlessAccess = new(RequestBorderlessAccessAsync);
 

@@ -536,12 +536,13 @@ internal sealed class TypedScreenQuestionRunner(
         cursorOverlayManager.FinishResponse();
     }
 
-    /// <summary>The three backends, reading the current settings on each question so any config change (panel or file) applies.</summary>
+    /// <summary>The backends, reading the current settings on each question so any config change (panel or file) applies.</summary>
     public static ChatBackendRouter CreateRouter(ClickyConfigurationStore clickyConfigurationStore) =>
         new(() => clickyConfigurationStore.CurrentConfiguration.JobRouting,
         [
             new ClaudeCodeCliChatBackend(() => clickyConfigurationStore.CurrentConfiguration.ClaudeCodeCli),
             new CodexCliChatBackend(() => clickyConfigurationStore.CurrentConfiguration.CodexCli),
-            new CloudflareWorkerChatBackend(() => clickyConfigurationStore.CurrentConfiguration.CloudflareWorker)
+            new CloudflareWorkerChatBackend(() => clickyConfigurationStore.CurrentConfiguration.CloudflareWorker),
+            new LocalModelChatBackend(() => clickyConfigurationStore.CurrentConfiguration.LocalModel)
         ]);
 }

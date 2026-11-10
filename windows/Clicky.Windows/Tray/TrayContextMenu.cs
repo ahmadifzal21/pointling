@@ -11,6 +11,10 @@ internal sealed class TrayContextMenu : IDisposable
 {
     private readonly ClickyConfigurationStore clickyConfigurationStore;
     private readonly System.Windows.Forms.ToolStripMenuItem startWithWindowsMenuItem = new("Start with Windows");
+    private readonly System.Windows.Forms.ToolStripMenuItem instantListeningMenuItem = new("Instant listening (keeps the microphone on)")
+    {
+        ToolTipText = "Every press records at once. Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality."
+    };
     private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Forms.ToolStripMenuItem OptionItem, BackendPickerOption Option)> backendOptionMenuItems = [];
 
     public System.Windows.Forms.ContextMenuStrip ContextMenuStrip { get; } = new();
@@ -45,6 +49,9 @@ internal sealed class TrayContextMenu : IDisposable
         startWithWindowsMenuItem.Click += (_, _) =>
             clickyConfigurationStore.UpdateAndSave(configuration => configuration.StartWithWindows = !configuration.StartWithWindows);
         ContextMenuStrip.Items.Add(startWithWindowsMenuItem);
+        instantListeningMenuItem.Click += (_, _) =>
+            clickyConfigurationStore.UpdateAndSave(configuration => configuration.Voice.InstantListening = !configuration.Voice.InstantListening);
+        ContextMenuStrip.Items.Add(instantListeningMenuItem);
         ContextMenuStrip.Items.Add("Open config file", image: null,
             onClick: (_, _) => BackendRoutingPickerRows.OpenConfigurationFileInEditor(clickyConfigurationStore.ConfigurationFilePath));
         // Debug: the whole answer path (capture, routed backend, bubble, pointing) with a typed question instead of voice.
@@ -65,6 +72,7 @@ internal sealed class TrayContextMenu : IDisposable
     private void RefreshCheckMarks(ClickyConfiguration clickyConfiguration)
     {
         startWithWindowsMenuItem.Checked = clickyConfiguration.StartWithWindows;
+        instantListeningMenuItem.Checked = clickyConfiguration.Voice.InstantListening;
         foreach ((BackendRoutingPickerRow pickerRow, System.Windows.Forms.ToolStripMenuItem optionItem, BackendPickerOption option) in backendOptionMenuItems)
         {
             optionItem.Checked = pickerRow.IsSelected(clickyConfiguration, option);

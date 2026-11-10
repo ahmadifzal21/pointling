@@ -23,7 +23,8 @@ public class PushToTalkDictationTests
         public PushToTalkDictation PushToTalkDictation { get; }
 
         public DictationHarness(Func<float[], Task<string>> transcribe, int inputDeviceCount = 1, bool raisesStoppedWhenStopped = true,
-            Func<string, int, CancellationToken, Task>? answerTranscriptAsync = null, Func<ILiveTranscription?>? beginLiveTranscription = null)
+            Func<string, int, CancellationToken, Task>? answerTranscriptAsync = null, Func<ILiveTranscription?>? beginLiveTranscription = null,
+            ManualResetEventSlim? startGate = null)
         {
             CompanionTurnEventLog turnEventLog = new();
             CursorOverlayManager = new CursorOverlayManager(displayMonitorCatalog, isCursorAlwaysVisible: false);
@@ -34,7 +35,7 @@ public class PushToTalkDictationTests
             };
             MicrophoneRecorder microphoneRecorder = new(() =>
             {
-                FakeWaveIn fakeWaveIn = new() { RaisesStoppedWhenStopped = raisesStoppedWhenStopped };
+                FakeWaveIn fakeWaveIn = new() { RaisesStoppedWhenStopped = raisesStoppedWhenStopped, StartGate = startGate };
                 CreatedWaveIns.Add(fakeWaveIn);
                 return fakeWaveIn;
             }, () => inputDeviceCount);
@@ -229,15 +230,39 @@ public class PushToTalkDictationTests
     });
 
     [Fact]
-    public void MissingMicrophone_IsShownOnPress_WithoutListening() => StaTestThread.Run(() =>
+    public void MissingMicrophone_IsShownOnPress_AndListeningEnds() => StaTestThread.Run(() =>
     {
         using DictationHarness harness = new(_ => Task.FromResult("x"), inputDeviceCount: 0);
 
         harness.Press();
-        StaTestThread.WaitFor(harness.Release()); // Nothing was recording: no-op.
+        StaTestThread.WaitFor(harness.Release()); // Nothing was recorded: a quiet no-op.
+        StaTestThread.DrainDispatcher();
 
         Assert.Contains("can't find a microphone", Assert.Single(harness.VoiceNotes));
-        Assert.Empty(harness.VoiceStates); // Never left Idle.
+        // Listening shows before the device is tried, then ends with the note.
+        Assert.Equal([CompanionVoiceState.Listening, CompanionVoiceState.Idle], harness.VoiceStates);
+    });
+
+    [Fact]
+    public void Press_ShowsListeningBeforeTheMicrophoneHasOpened() => StaTestThread.Run(() =>
+    {
+        using ManualResetEventSlim openGate = new();
+        using DictationHarness harness = new(_ => Task.FromResult("where is save"), startGate: openGate);
+
+        Task press = harness.PushToTalkDictation.HandleShortcutTransition(PushToTalkShortcutTransition.Pressed);
+        StaTestThread.DrainDispatcher();
+
+        Assert.False(press.IsCompleted); // The device is still opening on a worker thread...
+        Assert.Equal([CompanionVoiceState.Listening], harness.VoiceStates); // ...and the overlay already listens.
+
+        // Released before the device opened: the release waits for it, then ends quietly as a tap.
+        Task release = harness.Release();
+        openGate.Set();
+        StaTestThread.WaitFor(press);
+        StaTestThread.WaitFor(release);
+        StaTestThread.DrainDispatcher();
+        Assert.Equal(CompanionVoiceState.Idle, harness.VoiceStates[^1]);
+        Assert.True(harness.CreatedWaveIns.Single().IsDisposed);
     });
 
     [Fact]

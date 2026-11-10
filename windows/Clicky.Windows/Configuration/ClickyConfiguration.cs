@@ -13,7 +13,10 @@ public enum ChatBackendKind
     CodexCli,
 
     /// The existing Cloudflare Worker /chat route (worker/src/index.ts), which holds an API key.
-    CloudflareWorker
+    CloudflareWorker,
+
+    /// A model the user runs behind an OpenAI-compatible server (llama-server, LM Studio, Ollama).
+    LocalModel
 }
 
 /// <summary>
@@ -50,6 +53,8 @@ public sealed class ClickyConfiguration
     public CodexCliBackendSettings CodexCli { get; set; } = new();
 
     public CloudflareWorkerBackendSettings CloudflareWorker { get; set; } = new();
+
+    public LocalModelBackendSettings LocalModel { get; set; } = new();
 
     public VoiceSettings Voice { get; set; } = new();
 
@@ -176,6 +181,23 @@ public sealed class CloudflareWorkerBackendSettings
     public int ResponseTimeoutSeconds { get; set; } = 120;
 }
 
+public sealed class LocalModelBackendSettings
+{
+    /// <summary>
+    /// The server's OpenAI-compatible base URL: llama-server "http://127.0.0.1:8080/v1", LM Studio "http://127.0.0.1:1234/v1",
+    /// Ollama "http://127.0.0.1:11434/v1". Screenshots are sent here, so point it only at a server you trust.
+    /// </summary>
+    public string BaseUrl { get; set; } = "http://127.0.0.1:8080/v1";
+
+    /// <summary>The model name; empty lets llama-server and LM Studio use the loaded model (Ollama needs one, e.g. "qwen2.5vl:7b").</summary>
+    public string Model { get; set; } = "";
+
+    /// <summary>Sent as a bearer token when set; local servers usually need none.</summary>
+    public string ApiKey { get; set; } = "";
+
+    public int ResponseTimeoutSeconds { get; set; } = 120;
+}
+
 public sealed class VoiceSettings
 {
     public SpeechToTextProviderKind SpeechToText { get; set; } = SpeechToTextProviderKind.FoundryLocal;
@@ -185,4 +207,11 @@ public sealed class VoiceSettings
 
     /// <summary>Speech is always Kokoro-82M in-process (KokoroSharp, ONNX on the CPU). Its voice name, e.g. "af_heart", "am_michael", "bf_emma" (the .npy files in the voices folder).</summary>
     public string KokoroVoice { get; set; } = "af_heart";
+
+    /// <summary>
+    /// Keeps the microphone open while Clicky runs, so every press records at once (and keeps the 0.3 s before it).
+    /// Off by default: Windows shows the microphone-in-use icon the whole time, and Bluetooth headsets drop to their
+    /// low-quality call mode. When off, the microphone stays open for two minutes after each question instead.
+    /// </summary>
+    public bool InstantListening { get; set; }
 }

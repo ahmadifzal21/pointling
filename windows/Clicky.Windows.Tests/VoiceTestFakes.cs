@@ -10,6 +10,9 @@ internal sealed class FakeWaveIn : IWaveIn
 {
     public NAudio.MmResult? StartFailure { get; init; }
     public bool RaisesStoppedWhenStopped { get; init; } = true;
+
+    /// <summary>When set, opening blocks until it is signalled, like a slow waveInOpen.</summary>
+    public ManualResetEventSlim? StartGate { get; init; }
     public bool IsStarted { get; private set; }
     public bool IsDisposed { get; private set; }
 
@@ -19,6 +22,7 @@ internal sealed class FakeWaveIn : IWaveIn
 
     public void StartRecording()
     {
+        StartGate?.Wait(TimeSpan.FromSeconds(10));
         if (StartFailure is { } startFailure) throw new NAudio.MmException(startFailure, "waveInOpen");
         IsStarted = true;
     }
@@ -80,7 +84,7 @@ internal static class VoiceTestAudio
 
     public const string SynthesizedSentence = "Please open the settings menu.";
 
-    private static readonly Lazy<float[]> synthesizedSpeechSamples = new(SynthesizeSpeech);
+    private static readonly Lazy<float[]> synthesizedSpeechSamples = new(() => Synthesize(SynthesizedSentence));
 
     /// <summary>
     /// <see cref="SynthesizedSentence"/> spoken by Windows' built-in offline synthesizer (System.Speech through Windows
@@ -88,7 +92,8 @@ internal static class VoiceTestAudio
     /// </summary>
     public static float[] SynthesizedSpeech => synthesizedSpeechSamples.Value;
 
-    private static float[] SynthesizeSpeech()
+    /// <summary>Any sentence (no single quotes) spoken by the same offline synthesizer, 16 kHz mono.</summary>
+    public static float[] Synthesize(string sentence)
     {
         string wavFilePath = Path.Combine(Path.GetTempPath(), $"clicky-test-speech-{Guid.NewGuid():N}.wav");
         try
@@ -96,7 +101,7 @@ internal static class VoiceTestAudio
             string synthesisScript =
                 "Add-Type -AssemblyName System.Speech; $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
                 "$format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo 16000, ([System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen), ([System.Speech.AudioFormat.AudioChannel]::Mono); " +
-                $"$synth.SetOutputToWaveFile('{wavFilePath}', $format); $synth.Speak('{SynthesizedSentence}'); $synth.Dispose()";
+                $"$synth.SetOutputToWaveFile('{wavFilePath}', $format); $synth.Speak('{sentence}'); $synth.Dispose()";
             using System.Diagnostics.Process synthesisProcess = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = "powershell.exe",

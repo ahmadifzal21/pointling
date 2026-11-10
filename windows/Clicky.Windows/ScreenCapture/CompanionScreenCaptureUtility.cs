@@ -11,6 +11,7 @@ namespace Clicky.Windows.ScreenCapture;
 /// <summary>
 /// Port of CompanionScreenCaptureUtility.swift: captures every monitor as a labeled JPEG, cursor screen first.
 /// Monitors are captured in parallel with Windows Graphics Capture, each falling back to GDI BitBlt on its own.
+/// Where Windows won't hide WGC's yellow border (Windows 10, or borderless access denied), GDI is used instead.
 /// Clicky's windows don't need filtering like the Mac's SCContentFilter: they all set WDA_EXCLUDEFROMCAPTURE,
 /// which both WGC and BitBlt honour.
 /// </summary>
@@ -26,7 +27,7 @@ internal static class CompanionScreenCaptureUtility
         IReadOnlyList<DisplayMonitor> orderedMonitors =
             CompanionScreenCaptureLayout.OrderCursorScreenFirst(monitors, cursorPhysicalPosition.X, cursorPhysicalPosition.Y);
 
-        using WindowsGraphicsMonitorCapture? windowsGraphicsMonitorCapture = TryCreateWindowsGraphicsMonitorCapture();
+        WindowsGraphicsMonitorCapture? windowsGraphicsMonitorCapture = await GetWindowsGraphicsMonitorCaptureAsync();
         CompanionScreenCapture?[] capturedScreens = await Task.WhenAll(orderedMonitors.Select((monitor, screenIndex) =>
             Task.Run(() => TryCaptureOneScreenAsync(windowsGraphicsMonitorCapture, monitor, screenIndex,
                 orderedMonitors.Count, monitor.Contains(cursorPhysicalPosition.X, cursorPhysicalPosition.Y), cancellationToken),
@@ -38,16 +39,37 @@ internal static class CompanionScreenCaptureUtility
         return successfulCaptures;
     }
 
-    private static WindowsGraphicsMonitorCapture? TryCreateWindowsGraphicsMonitorCapture()
+    /// <summary>Kept between captures: a new Direct3D device costs about 60 ms per capture, and about 270 ms the first time.</summary>
+    private static WindowsGraphicsMonitorCapture? sharedWindowsGraphicsMonitorCapture;
+    private static readonly object sharedWindowsGraphicsMonitorCaptureLock = new();
+
+    private static async Task<WindowsGraphicsMonitorCapture?> GetWindowsGraphicsMonitorCaptureAsync()
     {
-        try
+        if (!await WindowsGraphicsMonitorCapture.CanHideCaptureBorderAsync()) return null; // GDI never draws the border.
+        lock (sharedWindowsGraphicsMonitorCaptureLock)
         {
-            return WindowsGraphicsMonitorCapture.IsSupportedOnThisMachine ? new WindowsGraphicsMonitorCapture() : null;
+            try
+            {
+                return sharedWindowsGraphicsMonitorCapture ??=
+                    WindowsGraphicsMonitorCapture.IsSupportedOnThisMachine ? new WindowsGraphicsMonitorCapture() : null;
+            }
+            catch (Exception exception)
+            {
+                Trace.TraceWarning($"Windows Graphics Capture is unavailable, using GDI for every monitor: {exception.Message}");
+                return null;
+            }
         }
-        catch (Exception exception)
+    }
+
+    /// <summary>
+    /// After a failure (for example the GPU was reset), the next capture makes a new device. The old one isn't disposed
+    /// here: another monitor's capture may still be using it, and its finalizer releases it.
+    /// </summary>
+    private static void DropSharedWindowsGraphicsMonitorCapture(WindowsGraphicsMonitorCapture failedCapture)
+    {
+        lock (sharedWindowsGraphicsMonitorCaptureLock)
         {
-            Trace.TraceWarning($"Windows Graphics Capture is unavailable, using GDI for every monitor: {exception.Message}");
-            return null;
+            if (sharedWindowsGraphicsMonitorCapture == failedCapture) sharedWindowsGraphicsMonitorCapture = null;
         }
     }
 
@@ -91,6 +113,7 @@ internal static class CompanionScreenCaptureUtility
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
             {
                 Trace.TraceWarning($"Windows Graphics Capture failed for {monitor.DeviceName}, falling back to GDI: {exception.Message}");
+                DropSharedWindowsGraphicsMonitorCapture(windowsGraphicsMonitorCapture);
             }
         }
 

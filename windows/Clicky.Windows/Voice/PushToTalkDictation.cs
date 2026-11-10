@@ -62,7 +62,7 @@ internal sealed class PushToTalkDictation
     {
         if (shortcutTransition == PushToTalkShortcutTransition.Pressed)
         {
-            StartRecording();
+            return StartRecordingAsync();
         }
         else if (shortcutTransition == PushToTalkShortcutTransition.Released)
         {
@@ -75,25 +75,25 @@ internal sealed class PushToTalkDictation
     /// <summary>Stops recording and drops it without a word (a quick tap, which is never a question).</summary>
     public Task DiscardRecording() => StopRecordingAndTranscribeAsync(isDiscarded: true);
 
-    private void StartRecording()
+    /// <summary>Shows Listening at once; the microphone may take 0.35–1.3 s to open when it isn't already open.</summary>
+    private async Task StartRecordingAsync()
     {
-        dictationGeneration++;
+        int thisDictationGeneration = ++dictationGeneration;
         cursorOverlayManager.ShowTransiently();
         liveTranscription?.Dispose();
         liveTranscription = speechToTextTranscriber.BeginLiveTranscription(); // Before the microphone, so no buffer is missed.
+        interactionStateMachine.Apply(CompanionInteractionTrigger.ShortcutPressed);
         try
         {
-            microphoneRecorder.Start();
+            await microphoneRecorder.StartAsync();
         }
         catch (MicrophoneUnavailableException microphoneUnavailableException)
         {
+            if (thisDictationGeneration != dictationGeneration) return; // A newer press owns the state.
             liveTranscription?.Dispose();
             liveTranscription = null;
             FinishWithNote(microphoneUnavailableException.Message);
-            return;
         }
-
-        interactionStateMachine.Apply(CompanionInteractionTrigger.ShortcutPressed);
     }
 
     private async Task StopRecordingAndTranscribeAsync(bool isDiscarded = false)

@@ -6,26 +6,26 @@ namespace Clicky.Windows.Tests;
 public class MicrophoneRecorderTests
 {
     [Fact]
-    public void NoInputDevices_ExplainsThatNoMicrophoneWasFound()
+    public async Task NoInputDevices_ExplainsThatNoMicrophoneWasFound()
     {
         MicrophoneRecorder microphoneRecorder = new(() => new FakeWaveIn(), () => 0);
 
-        MicrophoneUnavailableException exception = Assert.Throws<MicrophoneUnavailableException>(microphoneRecorder.Start);
+        MicrophoneUnavailableException exception = await Assert.ThrowsAsync<MicrophoneUnavailableException>(microphoneRecorder.StartAsync);
 
         Assert.Contains("can't find a microphone", exception.Message);
+        Assert.Empty(await microphoneRecorder.StopAsync()); // The release after the failed press is a no-op.
         Assert.False(microphoneRecorder.IsRecording);
     }
 
     [Fact]
-    public void DeviceThatFailsToOpen_IsDisposedAndReported()
+    public async Task DeviceThatFailsToOpen_IsDisposedAndReported()
     {
         FakeWaveIn fakeWaveIn = new() { StartFailure = NAudio.MmResult.AlreadyAllocated };
         MicrophoneRecorder microphoneRecorder = new(() => fakeWaveIn, () => 1);
 
-        MicrophoneUnavailableException exception = Assert.Throws<MicrophoneUnavailableException>(microphoneRecorder.Start);
+        MicrophoneUnavailableException exception = await Assert.ThrowsAsync<MicrophoneUnavailableException>(microphoneRecorder.StartAsync);
 
         Assert.True(fakeWaveIn.IsDisposed);
-        Assert.False(microphoneRecorder.IsRecording);
         Assert.IsType<NAudio.MmException>(exception.InnerException);
         // Either this PC's privacy switches are off, or the generic message names the driver error.
         Assert.True(exception.Message.Contains("AlreadyAllocated") || exception.Message.Contains(MicrophonePrivacy.FixInstructions));
@@ -40,8 +40,8 @@ public class MicrophoneRecorderTests
         List<double> audioPowerLevels = [];
         microphoneRecorder.AudioPowerLevelChanged += audioPowerLevels.Add;
 
-        microphoneRecorder.Start();
-        microphoneRecorder.Start(); // Already recording: ignored, no second device.
+        await microphoneRecorder.StartAsync();
+        await microphoneRecorder.StartAsync(); // Already recording: ignored, no second device.
         Assert.True(microphoneRecorder.IsRecording);
         Assert.True(fakeWaveIn.IsStarted);
         fakeWaveIn.Feed([0.5f, -0.5f, 0.25f]);
@@ -67,10 +67,10 @@ public class MicrophoneRecorderTests
         FakeWaveIn? currentWaveIn = null;
         MicrophoneRecorder microphoneRecorder = new(() => currentWaveIn = fakeWaveIns.Dequeue(), () => 1);
 
-        microphoneRecorder.Start();
+        await microphoneRecorder.StartAsync();
         currentWaveIn!.Feed([0.5f, 0.5f]);
         await microphoneRecorder.StopAsync();
-        microphoneRecorder.Start();
+        await microphoneRecorder.StartAsync();
         currentWaveIn.Feed([0.25f]);
 
         Assert.Single(await microphoneRecorder.StopAsync());
@@ -89,7 +89,7 @@ public class MicrophoneRecorderTests
     {
         FakeWaveIn fakeWaveIn = new() { RaisesStoppedWhenStopped = false };
         MicrophoneRecorder microphoneRecorder = new(() => fakeWaveIn, () => 1);
-        microphoneRecorder.Start();
+        await microphoneRecorder.StartAsync();
         fakeWaveIn.Feed([0.5f]);
 
         Stopwatch stopwatch = Stopwatch.StartNew();
@@ -111,5 +111,89 @@ public class MicrophoneRecorderTests
         Assert.Equal(50, ((NAudio.Wave.WaveInEvent)productionWaveIn).BufferMilliseconds);
         Assert.True(MicrophoneRecorder.GetDefaultInputDeviceCount() >= 0);
         Assert.False(new MicrophoneRecorder().IsRecording);
+    }
+
+    [Fact]
+    public async Task KeptOpen_AFollowUpReusesTheDevice_WithThePreRollAndTheBufferAfterTheRelease()
+    {
+        FakeWaveIn fakeWaveIn = new();
+        int createdWaveInCount = 0;
+        MicrophoneRecorder microphoneRecorder = new(() => { createdWaveInCount++; return fakeWaveIn; }, () => 1)
+        {
+            KeepOpenAfterRecording = TimeSpan.FromMinutes(2)
+        };
+
+        await microphoneRecorder.StartAsync();
+        fakeWaveIn.Feed([0.5f, 0.5f]);
+        Task<float[]> firstStop = microphoneRecorder.StopAsync();
+        fakeWaveIn.Feed([0.25f]); // The buffer that was in flight at the release still belongs to the recording.
+        Assert.Equal(3, (await firstStop).Length);
+        Assert.False(fakeWaveIn.IsDisposed);
+
+        for (int bufferIndex = 0; bufferIndex < 20; bufferIndex++) fakeWaveIn.Feed(new float[800]); // 1 s idle, 50 ms buffers.
+        Task secondStart = microphoneRecorder.StartAsync();
+        Assert.True(secondStart.IsCompleted); // No device to open: recording starts at once.
+        fakeWaveIn.Feed([0.1f]);
+        Task<float[]> secondStop = microphoneRecorder.StopAsync();
+        fakeWaveIn.Feed([0.1f]);
+        float[] secondRecording = await secondStop;
+
+        Assert.Equal(1, createdWaveInCount);
+        int preRollSampleCount = secondRecording.Length - 2;
+        Assert.InRange(preRollSampleCount, 16 * MicrophoneRecorder.PreRollMilliseconds, 16 * MicrophoneRecorder.PreRollMilliseconds + 800);
+        Assert.False(fakeWaveIn.IsDisposed);
+    }
+
+    [Fact]
+    public async Task InstantListening_OpensTheDeviceRightAway_AndTurningItOffClosesIt()
+    {
+        FakeWaveIn fakeWaveIn = new();
+        MicrophoneRecorder microphoneRecorder = new(() => fakeWaveIn, () => 1);
+
+        microphoneRecorder.KeepOpenAfterRecording = Timeout.InfiniteTimeSpan;
+        await WaitUntil(() => fakeWaveIn.IsStarted);
+        Assert.False(fakeWaveIn.IsDisposed);
+
+        microphoneRecorder.KeepOpenAfterRecording = TimeSpan.Zero;
+        await WaitUntil(() => fakeWaveIn.IsDisposed);
+    }
+
+    [Fact]
+    public async Task KeptOpen_ClosesAfterTheWindow()
+    {
+        FakeWaveIn fakeWaveIn = new();
+        MicrophoneRecorder microphoneRecorder = new(() => fakeWaveIn, () => 1) { KeepOpenAfterRecording = TimeSpan.FromMilliseconds(100) };
+
+        await microphoneRecorder.StartAsync();
+        await microphoneRecorder.StopAsync();
+        Assert.False(fakeWaveIn.IsDisposed);
+
+        await WaitUntil(() => fakeWaveIn.IsDisposed);
+    }
+
+    [Fact]
+    public async Task OpeningTheDevice_DoesNotBlockTheCaller()
+    {
+        using ManualResetEventSlim openGate = new();
+        FakeWaveIn fakeWaveIn = new() { StartGate = openGate };
+        MicrophoneRecorder microphoneRecorder = new(() => fakeWaveIn, () => 1);
+
+        Task start = microphoneRecorder.StartAsync(); // waveInOpen takes 0.35–1.3 s on real hardware.
+
+        Assert.False(start.IsCompleted);
+        Assert.True(microphoneRecorder.IsRecording);
+        openGate.Set();
+        await start;
+        Assert.True(fakeWaveIn.IsStarted);
+    }
+
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        Stopwatch stopwatch = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), "Timed out.");
+            await Task.Delay(10);
+        }
     }
 }

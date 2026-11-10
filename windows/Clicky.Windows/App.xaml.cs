@@ -34,6 +34,7 @@ public partial class App : Application
     private GlobalPushToTalkKeyboardHook? pushToTalkKeyboardHook;
     private ISpeechToTextTranscriber? speechToTextTranscriber;
     private PushToTalkDictation? pushToTalkDictation;
+    private MicrophoneRecorder? microphoneRecorder;
     private ITextToSpeechSpeaker? textToSpeechSpeaker;
     private readonly CancellationTokenSource appExitCancellation = new();
     private TypedScreenQuestionRunner? typedScreenQuestionRunner;
@@ -73,6 +74,7 @@ public partial class App : Application
         textToSpeechSpeaker = new KokoroLocalSpeaker();
         textToSpeechSpeaker.StatusChanged += status => Dispatcher.BeginInvoke(() => companionPanelWindow.SetVoiceNote(status));
         textToSpeechSpeaker.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
+        microphoneRecorder = new MicrophoneRecorder { KeepOpenAfterRecording = GetMicrophoneKeepOpenTime(clickyConfigurationStore.CurrentConfiguration.Voice) };
         clickyConfigurationStore.ConfigurationChanged += ApplyVoiceSettings;
         // One owner for the voice state and one answer path, shared by push-to-talk and the typed question.
         CompanionInteractionStateMachine companionInteractionStateMachine = new(cursorOverlayManager.SetVoiceState);
@@ -120,7 +122,7 @@ public partial class App : Application
         highlightGesture = new HighlightGesture(globalMouseHook, overlayManager.ShowHighlightTrail, overlayManager.HideHighlightTrail);
         HighlightGesture highlighter = highlightGesture;
         pushToTalkDictation = new PushToTalkDictation(cursorOverlayManager, speechToTextTranscriber,
-            companionPanelWindow.SetVoiceNote, Dispatcher, interactionStateMachine: companionInteractionStateMachine,
+            companionPanelWindow.SetVoiceNote, Dispatcher, microphoneRecorder, interactionStateMachine: companionInteractionStateMachine,
             answerTranscriptAsync: (transcript, turnId, cancellationToken) =>
                 typedScreenQuestionRunner.AnswerAsync(transcript, callerCancellationToken: cancellationToken, turnId: turnId,
                     screenCapturesTask: typedScreenQuestionRunner.TakeCaptureFromPress()),
@@ -143,7 +145,7 @@ public partial class App : Application
                     // Like the Mac: talking over Clicky cancels its answer and cuts its speech off.
                     typedScreenQuestionRunner.InterruptCurrentAnswer();
                     pushToTalkDictation.HandleShortcutTransition(PushToTalkShortcutTransition.Pressed);
-                    // After the microphone has started; the screen is captured while the user talks (E10 T10.2).
+                    // While the microphone opens; the screen is captured while the user talks (E10 T10.2).
                     typedScreenQuestionRunner.CaptureOnPress();
                     highlighter.Begin(); // Moving the mouse while talking highlights what "this" is (E11 T11.23).
                     break;
@@ -239,7 +241,12 @@ public partial class App : Application
     {
         speechToTextTranscriber?.Prepare(clickyConfiguration.Voice);
         textToSpeechSpeaker?.Prepare(clickyConfiguration.Voice);
+        if (microphoneRecorder is not null) microphoneRecorder.KeepOpenAfterRecording = GetMicrophoneKeepOpenTime(clickyConfiguration.Voice);
     }
+
+    /// <summary>A follow-up within two minutes records at once instead of waiting 0.35–1.3 s for the device to open.</summary>
+    private static TimeSpan GetMicrophoneKeepOpenTime(VoiceSettings voiceSettings) =>
+        voiceSettings.InstantListening ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(2);
 
     /// <summary>Tray debug item (E7 checkpoint): speaks a reply-length line; push-to-talk or a second click interrupts it.</summary>
     private async void SpeakTestLine()
@@ -306,6 +313,7 @@ public partial class App : Application
         agentJobManager?.Dispose(); // Background jobs are Clicky's children: they stop with it.
         globalMouseHook?.Dispose();
         typedScreenQuestionRunner?.Shutdown(); // A prestarted CLI process or the Claude session would outlive Clicky otherwise.
+        microphoneRecorder?.Dispose();
         speechToTextTranscriber?.Dispose();
         textToSpeechSpeaker?.Dispose();
 
