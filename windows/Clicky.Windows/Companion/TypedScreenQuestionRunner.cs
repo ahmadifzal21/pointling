@@ -549,7 +549,6 @@ internal sealed class TypedScreenQuestionRunner(
         [
             new ClaudeCodeCliChatBackend(() => clickyConfigurationStore.CurrentConfiguration.ClaudeCodeCli),
             new CodexCliChatBackend(() => clickyConfigurationStore.CurrentConfiguration.CodexCli),
-            new CloudflareWorkerChatBackend(() => clickyConfigurationStore.CurrentConfiguration.CloudflareWorker),
             new ApiEndpointChatBackend(() => clickyConfigurationStore.CurrentConfiguration.ApiEndpoint)
         ]);
 }

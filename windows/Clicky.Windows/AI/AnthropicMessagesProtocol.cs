@@ -5,9 +5,8 @@ using System.Text.Json;
 namespace Clicky.Windows.AI;
 
 /// <summary>
-/// The Anthropic Messages API's request body and server-sent events, shared by the Cloudflare Worker (which forwards to Anthropic)
-/// and the API backend's Claude format (Anthropic itself, or a server that speaks its API). Kept apart from HttpClient so it is
-/// unit-testable.
+/// The Anthropic Messages API's request body and server-sent events, for the API backend's Claude format (Anthropic itself, or a
+/// server that speaks its API). Kept apart from HttpClient so it is unit-testable.
 /// </summary>
 internal static class AnthropicMessagesProtocol
 {
@@ -42,7 +41,7 @@ internal static class AnthropicMessagesProtocol
     /// <summary>
     /// Reads the SSE stream to the end and returns the concatenated <c>text_delta</c> chunks, handing each to
     /// <paramref name="onTextDelta"/> as it arrives. An in-stream <c>error</c> event (e.g. overloaded) throws; the router falls
-    /// back only if no text had arrived yet. <paramref name="sourceName"/> names the server in errors ("The Cloudflare Worker").
+    /// back only if no text had arrived yet. <paramref name="sourceName"/> names the server in errors ("The API endpoint").
     /// </summary>
     public static async Task<string> ReadResponseTextAsync(TextReader eventStreamReader, string sourceName, CancellationToken cancellationToken,
         Action<string>? onTextDelta = null)

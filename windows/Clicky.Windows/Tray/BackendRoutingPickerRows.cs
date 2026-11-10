@@ -15,17 +15,21 @@ internal sealed record BackendRoutingPickerRow(
     string MenuTitle,
     IReadOnlyList<BackendPickerOption> Options,
     Func<ClickyConfiguration, object?> GetSelectedValue,
-    Action<ClickyConfiguration, object?> SetSelectedValue)
+    Action<ClickyConfiguration, object?> SetSelectedValue,
+    ChatBackendKind? ShownWhenAnswerIs = null)
 {
     public bool IsSelected(ClickyConfiguration configuration, BackendPickerOption option) =>
         Equals(GetSelectedValue(configuration), option.Value);
+
+    /// <summary>A backend's own row (its models, its API format) shows only while that backend answers.</summary>
+    public bool IsShown(ClickyConfiguration configuration) =>
+        ShownWhenAnswerIs is not { } backendKind || configuration.JobRouting.Answer == backendKind;
 }
 
 internal static class BackendRoutingPickerRows
 {
     private static readonly BackendPickerOption[] AllBackends =
-        [new("Claude", ChatBackendKind.ClaudeCodeCli), new("Codex", ChatBackendKind.CodexCli), new("Worker", ChatBackendKind.CloudflareWorker),
-            new("API", ChatBackendKind.ApiEndpoint)];
+        [new("Claude", ChatBackendKind.ClaudeCodeCli), new("Codex", ChatBackendKind.CodexCli), new("API", ChatBackendKind.ApiEndpoint)];
 
     public static IReadOnlyList<BackendRoutingPickerRow> All { get; } =
     [
@@ -38,17 +42,17 @@ internal static class BackendRoutingPickerRows
         // Pointing bench 2026-11-09: Sonnet (low effort) is fastest; Opus about 1 s slower and points better; Haiku is no faster.
         new("Claude", "Claude model", [new("Sonnet", "sonnet"), new("Opus", "opus"), new("Haiku", "haiku")],
             configuration => configuration.ClaudeCodeCli.Model,
-            (configuration, value) => configuration.ClaudeCodeCli.Model = (string?)value),
+            (configuration, value) => configuration.ClaudeCodeCli.Model = (string?)value, ChatBackendKind.ClaudeCodeCli),
         // shortcut: Codex's model list changes with its releases; any slug still works in clicky.config.json. Upgrade by reading
         // ~/.codex/models_cache.json if these go stale. "Default" leaves the choice to ~/.codex/config.toml.
         new("Codex", "Codex model", [new("Luna", "gpt-6-luna"), new("Sol", "gpt-6.1-sol"), new("Terra", "gpt-6.1-terra"), new("Default", null)],
             configuration => configuration.CodexCli.Model,
-            (configuration, value) => configuration.CodexCli.Model = (string?)value),
+            (configuration, value) => configuration.CodexCli.Model = (string?)value, ChatBackendKind.CodexCli),
         // The API backend's wire format (E12 T12.9): Claude = the Anthropic Messages API, OpenAI = Chat Completions.
         new("API format", "API format", [new("Claude", ApiEndpointSettings.AnthropicFormat), new("OpenAI", ApiEndpointSettings.OpenAiFormat)],
             configuration => AI.ApiEndpointChatBackend.IsAnthropicFormat(configuration.ApiEndpoint)
                 ? ApiEndpointSettings.AnthropicFormat : ApiEndpointSettings.OpenAiFormat,
-            (configuration, value) => configuration.ApiEndpoint.ApiFormat = (string)value!)
+            (configuration, value) => configuration.ApiEndpoint.ApiFormat = (string)value!, ChatBackendKind.ApiEndpoint)
     ];
 
     /// <summary>Opens clicky.config.json in the user's .json editor, or Notepad if none is associated.</summary>

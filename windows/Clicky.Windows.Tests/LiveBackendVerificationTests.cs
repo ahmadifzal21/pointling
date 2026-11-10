@@ -32,7 +32,6 @@ public sealed class LiveBackendVerificationTests(ITestOutputHelper output)
     [Theory]
     [InlineData(ChatBackendKind.ClaudeCodeCli)]
     [InlineData(ChatBackendKind.CodexCli)]
-    [InlineData(ChatBackendKind.CloudflareWorker)]
     public void TypedQuestion_AnswersPointsAtTargetKeepsBubbleAndRemembersHistory(ChatBackendKind backendKind)
     {
         if (!IsEnabled) return;
@@ -97,13 +96,13 @@ public sealed class LiveBackendVerificationTests(ITestOutputHelper output)
     public void Router_FallsBackWhenTheRoutedBackendFails()
     {
         if (!IsEnabled) return;
-        // A Worker URL nothing listens on fails fast, whatever the user's Worker setup is.
+        // An API endpoint nothing listens on fails fast, whatever the user's API setup is.
         ClickyConfiguration configuration = ClickyConfigurationStore.LoadOrCreateDefault().CurrentConfiguration;
         ChatBackendRouter router = new(() => new JobBackendRouting
-            { Answer = ChatBackendKind.CloudflareWorker, Fallback = ChatBackendKind.ClaudeCodeCli },
+            { Answer = ChatBackendKind.ApiEndpoint, Fallback = ChatBackendKind.ClaudeCodeCli },
         [
             new ClaudeCodeCliChatBackend(() => configuration.ClaudeCodeCli),
-            new CloudflareWorkerChatBackend(() => new CloudflareWorkerBackendSettings { WorkerBaseUrl = "http://127.0.0.1:9" })
+            new ApiEndpointChatBackend(() => new ApiEndpointSettings { BaseUrl = "http://127.0.0.1:9/v1" })
         ]);
 
         RoutedChatResponse response = router.GetResponseAsync(CompanionJobKind.Answer,
@@ -187,7 +186,7 @@ public sealed class LiveBackendVerificationTests(ITestOutputHelper output)
         [
             new RecordingBackend(new ClaudeCodeCliChatBackend(() => configuration.ClaudeCodeCli), this),
             new RecordingBackend(new CodexCliChatBackend(() => configuration.CodexCli), this),
-            new RecordingBackend(new CloudflareWorkerChatBackend(() => configuration.CloudflareWorker), this)
+            new RecordingBackend(new ApiEndpointChatBackend(() => configuration.ApiEndpoint), this)
         ]);
     }
 

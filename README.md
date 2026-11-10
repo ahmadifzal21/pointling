@@ -17,7 +17,7 @@ flies its cursor to the right button, draws on your screen, and walks you throug
 |---|---|---|
 | [`windows/`](windows/) | **Clicky for Windows**: a WPF / .NET 8 tray app | Actively developed here |
 | [`leanring-buddy/`](leanring-buddy/) | **Clicky for Mac**: Farza's original Swift menu-bar app (the folder name's typo is his, and it stays) | As Farza published it |
-| [`worker/`](worker/) | A Cloudflare Worker that holds API keys for the Mac app (and, optionally, the Windows app) | From Farza's repo |
+| [`worker/`](worker/) | A Cloudflare Worker that holds API keys for the Mac app | From Farza's repo |
 
 The `main` branch carries both apps. The `mac` branch is Farza's repository exactly as it was when this project started.
 

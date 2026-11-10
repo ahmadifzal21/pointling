@@ -44,6 +44,7 @@ public partial class CompanionPanelWindow : Window
         this.clickyConfigurationStore = clickyConfigurationStore;
         InitializeComponent();
         SourceInitialized += HandleSourceInitialized;
+        SizeChanged += HandlePanelSizeChanged;
 
         BuildBackendPickers();
         if (clickyConfigurationStore.ConfigurationLoadErrorMessage is { } configurationLoadErrorMessage)
@@ -144,8 +145,11 @@ public partial class CompanionPanelWindow : Window
             pickerRowGrid.Children.Add(segmentsTrack);
 
             BackendPickersSection.Children.Add(pickerRowGrid);
+            backendPickerRowGrids.Add((pickerRow, pickerRowGrid));
         }
     }
+
+    private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Controls.Grid RowGrid)> backendPickerRowGrids = [];
 
     private void HandleOpenConfigurationFileButtonClick(object sender, RoutedEventArgs routedEventArgs)
     {
@@ -191,6 +195,11 @@ public partial class CompanionPanelWindow : Window
         foreach ((BackendRoutingPickerRow pickerRow, System.Windows.Controls.Primitives.ToggleButton segmentButton, BackendPickerOption option) in backendSegmentButtons)
         {
             segmentButton.IsChecked = pickerRow.IsSelected(clickyConfiguration, option);
+        }
+
+        foreach ((BackendRoutingPickerRow pickerRow, System.Windows.Controls.Grid rowGrid) in backendPickerRowGrids)
+        {
+            rowGrid.Visibility = pickerRow.IsShown(clickyConfiguration) ? Visibility.Visible : Visibility.Collapsed;
         }
 
         PushToTalkShortcutRun.Text = CompanionPanelText.FormatEffectiveShortcutForDisplay(clickyConfiguration.PushToTalkShortcut);
@@ -245,8 +254,18 @@ public partial class CompanionPanelWindow : Window
 
         Show();
         UpdateLayout();
+        lastTrayClickPhysicalPoint = trayClickPhysicalPoint;
         PositionNextToTaskbar(trayClickPhysicalPoint);
         StartWatchingForDismissal();
+    }
+
+    /// <summary>Where the open panel was placed from; a row appearing or hiding changes its height, so it is placed again.</summary>
+    private System.Drawing.Point? lastTrayClickPhysicalPoint;
+
+    private void HandlePanelSizeChanged(object sender, SizeChangedEventArgs sizeChangedEventArgs)
+    {
+        if (IsVisible && sizeChangedEventArgs.HeightChanged && lastTrayClickPhysicalPoint is { } trayClickPhysicalPoint)
+            PositionNextToTaskbar(trayClickPhysicalPoint);
     }
 
     public void HidePanel()

@@ -2,7 +2,7 @@ namespace Clicky.Windows.Configuration;
 
 /// <summary>
 /// The AI backends Clicky can send a request to. Serialized in clicky.config.json as
-/// kebab-case: "claude-code-cli", "codex-cli", "cloudflare-worker".
+/// kebab-case: "claude-code-cli", "codex-cli", "api-endpoint".
 /// </summary>
 public enum ChatBackendKind
 {
@@ -11,9 +11,6 @@ public enum ChatBackendKind
 
     /// Shells out to `codex exec -i screenshot.jpg` using the user's existing Codex login.
     CodexCli,
-
-    /// The existing Cloudflare Worker /chat route (worker/src/index.ts), which holds an API key.
-    CloudflareWorker,
 
     /// A model behind an API the user points Clicky at, local or paid, in the OpenAI or Claude (Anthropic) format.
     ApiEndpoint
@@ -51,8 +48,6 @@ public sealed class ClickyConfiguration
     public ClaudeCodeCliBackendSettings ClaudeCodeCli { get; set; } = new();
 
     public CodexCliBackendSettings CodexCli { get; set; } = new();
-
-    public CloudflareWorkerBackendSettings CloudflareWorker { get; set; } = new();
 
     public ApiEndpointSettings ApiEndpoint { get; set; } = new();
 
@@ -175,16 +170,6 @@ public sealed class AgentSettings
 
     /// <summary>Each job gets a folder in here (environment variables are expanded).</summary>
     public string JobsFolder { get; set; } = @"%USERPROFILE%\Clicky Jobs";
-}
-
-public sealed class CloudflareWorkerBackendSettings
-{
-    /// <summary>Base URL of a deployed worker/, e.g. "https://clicky-proxy.you.workers.dev". Empty means not set up.</summary>
-    public string WorkerBaseUrl { get; set; } = "";
-
-    public string Model { get; set; } = "claude-sonnet-5-5";
-
-    public int ResponseTimeoutSeconds { get; set; } = 120;
 }
 
 public sealed class ApiEndpointSettings

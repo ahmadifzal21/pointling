@@ -9,7 +9,8 @@ public sealed class BackendRoutingPickerRowsTests
     public void Rows_AreBackendsThenModels_OnlyFallbackOffersNone()
     {
         Assert.Equal(["Answer", "Fallback", "Claude", "Codex", "API format"], BackendRoutingPickerRows.All.Select(pickerRow => pickerRow.Title));
-        Assert.Equal(["Claude", "Codex", "Worker", "API"], BackendRoutingPickerRows.All[0].Options.Select(option => option.Label));
+        Assert.Equal(["Claude", "Codex", "API"], BackendRoutingPickerRows.All[0].Options.Select(option => option.Label)); // No Worker.
+        Assert.Equal(["Claude", "Codex", "API", "None"], BackendRoutingPickerRows.All[1].Options.Select(option => option.Label));
         Assert.DoesNotContain(BackendRoutingPickerRows.All[0].Options, option => option.Value is null);
         Assert.Contains(BackendRoutingPickerRows.All[1].Options, option => option.Value is null);
     }
@@ -19,17 +20,31 @@ public sealed class BackendRoutingPickerRowsTests
     {
         ClickyConfiguration clickyConfiguration = new();
 
-        BackendRoutingPickerRows.All[0].SetSelectedValue(clickyConfiguration, ChatBackendKind.CloudflareWorker);
+        BackendRoutingPickerRows.All[0].SetSelectedValue(clickyConfiguration, ChatBackendKind.ApiEndpoint);
         BackendRoutingPickerRows.All[1].SetSelectedValue(clickyConfiguration, null);
         BackendRoutingPickerRows.All[2].SetSelectedValue(clickyConfiguration, "opus");
         BackendRoutingPickerRows.All[3].SetSelectedValue(clickyConfiguration, null);
         BackendRoutingPickerRows.All[4].SetSelectedValue(clickyConfiguration, "anthropic");
 
-        Assert.Equal(ChatBackendKind.CloudflareWorker, clickyConfiguration.JobRouting.Answer);
+        Assert.Equal(ChatBackendKind.ApiEndpoint, clickyConfiguration.JobRouting.Answer);
         Assert.Null(clickyConfiguration.JobRouting.Fallback);
         Assert.Equal("opus", clickyConfiguration.ClaudeCodeCli.Model);
         Assert.Null(clickyConfiguration.CodexCli.Model);
         Assert.Equal("anthropic", clickyConfiguration.ApiEndpoint.ApiFormat);
+    }
+
+    [Theory]
+    [InlineData(ChatBackendKind.ClaudeCodeCli, "Claude")]
+    [InlineData(ChatBackendKind.CodexCli, "Codex")]
+    [InlineData(ChatBackendKind.ApiEndpoint, "API format")]
+    public void OnlyTheAnsweringBackendsOwnRowIsShown(ChatBackendKind answer, string ownRowTitle)
+    {
+        ClickyConfiguration clickyConfiguration = new() { JobRouting = new JobBackendRouting { Answer = answer } };
+
+        string[] shownTitles = BackendRoutingPickerRows.All.Where(pickerRow => pickerRow.IsShown(clickyConfiguration))
+            .Select(pickerRow => pickerRow.Title).ToArray();
+
+        Assert.Equal(["Answer", "Fallback", ownRowTitle], shownTitles);
     }
 
     [Theory]

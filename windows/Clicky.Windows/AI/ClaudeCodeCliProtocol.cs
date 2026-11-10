@@ -90,7 +90,7 @@ internal static class ClaudeCodeCliProtocol
 
     /// <summary>
     /// Anthropic Messages content for the current turn, like the Mac: each image followed by its label, then the question.
-    /// Shared with the Cloudflare Worker backend, which sends the same Messages API shape.
+    /// Shared with the API backend's Claude format, which sends the same Messages API shape.
     /// </summary>
     public static List<object> BuildCurrentUserContentBlocks(CompanionChatRequest companionChatRequest)
     {

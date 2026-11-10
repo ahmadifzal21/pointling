@@ -34,8 +34,6 @@ project, not affiliated with Farza's team or their official app, [HeyClicky](htt
   - **Claude Code CLI** (recommended): install [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and run
     `claude` once to log in. Clicky uses that login.
   - **Codex CLI**: install Codex and log in. It works the same way but is slower to start answering.
-  - **Cloudflare Worker**: the [`worker/`](../worker/) from this repo, deployed with your own Anthropic key. Use it if you
-    don't want a CLI on this PC.
   - **An API endpoint** (**API**): any vision model behind an API, in the **OpenAI** format (`/chat/completions`: llama.cpp's
     `llama-server`, LM Studio, Ollama, OpenRouter, OpenAI…) or the **Claude** format (Anthropic's `/messages`: Anthropic's
     own API with your key, or a server that speaks it). A local model keeps everything on your PC but needs a strong
@@ -113,9 +111,10 @@ does this mean?" while circling a word just works.
 - **Show Clicky**: keep the blue cursor on screen all the time, or only while it's answering.
 - **Start with Windows**: open Clicky in the tray when you sign in.
 - **AI backends**: which backend answers (**Answer**) and the **Fallback** tried once if the first fails: Claude, Codex,
-  Worker, API, or None. **Claude** picks the Claude model (Sonnet, Opus, Haiku); **Codex** picks the Codex model (Luna, Sol,
-  Terra, or Default, which uses your `~/.codex/config.toml`). **API format** picks how the API backend talks: **Claude**
-  (Anthropic's Messages API) or **OpenAI** (Chat Completions).
+  API, or None. Below them is a row for the backend that answers, and only for that one: with **Claude**, the Claude model
+  (Sonnet, Opus, Haiku); with **Codex**, the Codex model (Luna, Sol, Terra, or Default, which uses your
+  `~/.codex/config.toml`); with **API**, the **API format**: **Claude** (Anthropic's Messages API) or **OpenAI** (Chat
+  Completions).
 - **Complex questions go to Codex.** A question with words like *why, explain, write, fix, debug, plan, draft, compare,
   set up* (or more than 12 words) is answered by Codex, which points more accurately; the rest go to your Answer choice,
   which is faster. Each decision is a `Route:` line in the log. Change or turn it off with `jobRouting.complex`.
@@ -123,7 +122,7 @@ does this mean?" while circling a word just works.
 - **Background jobs**: the jobs list, **Open jobs folder**, **Stop running jobs**.
 - **Quit Clicky**.
 
-**Right-click** for the menu: the same five pickers, Start with Windows, **Instant listening**, Open config file, Ask about my screen (typed), Test pointing, Speak test line, Save debug
+**Right-click** for the menu: the same pickers (Answer, Fallback, and the answering backend's row), Start with Windows, **Instant listening**, Open config file, Ask about my screen (typed), Test pointing, Speak test line, Save debug
 screenshots, Quit Clicky.
 
 ### What goes with each question
@@ -246,7 +245,6 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
   "saveTurns": false,
   "claudeCodeCli": { "executablePath": "claude", "model": "sonnet", "effort": "low", "keepSessionAlive": true, "webTools": true },
   "codexCli": { "executablePath": "codex", "model": "gpt-6-luna", "reasoningEffort": "low", "webSearch": true },
-  "cloudflareWorker": { "workerBaseUrl": "", "model": "claude-sonnet-5-5" },
   "apiEndpoint": { "baseUrl": "http://127.0.0.1:8080/v1", "apiFormat": "openai", "model": "", "apiKey": "", "responseTimeoutSeconds": 120 },
   "voice": { "speechToText": "foundry-local", "whisperModel": "base.en", "kokoroVoice": "af_heart", "instantListening": false },
   "agents": { "backend": "claude-code-cli", "model": null, "jobsFolder": "%USERPROFILE%\\Clicky Jobs" }
@@ -255,7 +253,7 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 
 | Setting | What it does |
 |---|---|
-| `jobRouting.answer` / `.fallback` | Which backend answers questions, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `cloudflare-worker`, `api-endpoint` (fallback can be `null`). |
+| `jobRouting.answer` / `.fallback` | Which backend answers questions, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `api-endpoint` (fallback can be `null`). |
 | `jobRouting.complex` | The backend for questions the keyword rule calls complex (default `codex-cli`). `null`, or the same as `answer`, sends every question to `answer`. If it fails, the fallback is tried, or `answer` when the fallback is the same backend. |
 | `pushToTalkShortcut` | The talk key, e.g. `ctrl+alt`, `ctrl+shift+space`, `win+alt+f12`. |
 | `isClickyCursorAlwaysVisible` | Keep the blue cursor on screen ("Show Clicky"). |
@@ -268,7 +266,6 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | `claudeCodeCli.keepSessionAlive` | Keep one Claude process across questions, so follow-ups start faster and Claude remembers earlier screens. |
 | `claudeCodeCli.webTools` | Allow Claude to search the web. |
 | `codexCli.reasoningEffort` / `webSearch` | The same two for Codex. |
-| `cloudflareWorker.workerBaseUrl` | Your deployed Worker's URL, when using the Worker backend. |
 | `apiEndpoint.apiFormat` | `openai` (POST `{baseUrl}/chat/completions`, key as a Bearer token) or `anthropic` (POST `{baseUrl}/messages`, key as `x-api-key`, `anthropic-version: 2023-06-01`). The **API format** buttons set it. |
 | `apiEndpoint.baseUrl` / `.model` / `.apiKey` | Where the API backend sends questions, usually ending in `/v1`. See the table below. Leave `model` empty only for servers that use their loaded model. The model must accept images. |
 
@@ -291,8 +288,8 @@ Azure OpenAI isn't supported: it uses deployment URLs and an `api-key` header. P
 ## 8. Privacy and safety
 
 **What leaves your PC.** Your screenshots, your words, and the context line (app, window title, page text when a browser is
-in front, your memory file) go to the AI backend you chose: Anthropic through Claude Code, OpenAI through Codex, your own
-Worker, or the API endpoint you set up (and, for a service like OpenRouter, the model's company). Speech-to-text and text-to-speech always stay on your PC.
+in front, your memory file) go to the AI backend you chose: Anthropic through Claude Code, OpenAI through Codex, or the
+API endpoint you set up (and, for a service like OpenRouter, the model's company). Speech-to-text and text-to-speech always stay on your PC.
 
 **What Clicky can and can't do on its own.**
 
@@ -343,7 +340,7 @@ Hold Ctrl+Alt ──► capture every monitor (Windows Graphics Capture) ──�
       │
    speak ──► live speech-to-text (Foundry Local / Whisper, on your PC)
       │
-Let go ──► question + screenshots + [context] ──► Claude Code / Codex / Worker
+Let go ──► question + screenshots + [context] ──► Claude Code / Codex / API
                                                         │ streams a reply script
                                                         ▼
             ┌───────────── reply script (read as data, never run) ─────────────┐
@@ -362,7 +359,7 @@ Let go ──► question + screenshots + [context] ──► Claude Code / Code
 |---|---|
 | `App.xaml.cs` | Start-up and wiring: single instance, tray, overlays, hooks, backends. |
 | `Companion/` | The turn loop (`TypedScreenQuestionRunner`), the reply-script reader and pacer (`ReplyProgramReader`, `ReplyPlayback`), walkthroughs (`GuidedWalkthrough`), highlight gestures, memory, actions, conversation history, and the system prompt (`Prompts/companion.md`). |
-| `AI/` | The backends: `claude -p` in stream-json mode with one session kept across turns, `codex exec`, the Worker, the API endpoint (OpenAI or Claude format); the router with keyword routing and fallback. |
+| `AI/` | The backends: `claude -p` in stream-json mode with one session kept across turns, `codex exec`, the API endpoint (OpenAI or Claude format); the router with keyword routing and fallback. |
 | `Overlay/` | The per-monitor transparent overlay, the blue cursor, the drawing layer, cards, 3D figures and result-card windows. |
 | `Input/` | Low-level keyboard hook (push-to-talk gestures) and mouse hook (walkthrough clicks, highlight trail), installed only while needed. |
 | `ScreenCapture/` | Multi-monitor capture (WGC with a GDI fallback) and the screen-settle waiter. |

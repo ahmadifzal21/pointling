@@ -88,11 +88,11 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
         clickyConfigurationStore.ConfigurationChanged += changedConfiguration => configurationReceivedByListener = changedConfiguration;
 
         clickyConfigurationStore.UpdateAndSave(configuration =>
-            configuration.JobRouting.SetBackendForJob(CompanionJobKind.Answer, ChatBackendKind.CloudflareWorker));
+            configuration.JobRouting.SetBackendForJob(CompanionJobKind.Answer, ChatBackendKind.ApiEndpoint));
 
         Assert.NotNull(configurationReceivedByListener);
         ClickyConfigurationStore reloadedConfigurationStore = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath);
-        Assert.Equal(ChatBackendKind.CloudflareWorker, reloadedConfigurationStore.CurrentConfiguration.JobRouting.Answer);
+        Assert.Equal(ChatBackendKind.ApiEndpoint, reloadedConfigurationStore.CurrentConfiguration.JobRouting.Answer);
     }
 
     [Fact]
@@ -143,11 +143,11 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
         clickyConfigurationStore.ReloadFromDisk();
 
         clickyConfigurationStore.UpdateAndSave(configuration =>
-            configuration.JobRouting.SetBackendForJob(CompanionJobKind.Answer, ChatBackendKind.CloudflareWorker));
+            configuration.JobRouting.SetBackendForJob(CompanionJobKind.Answer, ChatBackendKind.ApiEndpoint));
 
         ClickyConfiguration savedConfiguration = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath).CurrentConfiguration;
         Assert.Equal("small.en", savedConfiguration.Voice.WhisperModel);
-        Assert.Equal(ChatBackendKind.CloudflareWorker, savedConfiguration.JobRouting.Answer);
+        Assert.Equal(ChatBackendKind.ApiEndpoint, savedConfiguration.JobRouting.Answer);
     }
 
     [Fact]

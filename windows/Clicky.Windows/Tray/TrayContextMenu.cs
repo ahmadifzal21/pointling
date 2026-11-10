@@ -16,6 +16,7 @@ internal sealed class TrayContextMenu : IDisposable
         ToolTipText = "Every press records at once. Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality."
     };
     private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Forms.ToolStripMenuItem OptionItem, BackendPickerOption Option)> backendOptionMenuItems = [];
+    private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Forms.ToolStripMenuItem Submenu)> pickerSubmenus = [];
 
     public System.Windows.Forms.ContextMenuStrip ContextMenuStrip { get; } = new();
 
@@ -36,6 +37,7 @@ internal sealed class TrayContextMenu : IDisposable
             }
 
             ContextMenuStrip.Items.Add(pickerSubmenu);
+            pickerSubmenus.Add((pickerRow, pickerSubmenu));
         }
 
         ContextMenuStrip.Items.Add(new System.Windows.Forms.ToolStripSeparator());
@@ -72,6 +74,10 @@ internal sealed class TrayContextMenu : IDisposable
     private void RefreshCheckMarks(ClickyConfiguration clickyConfiguration)
     {
         startWithWindowsMenuItem.Checked = clickyConfiguration.StartWithWindows;
+        foreach ((BackendRoutingPickerRow pickerRow, System.Windows.Forms.ToolStripMenuItem pickerSubmenu) in pickerSubmenus)
+        {
+            pickerSubmenu.Visible = pickerRow.IsShown(clickyConfiguration);
+        }
         instantListeningMenuItem.Checked = clickyConfiguration.Voice.InstantListening;
         foreach ((BackendRoutingPickerRow pickerRow, System.Windows.Forms.ToolStripMenuItem optionItem, BackendPickerOption option) in backendOptionMenuItems)
         {
