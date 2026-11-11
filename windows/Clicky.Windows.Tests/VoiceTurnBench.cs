@@ -44,7 +44,7 @@ public sealed class VoiceTurnBench
     ];
 
     private sealed record TurnRow(string Config, int Turn, string Mic, double UiBlockedMs, double ListeningSetMs, double ListeningPaintedMs,
-        double MicRecordingMs, double FirstBufferMs, double HoldSeconds, IReadOnlyDictionary<string, double> FromRelease, string Transcript, string AnsweredBy);
+        double MicRecordingMs, double FirstBufferMs, double HoldSeconds, IReadOnlyDictionary<string, double> FromRelease, string Transcript, string Route, string AnsweredBy);
 
     [Fact]
     public void MeasureEveryPhaseOfAVoiceTurn()
@@ -115,7 +115,8 @@ public sealed class VoiceTurnBench
 
             CompanionInteractionStateMachine stateMachine = new(cursorOverlayManager.SetVoiceState);
             ChatBackendRouter router = new(() => new JobBackendRouting { Answer = config.Kind, Fallback = null, Complex = config.Complex },
-                [new ClaudeCodeCliChatBackend(() => new ClaudeCodeCliBackendSettings()), new CodexCliChatBackend(() => new CodexCliBackendSettings())]);
+                [new ClaudeCodeCliChatBackend(() => new ClaudeCodeCliBackendSettings()), new CodexCliChatBackend(() => new CodexCliBackendSettings())],
+                RoutingEmbeddingClassifier.GetOrStartLoading); // As CreateRouter wires it.
             TypedScreenQuestionRunner runner = new(cursorOverlayManager, displayMonitorCatalog, router, new CompanionConversationHistory(),
                 stateMachine, speaker);
             using MicrophoneRecorder recorder = new(() => new SpeechInjectingWaveIn(speechSource), MicrophoneRecorder.GetDefaultInputDeviceCount)
@@ -162,10 +163,12 @@ public sealed class VoiceTurnBench
 
                 string answeredBy = console.Lines.Skip(linesBefore).Select(line => Regex.Match(line, @"Question answered by (\w+)"))
                     .FirstOrDefault(match => match.Success)?.Groups[1].Value ?? "?";
+                string route = console.Lines.Skip(linesBefore).Select(line => Regex.Match(line, @"Route: (\w+ \(.*?\))"))
+                    .FirstOrDefault(match => match.Success)?.Groups[1].Value ?? "–";
                 Dictionary<string, double> fromRelease = Regex.Matches(timingLine, @"([a-z ]+?) ([\d.]+) s")
                     .ToDictionary(match => match.Groups[1].Value.Trim(), match => double.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture));
                 rows.Add(new TurnRow(config.Name, turn + 1, isWarm ? "warm" : "cold", uiBlockedMs, listeningSetAt, listeningPaintedAt,
-                    micRecordingAt, firstBufferAt, holdSeconds, fromRelease, transcript, answeredBy));
+                    micRecordingAt, firstBufferAt, holdSeconds, fromRelease, transcript, route, answeredBy));
                 StaTestThread.WaitFor(Task.Delay(TimeSpan.FromSeconds(1))); // Let the pointer settle and hide before the next press.
             }
 
@@ -184,14 +187,14 @@ public sealed class VoiceTurnBench
         if (sessionStarts.Count > 0)
             report.AppendLine($"Foundry streaming session start (BeginLiveTranscription on its own, {sessionStarts.Count} runs): median {sessionStarts[sessionStarts.Count / 2]:F1} ms, max {sessionStarts[^1]:F1} ms.").AppendLine();
         report.AppendLine("Press columns are ms from the key press; release columns are seconds from the release.").AppendLine();
-        report.AppendLine("| Config | Turn | Mic | UI busy | Listening set | Listening painted | Mic recording | First buffer | Hold s | Transcript | Capture | First text | Answer | First sound | Pointed | Done | Heard | Answered by |");
-        report.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+        report.AppendLine("| Config | Turn | Mic | UI busy | Listening set | Listening painted | Mic recording | First buffer | Hold s | Transcript | Capture | First text | Answer | First sound | Pointed | Done | Heard | Route | Answered by |");
+        report.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
         foreach (TurnRow row in rows)
         {
             report.AppendLine($"| {row.Config} | {row.Turn} | {row.Mic} | {Ms(row.UiBlockedMs)} | {Ms(row.ListeningSetMs)} | {Ms(row.ListeningPaintedMs)} | " +
                 $"{Ms(row.MicRecordingMs)} | {Ms(row.FirstBufferMs)} | {row.HoldSeconds:F2} | {Sec(row.FromRelease, "transcript")} | {Sec(row.FromRelease, "capture")} | " +
                 $"{Sec(row.FromRelease, "first text")} | {Sec(row.FromRelease, "answer")} | {Sec(row.FromRelease, "first sound")} | " +
-                $"{Sec(row.FromRelease, "pointed")} | {Sec(row.FromRelease, "done")} | {row.Transcript} | {row.AnsweredBy} |");
+                $"{Sec(row.FromRelease, "pointed")} | {Sec(row.FromRelease, "done")} | {row.Transcript} | {row.Route} | {row.AnsweredBy} |");
         }
 
         return report.ToString();
