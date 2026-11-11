@@ -41,6 +41,7 @@
   <ItemGroup>
     <!-- E11 T11.6: the companion prompt is a long document, kept as Markdown so it reads (and diffs) like one. -->
     <EmbeddedResource Include="Companion\Prompts\companion.md" LogicalName="Clicky.Prompts.companion.md" />
+    <EmbeddedResource Include="..\bench\routing\questions.jsonl" LogicalName="Clicky.Routing.questions.jsonl" Visible="false" />
   </ItemGroup>
 
   <ItemGroup>

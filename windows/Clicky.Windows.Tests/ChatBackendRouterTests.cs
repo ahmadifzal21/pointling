@@ -1,4 +1,5 @@
 using Clicky.Windows.AI;
+using Clicky.Windows.Companion;
 using Clicky.Windows.Configuration;
 
 namespace Clicky.Windows.Tests;
@@ -203,6 +204,21 @@ public class ChatBackendRouterTests
             backends.Where(backend => backend.PrestartCount > 0).Select(backend => backend.BackendKind));
         Assert.Equal(0, backends.Single(backend => backend.BackendKind == ChatBackendKind.CodexCli).DiscardCount);
         Assert.Equal(1, backends.Single(backend => backend.BackendKind == ChatBackendKind.ClaudeCodeCli).DiscardCount);
+    }
+
+    [Fact]
+    public void WhileRoutingIsOn_ThePressStartsLoadingTheClassifier_AndItDecidesQuestionsWithoutAKeyword()
+    {
+        int classifierRequests = 0;
+        QuestionEmbeddingClassifier classifier = new(question => question.Contains("rewrite") ? [1f, 0f] : [0f, 1f],
+            [("rewrite this", true), ("open that", false)]);
+        var router = new ChatBackendRouter(() => new JobBackendRouting { Answer = ChatBackendKind.ClaudeCodeCli, Complex = ChatBackendKind.CodexCli },
+            AllBackends(), () => { classifierRequests++; return classifier; });
+
+        router.Prestart(CompanionJobKind.Answer, "system", []);
+
+        Assert.Equal(1, classifierRequests);
+        Assert.Equal(ChatBackendKind.CodexCli, router.ChooseBackendForQuestion("rewrite my bio")); // 3 words: the word count says simple.
     }
 
     private static FakeChatBackend[] AllBackends(params ChatBackendKind[] failing) =>

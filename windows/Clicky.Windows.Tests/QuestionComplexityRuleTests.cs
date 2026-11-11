@@ -42,4 +42,32 @@ public class QuestionComplexityRuleTests
         Assert.Equal("18 words", reason);
         Assert.Equal("\"explain\"", QuestionComplexityRule.Classify("Explain this").Reason);
     }
+
+    [Fact]
+    public void WithAClassifier_AKeywordStillWins_AndTheClassifierReplacesTheWordCount()
+    {
+        // Fake embeddings: questions mentioning "scam" sit on the complex examples, everything else on the simple ones.
+        QuestionEmbeddingClassifier classifier = new(question => question.Contains("scam") ? [1f, 0f] : [0f, 1f],
+            [("is this a scam", true), ("open the settings", false)]);
+
+        Assert.Equal((true, "\"why\""), QuestionComplexityRule.Classify("why", classifier));
+        Assert.Equal((true, "embedding +1.000"), QuestionComplexityRule.Classify("is this email a scam", classifier));
+        Assert.Equal((false, "embedding -1.000"),
+            QuestionComplexityRule.Classify("can you look at all of these numbers in the table and tell me which ones look off", classifier));
+    }
+
+    [Fact]
+    public void TheClassifierNeedsExamplesOfBothLabels() =>
+        Assert.Throws<ArgumentException>(() => new QuestionEmbeddingClassifier(_ => [1f], [("why", true)]));
+
+    [Fact]
+    public void TheTokenizer_LowercasesStripsAccentsSplitsPunctuationAndWordPieces()
+    {
+        string[] vocabulary = ["[UNK]", "cafe", "what", "'", "s", "this", "?", "un", "##zip", "##ped"];
+        Dictionary<string, int> ids = vocabulary.Select((token, index) => (token, index)).ToDictionary(entry => entry.token, entry => entry.index);
+
+        IEnumerable<string> tokens = AI.MiniLmSentenceEmbedder.Tokenize("What’s THIS?  Café unzipped xyz", ids).Select(id => vocabulary[id]);
+
+        Assert.Equal(["what", "[UNK]", "s", "this", "?", "cafe", "un", "##zip", "##ped", "[UNK]"], tokens);
+    }
 }

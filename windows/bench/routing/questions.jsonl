@@ -1,0 +1,155 @@
+{"question": "where's the save as button", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "um what does this error message actually mean", "label": "complex", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I make this text bold", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "okay so can you write a polite email reply saying I can't make the meeting on Thursday but I'm free Friday afternoon", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "what's the shortcut to take a screenshot on windows", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "why is this formula giving me a hash value error", "label": "complex", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "open bluetooth settings", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "what is that little icon next to the wifi symbol", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "can you rewrite this paragraph so it sounds more professional", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I mute myself in this call", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "which of these two phone plans is actually cheaper over a year if I factor in the fees", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "undo", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "so this terminal says permission denied when I run the script, what's going on and how do I fix it", "label": "complex", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "where do I click to share my screen", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "read me the total at the bottom of this invoice", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "can you summarize this PDF in like five bullet points", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I freeze the top row in Excel", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "um this column of numbers, which month had the biggest jump compared to the one before", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "what does git rebase do and should I use it here instead of merge", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I change my default browser", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "make this slide look less cluttered, what should I move or cut", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "where is the layers panel", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "this game keeps crashing on startup, what should I try", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "is this email a scam it looks kind of weird", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I split this cell into two columns", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "write a quick slack message to my team saying the deploy is delayed until tomorrow morning because of a failed test", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "what's this red squiggly line under my code", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "close all these tabs except this one", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "my laptop fan is super loud and everything's slow, how do I figure out what's eating my CPU", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "where do I find the dark mode toggle", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "can you explain what this regex does", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "okay which one of these three laptops should I buy I mostly do video editing and some light gaming", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I clear the cache in this browser", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "what does this button do", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "make me a pivot table from this data showing sales by region, walk me through it", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "I got a bank alert about a charge I don't recognize, what are my steps", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "zoom in a little", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I add a header and page numbers in Word", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "um can you write a cover letter opening line for this job posting", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "why is my python script printing none instead of the result", "label": "complex", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "where are my downloads", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I rename a bunch of files at once in File Explorer", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "what's the difference between these two subscription tiers", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "hide this toolbar", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "this merge conflict looks scary, which side should I keep", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I turn off notifications for this app", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "can you proofread this and fix any grammar stuff", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "what's the keyboard shortcut for new tab", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "okay so my Wi-Fi says connected but no internet, walk me through fixing it", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I crop this image to a square", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "can you tell me what this chart is actually saying", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "where do I enter my promo code", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "why does this say storage almost full and how do I free up space without deleting my photos", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "set a reminder for me, uh how do I do that here", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "help me write a decline message for this calendar invite but keep it friendly", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "which cell has the highest value in this column", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I connect my headphones", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "what's this window asking me to allow", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "okay explain how this SQL join works and why I'm getting duplicate rows", "label": "complex", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "scroll down", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I make the text in this Figma frame auto resize", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "can you help me plan out a week of study time around these exam dates", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "what does the update restart thing mean and is it safe to click", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "user"}
+{"question": "how do I print just this page", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "write an alt text for this image", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "where's the task manager", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "my budget spreadsheet totals don't match the bank statement, help me figure out where the gap is", "label": "complex", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I lock this cell so nobody edits it", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "um what's this thing in the corner", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "is it worth upgrading to the premium plan based on what I'm using", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "turn on do not disturb", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "why is the npm install failing with that red text", "label": "complex", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I record my screen", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "rewrite this bio so it's shorter and sounds less stiff", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "how do I add a new slide with the same layout", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "what's the difference between save and save as", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "can you walk me through setting up two factor on this account", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "user"}
+{"question": "how do I change the font size", "label": "simple", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "this checkout page keeps rejecting my card, what could be wrong", "label": "complex", "split": "test", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "who's the sender of this email", "label": "simple", "split": "tune", "source": "generated-claude", "labelledBy": "claude+codex"}
+{"question": "What’s this little cloud icon next to the file name", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you make the title in this Word doc bigger and centered", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Um where do I turn on dark mode in Windows", "label": "simple", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Read me the total in the bottom right", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you rewrite this paragraph so it sounds friendly but still professional", "label": "complex", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Which button starts a slideshow from the current slide", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Why is this formula showing a zero when the cells have numbers", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Open the downloads folder for me", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "What does this warning in the browser mean", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Draft a reply saying Thursday afternoon works and ask if they can send an agenda", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "How do I add a row above this one", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you compare these three laptop options and tell me which is best for travel and video calls", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Where’s the mute button in this meeting", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "What’s the keyboard shortcut to undo", "label": "simple", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "This chart looks weird can you figure out what’s throwing it off", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Is this PDF four pages or five", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Find the setting that stops apps opening when I sign in", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you turn these rough notes into a clear project update with owners and next steps", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "What does this red squiggly line mean", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Show me where to change the page margins", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Why won’t this app install it keeps saying access denied", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you summarize the main points in this email thread and suggest a calm response", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "How do I copy this link", "label": "simple", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "What’s the difference between these two mortgage rates on the page", "label": "complex", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "This code was working yesterday can you trace the error and explain what broke", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Where’s the crop tool in Photoshop", "label": "simple", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Tell me the balance shown here", "label": "simple", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you clean up this spreadsheet by flagging duplicate customer rows and explaining how you found them", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "What does this lock icon mean", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Put together a five slide outline from this report for a leadership update", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "How do I make this folder show file extensions", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Is the game still downloading", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Why is my browser using so much memory and what should I check first", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you reword this Slack message so it’s direct without sounding annoyed", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Where do I change the default printer", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Read the error message out loud", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Find the cheapest option here that arrives by Friday and has free returns", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "What’s the shortcut to open the terminal in VS Code", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Could you look at these monthly sales and tell me whether the dip is seasonal or a real problem", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "How do I add a comment in Google Docs", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you walk me through why this login page keeps rejecting my password even though it works on my phone", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "What time does this calendar invite start", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Make the background transparent in this Figma design", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Is this bank transfer asking me to approve a fee", "label": "complex", "split": "tune", "source": "generated-codex", "labelledBy": "user"}
+{"question": "Can you draft a note to the team explaining the delay and giving them a realistic new timeline", "label": "complex", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Where’s the search box in File Explorer", "label": "simple", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Why is this PDF text sideways", "label": "simple", "split": "tune", "source": "generated-codex", "labelledBy": "user"}
+{"question": "Can you help me plan the safest way to move these project files without breaking the links people use", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "What does this checkbox do", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Tell me what this chart is saying in plain English and point out anything that might be misleading", "label": "complex", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "How do I turn on captions in Zoom", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you change this slide so the key takeaway is obvious and the details are easier to scan", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Which tab has the email rules", "label": "simple", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "This terminal command failed what should I try next", "label": "complex", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "What’s the model number on this laptop listing", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you compare the refund terms on these two shopping pages and tell me what I’d lose if I return it", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "How do I pin this app to the taskbar", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Explain what this bank security prompt is asking me to do before I click anything", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Make this email shorter but keep the deadline and the reason we need a decision", "label": "complex", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Where’s the option to freeze the top row", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Is this Teams message just for me or the whole channel", "label": "simple", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you figure out why this build fails and give me the smallest fix", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "How do I switch this game to windowed mode", "label": "simple", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "What does this little funnel mean in Excel", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you turn this messy list into a practical schedule for the next three days with time for the urgent items", "label": "complex", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Open the display settings", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you explain what this permissions dialog would let the app access", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "user"}
+{"question": "Where do I change the font in PowerPoint", "label": "simple", "split": "tune", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you find the source of these figures in the PDF and check whether the spreadsheet totals match", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "How do I save this page as a PDF", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "This Figma frame is overflowing can you work out what needs resizing", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "What’s the fastest way to paste without formatting", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Can you help me figure out whether this suspicious email is trying to steal my account and what I should do", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Which monitor is set as the main display", "label": "simple", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}
+{"question": "Could you write a polite follow up for this unanswered email that mentions the proposal and asks for an update", "label": "complex", "split": "test", "source": "generated-codex", "labelledBy": "claude+codex"}

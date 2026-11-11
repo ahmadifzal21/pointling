@@ -11,7 +11,12 @@ public sealed record RoutedChatResponse(string ResponseText, ChatBackendKind Ans
 /// the configured fallback exactly once. Once text has streamed (and may already be spoken), a failure ends the turn instead.
 /// Routing is read on every request, so tray / panel changes apply to the next question.
 /// </summary>
-internal sealed class ChatBackendRouter(Func<JobBackendRouting> getCurrentRouting, IEnumerable<ICompanionChatBackend> chatBackends)
+/// <param name="getEmbeddingClassifier">
+/// The routing classifier once loaded, else null (the keyword rule's word count decides); called at each press while routing
+/// is on, which also starts loading it.
+/// </param>
+internal sealed class ChatBackendRouter(Func<JobBackendRouting> getCurrentRouting, IEnumerable<ICompanionChatBackend> chatBackends,
+    Func<Companion.QuestionEmbeddingClassifier?>? getEmbeddingClassifier = null)
 {
     private readonly IReadOnlyDictionary<ChatBackendKind, ICompanionChatBackend> chatBackendsByKind =
         chatBackends.ToDictionary(chatBackend => chatBackend.BackendKind);
@@ -24,7 +29,7 @@ internal sealed class ChatBackendRouter(Func<JobBackendRouting> getCurrentRoutin
     {
         JobBackendRouting routing = getCurrentRouting();
         if (routing.Complex is not { } complexBackendKind || complexBackendKind == routing.Answer || string.IsNullOrWhiteSpace(question)) return null;
-        (bool isComplex, string reason) = Companion.QuestionComplexityRule.Classify(question);
+        (bool isComplex, string reason) = Companion.QuestionComplexityRule.Classify(question, getEmbeddingClassifier?.Invoke());
         ChatBackendKind chosenBackendKind = isComplex ? complexBackendKind : routing.Answer;
         Console.WriteLine($"Route: {(isComplex ? "complex" : "simple")} ({reason}) -> {chosenBackendKind}");
         return chosenBackendKind;
@@ -82,9 +87,12 @@ internal sealed class ChatBackendRouter(Func<JobBackendRouting> getCurrentRoutin
         ChatBackendKind jobBackendKind = routing.GetBackendForJob(companionJobKind);
         if (chatBackendsByKind.TryGetValue(jobBackendKind, out ICompanionChatBackend? chatBackend))
             chatBackend.Prestart(systemPrompt, screenshots);
-        if (routing.Complex is { } complexBackendKind && complexBackendKind != jobBackendKind &&
-            chatBackendsByKind.TryGetValue(complexBackendKind, out ICompanionChatBackend? complexBackend))
-            complexBackend.Prestart(systemPrompt, screenshots);
+        if (routing.Complex is { } complexBackendKind && complexBackendKind != jobBackendKind)
+        {
+            getEmbeddingClassifier?.Invoke(); // Starts loading it, so it's usually ready by the release.
+            if (chatBackendsByKind.TryGetValue(complexBackendKind, out ICompanionChatBackend? complexBackend))
+                complexBackend.Prestart(systemPrompt, screenshots);
+        }
     }
 
     /// <summary>Kills prestarted processes nobody will use; <paramref name="keep"/> is the backend about to answer.</summary>

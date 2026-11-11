@@ -16,11 +16,20 @@ internal static partial class QuestionComplexityRule
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ComplexWords();
 
-    /// <returns>Whether the question is complex, and why (the keyword, or the word count) for the log line.</returns>
-    public static (bool IsComplex, string Reason) Classify(string question)
+    /// <param name="embeddingClassifier">
+    /// When loaded, it decides questions without a keyword instead of the word count (on 11 Nov the word count sent 22 % of
+    /// unseen complex questions to the fast backend).
+    /// </param>
+    /// <returns>Whether the question is complex, and why (the keyword, the embedding score or the word count) for the log line.</returns>
+    public static (bool IsComplex, string Reason) Classify(string question, QuestionEmbeddingClassifier? embeddingClassifier = null)
     {
         Match keyword = ComplexWords().Match(question);
         if (keyword.Success) return (true, $"\"{keyword.Value.ToLowerInvariant()}\"");
+        if (embeddingClassifier is not null)
+        {
+            (bool isComplex, double score) = embeddingClassifier.Classify(question);
+            return (isComplex, $"embedding {score:+0.000;-0.000}");
+        }
         int wordCount = question.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
         return wordCount > LongQuestionWordCount ? (true, $"{wordCount} words") : (false, $"{wordCount} words, no keyword");
     }

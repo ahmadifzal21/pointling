@@ -550,5 +550,5 @@ internal sealed class TypedScreenQuestionRunner(
             new ClaudeCodeCliChatBackend(() => clickyConfigurationStore.CurrentConfiguration.ClaudeCodeCli),
             new CodexCliChatBackend(() => clickyConfigurationStore.CurrentConfiguration.CodexCli),
             new ApiEndpointChatBackend(() => clickyConfigurationStore.CurrentConfiguration.ApiEndpoint)
-        ]);
+        ], RoutingEmbeddingClassifier.GetOrStartLoading);
 }
