@@ -14,6 +14,50 @@ namespace Clicky.Windows.Voice;
 /// </summary>
 internal static class KokoroV11Zh
 {
+    private const string DownloadBaseUrl = "https://huggingface.co/onnx-community/Kokoro-82M-v1.1-zh-ONNX/resolve/6cc0f0d2ebe369a68b0df87c2b65c1af8c0ac3e3/";
+    private const string ModelSha256 = "94b973941b1852754f979be5d5e20be666d5c81d9bb886b88ae1dc85c9b895ca";
+
+    /// <summary>The English voices v1.1-zh has, with each file's SHA-256: choosing one of them makes Clicky load this model.</summary>
+    private static readonly Dictionary<string, string> EnglishVoiceSha256 = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["af_maple"] = "bd5b230b916ea98c67a3a7a833a3ce43e535ce56a81503f4166ee9390b9ddeeb",
+        ["af_sol"] = "87c1d6d6a3f13f89ed54a6a67cc1ff75b926aebc3a2aac3086e6dd109a8147e6",
+        ["bf_vale"] = "2536f7922d31d96e994135ac2bb73f5a3c01326476200513c57d988822c6ca4d"
+    };
+
+    /// <summary>%LOCALAPPDATA%\Clicky\models\kokoro-v1.1-zh: the model (339 MB) and the voices chosen so far.</summary>
+    public static string FolderPath => Path.Combine(ModelFileDownload.ModelsFolderPath, "kokoro-v1.1-zh");
+
+    public static bool IsV11Voice(string voiceName) => EnglishVoiceSha256.ContainsKey(voiceName);
+
+    public static bool IsModelFile(string modelFilePath) =>
+        string.Equals(Path.GetDirectoryName(Path.GetFullPath(modelFilePath)), Path.GetFullPath(FolderPath), StringComparison.OrdinalIgnoreCase);
+
+    public static string VoiceFilePath(string voiceName) => Path.Combine(FolderPath, $"{voiceName.ToLowerInvariant()}.bin");
+
+    /// <summary>Downloads the model and <paramref name="voiceName"/> if missing (each checked against its hash); returns the model's path.</summary>
+    public static async Task<string> EnsureDownloadedAsync(string voiceName, Action<int> reportDownloadPercent, CancellationToken cancellationToken)
+    {
+        string modelFilePath = Path.Combine(FolderPath, "model.onnx");
+        await EnsureFileAsync("onnx/model.onnx", modelFilePath, ModelSha256, reportDownloadPercent, cancellationToken);
+        await EnsureFileAsync($"voices/{voiceName.ToLowerInvariant()}.bin", VoiceFilePath(voiceName), EnglishVoiceSha256[voiceName], _ => { }, cancellationToken);
+        return modelFilePath;
+    }
+
+    private static async Task EnsureFileAsync(string remotePath, string filePath, string sha256, Action<int> reportDownloadPercent,
+        CancellationToken cancellationToken)
+    {
+        if (!File.Exists(filePath))
+            await ModelFileDownload.DownloadAsync(DownloadBaseUrl + remotePath, filePath, $"the Kokoro v1.1 file {Path.GetFileName(filePath)}",
+                reportDownloadPercent, ModelFileDownload.SharedModelDownloadHttpClient, cancellationToken);
+        string actualSha256;
+        await using (FileStream file = File.OpenRead(filePath))
+            actualSha256 = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(file, cancellationToken)).ToLowerInvariant();
+        if (actualSha256 == sha256) return;
+        File.Delete(filePath); // A wrong or corrupt file is downloaded again on the next attempt.
+        throw new InvalidDataException($"{Path.GetFileName(filePath)} doesn't match its expected hash.");
+    }
+
     /// <summary>v1.0 symbols v1.1 has no id for (rare in English): dropped, so their old ids can't land on a v1.1 Chinese symbol.</summary>
     private static readonly HashSet<int> TokensWithoutASymbol =
         [.. "ꭧɚɥɻɤ↓→↗↘".Where(Tokenizer.Vocab.ContainsKey).Select(symbol => Tokenizer.Vocab[symbol])];

@@ -64,7 +64,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         CreateSpeakerWhoseModelDownloadFails()
     {
         RecordingFallbackSpeaker fallbackSpeaker = new();
-        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _) => Task.FromException<string>(new InvalidOperationException("offline")), FakeKokoroModel.NeverLoaded,
+        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _, _) => Task.FromException<string>(new InvalidOperationException("offline")), FakeKokoroModel.NeverLoaded,
             () => new FakeWavePlayer(), fallbackSpeaker);
         List<string> statuses = [];
         TaskCompletionSource loadFailed = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -100,7 +100,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         int downloadAttemptCount = 0;
         FakeKokoroModel fakeKokoroModel = new();
         List<int> retryDelayRequests = [];
-        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _) => Interlocked.Increment(ref downloadAttemptCount) < 3
+        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _, _) => Interlocked.Increment(ref downloadAttemptCount) < 3
                 ? Task.FromException<string>(new InvalidOperationException("offline"))
                 : Task.FromResult("fake-model.onnx"),
             fakeKokoroModel.Load, () => new FakeWavePlayer(), new RecordingFallbackSpeaker(),
@@ -122,7 +122,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         FakeKokoroModel fakeKokoroModel = new() { FailsOnCall = callNumber => callNumber == 1 }; // First warm-up fails.
         List<string> statuses = [];
         TaskCompletionSource modelReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _) => Task.FromResult("fake-model.onnx"), fakeKokoroModel.Load,
+        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _, _) => Task.FromResult("fake-model.onnx"), fakeKokoroModel.Load,
             () => new FakeWavePlayer(), new RecordingFallbackSpeaker(), _ => TimeSpan.FromMilliseconds(20));
         kokoroLocalSpeaker.StatusChanged += status =>
         {
@@ -151,7 +151,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
     public async Task FailedLoad_IsRetriedAtOnceByTheNextPrepare()
     {
         int downloadAttemptCount = 0;
-        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _) =>
+        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _, _) =>
         {
             Interlocked.Increment(ref downloadAttemptCount);
             return Task.FromException<string>(new InvalidOperationException("offline"));
@@ -172,7 +172,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
     {
         int downloadAttemptCount = 0;
         TaskCompletionSource<string> neverFinishingDownload = new();
-        KokoroLocalSpeaker kokoroLocalSpeaker = new((reportDownloadPercent, _) =>
+        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, reportDownloadPercent, _) =>
         {
             Interlocked.Increment(ref downloadAttemptCount);
             reportDownloadPercent(42);
@@ -414,13 +414,36 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         Assert.False(kokoroLocalSpeaker.IsSpeaking);
     }
 
+    [Fact]
+    public async Task TheModelIsChosenByTheVoice_AndAVoiceOfTheOtherModelNeedsARestart()
+    {
+        List<string> requestedForVoices = [];
+        List<string> statuses = [];
+        FakeKokoroModel fakeKokoroModel = new();
+        KokoroLocalSpeaker kokoroLocalSpeaker = new((voiceName, _, _) =>
+        {
+            lock (requestedForVoices) requestedForVoices.Add(voiceName);
+            return Task.FromResult("fake-model.onnx");
+        }, fakeKokoroModel.Load, () => new FakeWavePlayer(), new RecordingFallbackSpeaker());
+        TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        kokoroLocalSpeaker.StatusChanged += status => { lock (statuses) statuses.Add(status); if (status == "Voice model ready.") ready.TrySetResult(); };
+
+        kokoroLocalSpeaker.Prepare(new VoiceSettings { KokoroVoice = "af_heart" });
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        kokoroLocalSpeaker.Prepare(new VoiceSettings { KokoroVoice = "af_sol" }); // A v1.1 voice while v1.0 is loaded.
+
+        Assert.Equal(["af_heart"], requestedForVoices);
+        lock (statuses) Assert.Contains(statuses, status => status.StartsWith("Restart Clicky to use the Kokoro voice \"af_sol\""));
+        Assert.True(KokoroV11Zh.IsV11Voice("AF_SOL") && !KokoroV11Zh.IsV11Voice("af_heart"));
+    }
+
     /// <summary>A speaker whose (fake) model has loaded and warmed up; <paramref name="createdPlayers"/> collects its sound outputs.</summary>
     private static async Task<(KokoroLocalSpeaker Speaker, RecordingFallbackSpeaker Fallback)> CreateReadySpeakerAsync(
         FakeKokoroModel fakeKokoroModel, List<FakeWavePlayer>? createdPlayers = null, IReadOnlyList<string>? prerenderedLines = null,
         VoiceSettings? voiceSettings = null)
     {
         RecordingFallbackSpeaker fallbackSpeaker = new();
-        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _) => Task.FromResult("fake-model.onnx"), fakeKokoroModel.Load, () =>
+        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _, _) => Task.FromResult("fake-model.onnx"), fakeKokoroModel.Load, () =>
         {
             FakeWavePlayer fakeWavePlayer = new();
             lock (createdPlayers ?? []) createdPlayers?.Add(fakeWavePlayer);
@@ -515,7 +538,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
     [Fact]
     public async Task ModelFileThatFailsToOpen_IsReported_NotThrown()
     {
-        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _) => Task.FromResult("corrupt.onnx"), FakeKokoroModel.NeverLoaded,
+        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _, _) => Task.FromResult("corrupt.onnx"), FakeKokoroModel.NeverLoaded,
             () => new FakeWavePlayer(), new RecordingFallbackSpeaker());
         TaskCompletionSource loadFailed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         kokoroLocalSpeaker.StatusChanged += status => { if (status.StartsWith("Voice model failed to load")) loadFailed.TrySetResult(); };

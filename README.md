@@ -67,6 +67,19 @@ dotnet publish -c Release
 # -> bin\Release\net8.0-windows10.0.22000.0\win-x64\publish\  (copy the whole folder)
 ```
 
+### Voice settings
+
+Clicky's settings live in `%APPDATA%\Clicky\clicky.config.json`. Under `voice`:
+
+- `kokoroVoice`: the voice. `af_heart` and the other voices bundled with Clicky use Kokoro v1.0. `af_sol`, `af_maple`
+  and `bf_vale` use Kokoro v1.1-zh, which downloads once (339 MB) into `%LOCALAPPDATA%\Clicky\models\kokoro-v1.1-zh`.
+  Switching between a v1.0 and a v1.1 voice takes effect after restarting Clicky.
+- `kokoroFirstChunk`: `line` (the default) speaks a reply's first line in one piece, so no word is said like the end of
+  a sentence. To go back, add `"kokoroFirstChunk": "words"` under `voice` in `clicky.config.json`.
+- `kokoroSpeed`: speaking rate, 0.8 to 1.2 (default 1.0).
+- `waitingPhraseDelaySeconds`: seconds after you let go of the key before a slow answer gets "One moment." (default 2;
+  0 turns it off).
+
 ## Clicky for Mac
 
 The Mac app is Farza's original and is unchanged here. Setup (Xcode, the Cloudflare Worker and its API keys) is in

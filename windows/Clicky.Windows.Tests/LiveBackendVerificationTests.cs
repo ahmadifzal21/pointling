@@ -130,7 +130,7 @@ public sealed class LiveBackendVerificationTests(ITestOutputHelper output)
         ChatBackendRouter router = CreateRouter(new JobBackendRouting { Answer = backendKind, Fallback = null });
         string kokoroModelFilePath = Voice.KokoroLocalSpeaker.EnsureModelDownloadedAsync(_ => { }, CancellationToken.None)
             .WaitAsync(TimeSpan.FromMinutes(20)).GetAwaiter().GetResult();
-        using Voice.KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _) => Task.FromResult(kokoroModelFilePath), Voice.KokoroInference.Load,
+        using Voice.KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _, _) => Task.FromResult(kokoroModelFilePath), Voice.KokoroInference.Load,
             () => new KokoroLocalSpeakerTests.FakeWavePlayer(), new KokoroLocalSpeakerTests.RecordingFallbackSpeaker());
         TaskCompletionSource modelReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
         kokoroLocalSpeaker.StatusChanged += status => { if (status == "Voice model ready.") modelReady.TrySetResult(); };

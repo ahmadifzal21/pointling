@@ -133,7 +133,8 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
 
     private const string KokoroModelDownloadUrl = "https://github.com/Lyrcaxis/KokoroSharpBinaries/releases/download/v2.0.0/kokoro.onnx";
 
-    private readonly Func<Action<int>, CancellationToken, Task<string>> ensureModelDownloadedAsync;
+    /// <summary>The voice name, download progress and cancellation -> the model file for that voice (v1.0, or v1.1 for its voices).</summary>
+    private readonly Func<string, Action<int>, CancellationToken, Task<string>> ensureModelDownloadedAsync;
     private readonly Func<string, KokoroInference> loadKokoroInference;
     private readonly KokoroAudioOutput audioOutput;
     private readonly ITextToSpeechSpeaker fallbackSpeaker;
@@ -234,7 +235,12 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
     private CancellationTokenSource? currentSpeechCancellation;
     private Task currentKokoroSpeech = Task.CompletedTask;
 
-    public KokoroLocalSpeaker() : this(EnsureModelDownloadedAsync, KokoroInference.Load, () => new WaveOutEvent(), new WindowsBuiltInSpeaker())
+    public KokoroLocalSpeaker() : this(
+        (voiceName, reportDownloadPercent, cancellationToken) => KokoroV11Zh.IsV11Voice(voiceName)
+            ? KokoroV11Zh.EnsureDownloadedAsync(voiceName, reportDownloadPercent, cancellationToken)
+            : EnsureModelDownloadedAsync(reportDownloadPercent, cancellationToken),
+        modelFilePath => KokoroV11Zh.IsModelFile(modelFilePath) ? KokoroV11Zh.Load(modelFilePath) : KokoroInference.Load(modelFilePath),
+        () => new WaveOutEvent(), new WindowsBuiltInSpeaker())
     {
     }
 
@@ -242,7 +248,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
     /// Takes the download, model, sound output and fallback voice so tests run without the network, the model or speakers,
     /// and the wait between load attempts so they needn't wait 30 s.
     /// </summary>
-    internal KokoroLocalSpeaker(Func<Action<int>, CancellationToken, Task<string>> ensureModelDownloadedAsync,
+    internal KokoroLocalSpeaker(Func<string, Action<int>, CancellationToken, Task<string>> ensureModelDownloadedAsync,
         Func<string, KokoroInference> loadKokoroInference, Func<IWavePlayer> createWavePlayer, ITextToSpeechSpeaker fallbackSpeaker,
         Func<int, TimeSpan>? getRetryDelayAfterFailedAttempts = null, Func<string?>? getDefaultOutputDeviceId = null)
     {
@@ -534,8 +540,25 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         }
     }
 
+    /// <summary>Whether the loaded model is v1.1-zh; a voice of the other model needs a restart (the model loads once).</summary>
+    private bool? isLoadedModelV11;
+
     private void SelectVoice(string kokoroVoiceName)
     {
+        bool isV11Voice = KokoroV11Zh.IsV11Voice(kokoroVoiceName);
+        if (isLoadedModelV11 is { } loadedV11 && loadedV11 != isV11Voice)
+        {
+            selectedKokoroVoice = null;
+            ReportStatus($"Restart Clicky to use the Kokoro voice \"{kokoroVoiceName}\" (it needs the other voice model); using the Windows voice.");
+            return;
+        }
+        if (isV11Voice)
+        {
+            // Downloaded with the model: until then it's selected again after the download.
+            string voiceFilePath = KokoroV11Zh.VoiceFilePath(kokoroVoiceName);
+            selectedKokoroVoice = File.Exists(voiceFilePath) ? KokoroV11Zh.ReadVoice(voiceFilePath) : null;
+            return;
+        }
         try
         {
             selectedKokoroVoice = KokoroVoiceManager.GetVoice(kokoroVoiceName);
@@ -586,8 +609,10 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         KokoroInference? kokoroInference = null;
         try
         {
-            string modelFilePath = await ensureModelDownloadedAsync(
+            string voiceName = voiceSettings.KokoroVoice;
+            string modelFilePath = await ensureModelDownloadedAsync(voiceName,
                 downloadPercent => ReportStatus($"Downloading voice model: {downloadPercent}%"), cancellationToken);
+            if (KokoroV11Zh.IsV11Voice(voiceName)) SelectVoice(voiceName); // Its voice file has just been downloaded too.
             ReportStatus("Loading voice model...");
             Stopwatch loadStopwatch = Stopwatch.StartNew();
             kokoroInference = await Task.Run(() => loadKokoroInference(modelFilePath), cancellationToken);
@@ -602,6 +627,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
             }
 
             loadedKokoroInference = kokoroInference;
+            isLoadedModelV11 = KokoroV11Zh.IsV11Voice(voiceName);
             _ = audioOutput.GetOrOpenAsync(); // Open the sound device now too, so the first reply doesn't wait for it.
             Console.WriteLine($"Kokoro loaded and warmed up in {loadStopwatch.ElapsedMilliseconds} ms from {modelFilePath}");
             if (selectedKokoroVoice is { } prerenderVoice && PrerenderedLines.Count > 0)

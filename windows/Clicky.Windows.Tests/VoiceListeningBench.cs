@@ -114,7 +114,7 @@ public sealed class VoiceListeningBench
     private static async Task<KokoroLocalSpeaker> CreateSpeakerAsync(RealtimeRecordingPlayer recorder, VoiceSettings settings, string? v11Model)
     {
         string modelPath = v11Model ?? Path.Combine(ModelFileDownload.ModelsFolderPath, "kokoro-v1.0.onnx");
-        KokoroLocalSpeaker speaker = new((_, _) => Task.FromResult(modelPath), v11Model is null ? KokoroInference.Load : KokoroV11Zh.Load, () => recorder,
+        KokoroLocalSpeaker speaker = new((_, _, _) => Task.FromResult(modelPath), v11Model is null ? KokoroInference.Load : KokoroV11Zh.Load, () => recorder,
             new KokoroLocalSpeakerTests.RecordingFallbackSpeaker()) { PrerenderedLines = SpokenFillers.Phrases };
         TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         speaker.StatusChanged += status => { if (status == "Voice model ready.") ready.TrySetResult(); };
