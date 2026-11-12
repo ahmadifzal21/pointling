@@ -165,8 +165,10 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
     /// else at a word). Clause takes the line up to its first punctuation when that is 10–45 tokens in, so the first chunk is
     /// a whole clause; otherwise as Words. Later chunks use KokoroSharp's defaults either way.
     /// </summary>
-    internal static List<int[]> SplitFirstLine(int[] tokens, KokoroFirstChunk firstChunk)
+    internal static List<int[]> SplitFirstLine(int[] tokens, KokoroFirstChunk firstChunk, string langCode)
     {
+        if (firstChunk == KokoroFirstChunk.Line && tokens.Length <= MaxWholeLineTokens) return [tokens];
+        if (firstChunk is KokoroFirstChunk.Phrase or KokoroFirstChunk.Line) return SplitBeforeASmallWord(tokens, langCode);
         if (firstChunk == KokoroFirstChunk.Clause && tokens.Length > MinClauseTokens)
         {
             int clauseEnd = Array.FindIndex(tokens, MinClauseTokens - 1, token => Tokenizer.PunctuationTokens.Contains(token));
@@ -177,6 +179,49 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         }
         return SegmentationSystem.SplitToSegments(tokens, QuickFirstSoundSegmentation);
     }
+
+    private const int MaxWholeLineTokens = 60;
+
+    /// <summary>Words a chunk shouldn't end on: Kokoro would say them as a sentence's last word ("the" as "thuh.").</summary>
+    private static readonly string[] SmallWords =
+    [
+        "the", "a", "an", "to", "of", "for", "in", "on", "at", "with", "by", "from", "into", "and", "or", "but", "as", "than",
+        "your", "my", "our", "their", "his", "her", "its", "this", "that", "these", "those", "is", "are", "was", "be", "if", "so"
+    ];
+
+    /// <summary>Each small word as the G2P says it before a consonant and before a vowel ("ðə", "ði"), without stress marks.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, HashSet<string>> SmallWordPhonemes = new();
+
+    /// <summary>
+    /// KokoroSharp's 30-token first chunk, with the cut moved back before any small words it would end on, as long as at least
+    /// <see cref="MinClauseTokens"/> tokens are left: "open the | display" becomes "open | the display".
+    /// </summary>
+    private static List<int[]> SplitBeforeASmallWord(int[] tokens, string langCode)
+    {
+        List<int[]> chunks = SegmentationSystem.SplitToSegments(tokens, QuickFirstSoundSegmentation);
+        if (chunks.Count < 2) return chunks;
+        HashSet<string> smallWords = SmallWordPhonemes.GetOrAdd(langCode, code =>
+            [.. SmallWords.SelectMany(word => new[] { $"{word} cat", $"{word} apple" })
+                .Select(text => WithoutStress(Tokenizer.Phonemize(text, code).Trim().Split(' ')[0]))]);
+        int space = Tokenizer.Vocab[' '];
+        int cut = chunks[0].Length;
+        while (true)
+        {
+            int end = cut;
+            while (end > 0 && tokens[end - 1] == space) end--;
+            int wordStart = end;
+            while (wordStart > 0 && tokens[wordStart - 1] != space) wordStart--;
+            string lastWord = WithoutStress(new string(tokens[wordStart..end].Select(token => Tokenizer.TokenToChar[token]).ToArray()));
+            if (wordStart < MinClauseTokens || !smallWords.Contains(lastWord)) break;
+            cut = wordStart;
+        }
+        if (cut == chunks[0].Length) return chunks;
+        int firstEnd = cut;
+        while (firstEnd > 0 && tokens[firstEnd - 1] == space) firstEnd--;
+        return [tokens[..firstEnd], .. SegmentationSystem.SplitToSegments(tokens[cut..], new DefaultSegmentationConfig())];
+    }
+
+    private static string WithoutStress(string phonemes) => phonemes.Replace("ˈ", "").Replace("ˌ", "");
 
     /// <summary>The gap after a pre-rendered line (a filler) before the answer, from the same "relaxed" pick.</summary>
     private static readonly TimeSpan PauseAfterPrerenderedLine = TimeSpan.FromMilliseconds(500);
@@ -411,7 +456,8 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
                 List<int[]> tokenChunks = await RunExclusiveInferenceAsync(() =>
                 {
                     int[] tokens = Tokenizer.Tokenize(PrepareForSpeech(spokenLine.Text.Trim()), KokoroLangCodeHelper.GetLangCode(kokoroVoice));
-                    return isFirstSynthesizedLine ? SplitFirstLine(tokens, firstChunk) : SegmentationSystem.SplitToSegments(tokens, new DefaultSegmentationConfig());
+                    return isFirstSynthesizedLine ? SplitFirstLine(tokens, firstChunk, KokoroLangCodeHelper.GetLangCode(kokoroVoice))
+                        : SegmentationSystem.SplitToSegments(tokens, new DefaultSegmentationConfig());
                 }, speechCancellationToken);
                 if (!hasStartedPlaying) segmentMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - segmentStartMs;
                 foreach (int[] tokenChunk in tokenChunks)

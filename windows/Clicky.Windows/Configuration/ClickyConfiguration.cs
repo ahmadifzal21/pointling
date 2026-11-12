@@ -241,5 +241,14 @@ public enum KokoroFirstChunk
     Words,
 
     /// <summary>The line up to its first punctuation when that is 10–45 tokens in (a whole clause), else as <see cref="Words"/>.</summary>
-    Clause
+    Clause,
+
+    /// <summary>
+    /// As <see cref="Words"/>, but never right after a small word ("the", "to", "at", "your"...): Kokoro says a chunk's last
+    /// word as a sentence end, so "open the | display" sounded like "open thuh.". The cut moves to before it.
+    /// </summary>
+    Phrase,
+
+    /// <summary>The whole line in one chunk when it has at most 60 tokens (a 6–14-word say line), else as <see cref="Phrase"/>.</summary>
+    Line
 }

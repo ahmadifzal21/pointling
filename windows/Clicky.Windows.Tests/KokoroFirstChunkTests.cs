@@ -13,7 +13,7 @@ public class KokoroFirstChunkTests
     private static readonly string LangCode = KokoroLangCodeHelper.GetLangCode(KokoroVoiceManager.GetVoice(KokoroLocalSpeaker.DefaultVoiceName));
 
     private static string[] Chunks(string line, KokoroFirstChunk firstChunk) =>
-        [.. KokoroLocalSpeaker.SplitFirstLine(Tokenizer.Tokenize(line, LangCode), firstChunk)
+        [.. KokoroLocalSpeaker.SplitFirstLine(Tokenizer.Tokenize(line, LangCode), firstChunk, LangCode)
             .Select(chunk => new string(chunk.Select(token => Tokenizer.TokenToChar[token]).ToArray()).Trim())];
 
     [Fact]
@@ -33,6 +33,25 @@ public class KokoroFirstChunkTests
     [InlineData("click the X at the top right corner of the window to close it.")] // No punctuation before the end.
     public void Clause_FallsBackToWords_WithoutAClauseOf10To45Tokens(string line) =>
         Assert.Equal(Chunks(line, KokoroFirstChunk.Words), Chunks(line, KokoroFirstChunk.Clause));
+
+    [Fact]
+    public void Phrase_NeverEndsTheFirstChunkOnASmallWord_WhereWordsDoes()
+    {
+        const string Line = "do you want me to open the display setting for you?";
+
+        Assert.EndsWith("ðə", Chunks(Line, KokoroFirstChunk.Words)[0]); // "...to open the | display": "the" said as a sentence end.
+        string[] phrase = Chunks(Line, KokoroFirstChunk.Phrase);
+        Assert.EndsWith("ˈOpᵊn", phrase[0]); // "...to open | the display setting for you?"
+        Assert.StartsWith("ðə", phrase[1]);
+    }
+
+    [Fact]
+    public void Line_KeepsAShortLineWhole_AndSplitsALongOneLikePhrase()
+    {
+        Assert.Single(Chunks("do you want me to open the display setting for you?", KokoroFirstChunk.Line));
+        const string LongLine = "select your whole table first, then go to the insert tab at the top of the window and choose pivot table from the list.";
+        Assert.Equal(Chunks(LongLine, KokoroFirstChunk.Phrase), Chunks(LongLine, KokoroFirstChunk.Line));
+    }
 
     [Fact]
     public void NoChunkSplitsAWord()
