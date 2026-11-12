@@ -44,7 +44,27 @@ public sealed class VoiceTurnBench
     ];
 
     private sealed record TurnRow(string Config, int Turn, string Mic, double UiBlockedMs, double ListeningSetMs, double ListeningPaintedMs,
-        double MicRecordingMs, double FirstBufferMs, double HoldSeconds, IReadOnlyDictionary<string, double> FromRelease, string Transcript, string Route, string AnsweredBy);
+        double MicRecordingMs, double FirstBufferMs, double HoldSeconds, IReadOnlyDictionary<string, double> FromRelease, string Transcript, string Route, string AnsweredBy, FirstClauseTiming.Result? FirstClause);
+
+    private static int CountKokoroTokens(string text) =>
+        KokoroSharp.Processing.Tokenizer.Tokenize(text, KokoroSharp.Core.KokoroLangCodeHelper.GetLangCode(KokoroSharp.KokoroVoiceManager.GetVoice(KokoroLocalSpeaker.DefaultVoiceName))).Length;
+
+    /// <summary>Passes everything through, and records each streamed text piece (step B of the Kokoro first-sound plan).</summary>
+    private sealed class TextPieceRecordingBackend(ICompanionChatBackend inner, Action<string> recordTextPiece) : ICompanionChatBackend
+    {
+        public ChatBackendKind BackendKind => inner.BackendKind;
+        public string DisplayName => inner.DisplayName;
+        public void Shutdown() => inner.Shutdown();
+        public void Prestart(string systemPrompt, IReadOnlyList<LabeledScreenshotImage> screenshots) => inner.Prestart(systemPrompt, screenshots);
+        public void DiscardPrestarted() => inner.DiscardPrestarted();
+
+        public Task<string> GetResponseTextAsync(CompanionChatRequest companionChatRequest, CancellationToken cancellationToken, Action<string>? onTextDelta = null) =>
+            inner.GetResponseTextAsync(companionChatRequest, cancellationToken, onTextDelta is null ? null : delta =>
+            {
+                recordTextPiece(delta);
+                onTextDelta(delta);
+            });
+    }
 
     [Fact]
     public void MeasureEveryPhaseOfAVoiceTurn()
@@ -114,8 +134,11 @@ public sealed class VoiceTurnBench
             cursorOverlayManager.CompanionStatusChanged += RecordListening;
 
             CompanionInteractionStateMachine stateMachine = new(cursorOverlayManager.SetVoiceState);
+            List<(double Ms, string Delta)> textPieces = [];
+            void RecordTextPiece(string delta) { lock (textPieces) textPieces.Add((clock.Elapsed.TotalMilliseconds, delta)); }
             ChatBackendRouter router = new(() => new JobBackendRouting { Answer = config.Kind, Fallback = null, Complex = config.Complex },
-                [new ClaudeCodeCliChatBackend(() => new ClaudeCodeCliBackendSettings()), new CodexCliChatBackend(() => new CodexCliBackendSettings())],
+                [new TextPieceRecordingBackend(new ClaudeCodeCliChatBackend(() => new ClaudeCodeCliBackendSettings()), RecordTextPiece),
+                 new TextPieceRecordingBackend(new CodexCliChatBackend(() => new CodexCliBackendSettings()), RecordTextPiece)],
                 RoutingEmbeddingClassifier.GetOrStartLoading); // As CreateRouter wires it.
             TypedScreenQuestionRunner runner = new(cursorOverlayManager, displayMonitorCatalog, router, new CompanionConversationHistory(),
                 stateMachine, speaker);
@@ -141,6 +164,7 @@ public sealed class VoiceTurnBench
                 int linesBefore = console.Lines.Count;
 
                 clock.Restart();
+                lock (textPieces) textPieces.Clear();
                 runner.InterruptCurrentAnswer();
                 speechSource.Begin(spokenQuestions[turn]);
                 Task press = dictation.HandleShortcutTransition(PushToTalkShortcutTransition.Pressed);
@@ -167,8 +191,11 @@ public sealed class VoiceTurnBench
                     .FirstOrDefault(match => match.Success)?.Groups[1].Value ?? "–";
                 Dictionary<string, double> fromRelease = Regex.Matches(timingLine, @"([a-z ]+?) ([\d.]+) s")
                     .ToDictionary(match => match.Groups[1].Value.Trim(), match => double.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture));
+                FirstClauseTiming.Result? firstClause;
+                lock (textPieces)
+                    firstClause = FirstClauseTiming.Analyze([.. textPieces.Select(piece => (piece.Ms - holdSeconds * 1000, piece.Delta))], CountKokoroTokens);
                 rows.Add(new TurnRow(config.Name, turn + 1, isWarm ? "warm" : "cold", uiBlockedMs, listeningSetAt, listeningPaintedAt,
-                    micRecordingAt, firstBufferAt, holdSeconds, fromRelease, transcript, route, answeredBy));
+                    micRecordingAt, firstBufferAt, holdSeconds, fromRelease, transcript, route, answeredBy, firstClause));
                 StaTestThread.WaitFor(Task.Delay(TimeSpan.FromSeconds(1))); // Let the pointer settle and hide before the next press.
             }
 
@@ -195,6 +222,22 @@ public sealed class VoiceTurnBench
                 $"{Ms(row.MicRecordingMs)} | {Ms(row.FirstBufferMs)} | {row.HoldSeconds:F2} | {Sec(row.FromRelease, "transcript")} | {Sec(row.FromRelease, "capture")} | " +
                 $"{Sec(row.FromRelease, "first text")} | {Sec(row.FromRelease, "answer")} | {Sec(row.FromRelease, "first sound")} | " +
                 $"{Sec(row.FromRelease, "pointed")} | {Sec(row.FromRelease, "done")} | {row.Transcript} | {row.Route} | {row.AnsweredBy} |");
+        }
+
+        report.AppendLine().AppendLine($"## First say line: when it was complete, and when a first clause of it was (step B)").AppendLine();
+        report.AppendLine($"Seconds from release. Clause = first , . ? ! ; : after {FirstClauseTiming.MinClauseTokens} Kokoro tokens, or a cut at the " +
+                          $"last word once {FirstClauseTiming.ForcedCutTokens} tokens arrived; else the whole line. Saved = line − clause.").AppendLine();
+        report.AppendLine("| Config | Turn | Answered by | First text | Clause | Line | Saved | Clause tok | Line tok | Clause | Line |");
+        report.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|");
+        foreach (TurnRow row in rows)
+        {
+            if (row.FirstClause is not { } clause)
+            {
+                report.AppendLine($"| {row.Config} | {row.Turn} | {row.AnsweredBy} | – | – | – | – | – | – | no say line | |");
+                continue;
+            }
+            report.AppendLine($"| {row.Config} | {row.Turn} | {row.AnsweredBy} | {clause.FirstTextMs / 1000:F2} | {clause.ClauseMs / 1000:F2} | " +
+                $"{clause.LineMs / 1000:F2} | {(clause.LineMs - clause.ClauseMs) / 1000:F2} | {clause.ClauseTokens} | {clause.LineTokens} | {clause.Clause} | {clause.Line} |");
         }
 
         return report.ToString();
