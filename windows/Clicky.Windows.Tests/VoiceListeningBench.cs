@@ -40,32 +40,54 @@ public sealed class VoiceListeningBench
         new("\"Let me check.\"", [(2000, "Let me check."), (2400, "on your taskbar, the start button is the Windows logo.")])
     ];
 
-    private static readonly (string Name, VoiceSettings Settings)[] Configurations =
+    /// <param name="V11Model">The Kokoro v1.1-zh model file to load instead of the app's v1.0, for its voices.</param>
+    private sealed record Configuration(string Name, VoiceSettings Settings, string? V11Model = null);
+
+    private static readonly Configuration[] SettingsConfigurations =
     [
-        ("baseline", new VoiceSettings()), // Today's defaults: the rollback configuration.
-        ("clause", new VoiceSettings { KokoroFirstChunk = KokoroFirstChunk.Clause }),
-        ("clause-0.95", new VoiceSettings { KokoroFirstChunk = KokoroFirstChunk.Clause, KokoroSpeed = 0.95 })
+        new("baseline", new VoiceSettings()), // Today's defaults: the rollback configuration.
+        new("clause", new VoiceSettings { KokoroFirstChunk = KokoroFirstChunk.Clause }),
+        new("clause-0.95", new VoiceSettings { KokoroFirstChunk = KokoroFirstChunk.Clause, KokoroSpeed = 0.95 })
     ];
+
+    /// <summary>
+    /// CLICKY_LISTENING_BENCH=models: today's voice against Kokoro v1.1-zh's English voices, all on today's settings.
+    /// CLICKY_KOKORO_V11_DIR holds v1.1's model.onnx and af_maple/af_sol/bf_vale.bin (onnx-community, revision 6cc0f0d).
+    /// </summary>
+    private static Configuration[] ModelConfigurations()
+    {
+        string v11Folder = Environment.GetEnvironmentVariable("CLICKY_KOKORO_V11_DIR")
+            ?? throw new InvalidOperationException("Set CLICKY_KOKORO_V11_DIR to the folder with v1.1's model.onnx and voices.");
+        string[] v11Voices = ["af_maple", "af_sol", "bf_vale"];
+        // The speaker finds voices by name in the voices folder beside the exe, as .npy: put v1.1's there for this run.
+        foreach (string voiceName in v11Voices)
+            KokoroV11Zh.ReadVoice(Path.Combine(v11Folder, $"{voiceName}.bin")).Export(Path.Combine(AppContext.BaseDirectory, "voices", $"{voiceName}.npy"));
+        return [new("v1.0-af_heart (today)", new VoiceSettings()),
+            .. v11Voices.Select(voiceName => new Configuration($"v1.1-{voiceName}", new VoiceSettings { KokoroVoice = voiceName },
+                Path.Combine(v11Folder, "model.onnx")))];
+    }
 
     private static readonly string ResultsFolder = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "bench", "results"));
 
     [Fact]
     public async Task RecordEveryConfiguration()
     {
-        if (Environment.GetEnvironmentVariable("CLICKY_LISTENING_BENCH") is not { Length: > 0 }) return;
+        if (Environment.GetEnvironmentVariable("CLICKY_LISTENING_BENCH") is not { Length: > 0 } benchSet) return;
+        Configuration[] configurations = benchSet == "models" ? ModelConfigurations() : SettingsConfigurations;
         Directory.CreateDirectory(ResultsFolder);
         string stamp = $"{DateTime.Now:yyyyMMdd-HHmm}";
         StringBuilder report = new($"# Listening comparison {DateTime.Now:yyyy-MM-dd HH:mm}\n\n");
-        report.AppendLine("Technical measurements only; how it sounds is for the listener. Voice af_heart, Kokoro-82M fp32 on the CPU, run in the " +
+        report.AppendLine("Technical measurements only; how it sounds is for the listener. Kokoro-82M fp32 on the CPU, run in the " +
                           "test host (about 1.4x slower than the app, so times and stalls are pessimistic). TTFA = first answer audio after its " +
                           "first line arrived. Silences = quiet stretches of 150 ms or more after the first sound (intended: 0.25 s after a comma, " +
                           "0.65 s after a sentence, 0.5 s after a waiting phrase; anything longer is the next chunk not being ready).").AppendLine();
-        foreach ((string configName, VoiceSettings settings) in Configurations)
+        foreach ((string configName, VoiceSettings settings, string? v11Model) in configurations)
         {
-            report.AppendLine($"## {configName}: speed {settings.KokoroSpeed}, first chunk {settings.KokoroFirstChunk}").AppendLine();
+            report.AppendLine($"## {configName}: voice {settings.KokoroVoice}, model {(v11Model is null ? "v1.0 (app)" : "v1.1-zh fp32")}, " +
+                              $"speed {settings.KokoroSpeed}, first chunk {settings.KokoroFirstChunk}").AppendLine();
             report.AppendLine("| Sample | TTFA ms | Answer starts (from release) | Length s | Silences ≥ 150 ms (s) |").AppendLine("|---|---|---|---|---|");
             RealtimeRecordingPlayer recorder = new();
-            using KokoroLocalSpeaker speaker = await CreateSpeakerAsync(recorder, settings);
+            using KokoroLocalSpeaker speaker = await CreateSpeakerAsync(recorder, settings, v11Model);
             foreach ((string fileKind, Sample[] samples) in new[] { ("replies", Replies), ("transitions", Transitions) })
             {
                 List<float> file = [];
@@ -85,10 +107,10 @@ public sealed class VoiceListeningBench
         Console.WriteLine(report);
     }
 
-    private static async Task<KokoroLocalSpeaker> CreateSpeakerAsync(RealtimeRecordingPlayer recorder, VoiceSettings settings)
+    private static async Task<KokoroLocalSpeaker> CreateSpeakerAsync(RealtimeRecordingPlayer recorder, VoiceSettings settings, string? v11Model)
     {
-        string modelPath = Path.Combine(ModelFileDownload.ModelsFolderPath, "kokoro-v1.0.onnx");
-        KokoroLocalSpeaker speaker = new((_, _) => Task.FromResult(modelPath), KokoroInference.Load, () => recorder,
+        string modelPath = v11Model ?? Path.Combine(ModelFileDownload.ModelsFolderPath, "kokoro-v1.0.onnx");
+        KokoroLocalSpeaker speaker = new((_, _) => Task.FromResult(modelPath), v11Model is null ? KokoroInference.Load : KokoroV11Zh.Load, () => recorder,
             new KokoroLocalSpeakerTests.RecordingFallbackSpeaker()) { PrerenderedLines = SpokenFillers.Phrases };
         TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         speaker.StatusChanged += status => { if (status == "Voice model ready.") ready.TrySetResult(); };
