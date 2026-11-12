@@ -88,7 +88,11 @@ public sealed class VoiceListeningBench
             report.AppendLine("| Sample | TTFA ms | Answer starts (from release) | Length s | Silences ≥ 150 ms (s) |").AppendLine("|---|---|---|---|---|");
             RealtimeRecordingPlayer recorder = new();
             using KokoroLocalSpeaker speaker = await CreateSpeakerAsync(recorder, settings, v11Model);
-            foreach ((string fileKind, Sample[] samples) in new[] { ("replies", Replies), ("transitions", Transitions) })
+            // CLICKY_LISTENING_TEXT: just that one line per configuration, instead of the standard set.
+            (string, Sample[])[] sampleSets = Environment.GetEnvironmentVariable("CLICKY_LISTENING_TEXT") is { Length: > 0 } oneLine
+                ? [("line", [new Sample("line", [(0, oneLine)])])]
+                : [("replies", Replies), ("transitions", Transitions)];
+            foreach ((string fileKind, Sample[] samples) in sampleSets)
             {
                 List<float> file = [];
                 foreach (Sample sample in samples)
