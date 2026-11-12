@@ -361,7 +361,8 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
     public async Task APrerenderedLine_PlaysWithoutSynthesis_AndTheNextLineStillStartsWithAShortChunk()
     {
         FakeKokoroModel fakeKokoroModel = new();
-        (KokoroLocalSpeaker kokoroLocalSpeaker, _) = await CreateReadySpeakerAsync(fakeKokoroModel, prerenderedLines: ["mm, let me look."]);
+        (KokoroLocalSpeaker kokoroLocalSpeaker, _) = await CreateReadySpeakerAsync(fakeKokoroModel, prerenderedLines: ["mm, let me look."],
+            voiceSettings: new VoiceSettings { KokoroFirstChunk = KokoroFirstChunk.Words }); // A first-chunk rule that splits this line.
         int callsAfterLoad = fakeKokoroModel.SynthesizeCallCount; // Warm-up plus the pre-rendered line.
         System.Threading.Channels.Channel<SpokenLine> spokenLines = System.Threading.Channels.Channel.CreateUnbounded<SpokenLine>();
         TaskCompletionSource answerStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);

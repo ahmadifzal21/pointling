@@ -45,9 +45,9 @@ public sealed class VoiceListeningBench
 
     private static readonly Configuration[] SettingsConfigurations =
     [
-        new("baseline", new VoiceSettings()), // Today's defaults: the rollback configuration.
-        new("phrase", new VoiceSettings { KokoroFirstChunk = KokoroFirstChunk.Phrase }),
-        new("line", new VoiceSettings { KokoroFirstChunk = KokoroFirstChunk.Line })
+        new("line (default)", new VoiceSettings()),
+        new("words (rollback)", new VoiceSettings { KokoroFirstChunk = KokoroFirstChunk.Words }),
+        new("phrase", new VoiceSettings { KokoroFirstChunk = KokoroFirstChunk.Phrase })
     ];
 
     /// <summary>

@@ -225,8 +225,11 @@ public sealed class VoiceSettings
     /// </summary>
     public double KokoroSpeed { get; set; } = 1.0;
 
-    /// <summary>How the reply's first spoken line is cut into its first chunk, the one the user waits for. Baseline: words.</summary>
-    public KokoroFirstChunk KokoroFirstChunk { get; set; } = KokoroFirstChunk.Words;
+    /// <summary>
+    /// How the reply's first spoken line is cut into its first chunk, the one the user waits for. Line, picked by ear on 13 Nov:
+    /// most say lines are spoken whole, so no word ends up said as a sentence end ("words", the old cut, is the rollback).
+    /// </summary>
+    public KokoroFirstChunk KokoroFirstChunk { get; set; } = KokoroFirstChunk.Line;
 
     /// <summary>
     /// Seconds after the key release before a voice question still waiting for its answer hears a short waiting phrase
@@ -237,7 +240,7 @@ public sealed class VoiceSettings
 
 public enum KokoroFirstChunk
 {
-    /// <summary>At most 30 tokens, cut at punctuation or else at a word (the baseline; it can cut inside a phrase).</summary>
+    /// <summary>At most 30 tokens, cut at punctuation or else at a word (the old default; it can cut inside a phrase).</summary>
     Words,
 
     /// <summary>The line up to its first punctuation when that is 10–45 tokens in (a whole clause), else as <see cref="Words"/>.</summary>
