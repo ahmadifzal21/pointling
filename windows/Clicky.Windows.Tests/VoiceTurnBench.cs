@@ -142,7 +142,7 @@ public sealed class VoiceTurnBench
                  new TextPieceRecordingBackend(new CodexCliChatBackend(() => new CodexCliBackendSettings()), RecordTextPiece)],
                 RoutingEmbeddingClassifier.GetOrStartLoading); // As CreateRouter wires it.
             TypedScreenQuestionRunner runner = new(cursorOverlayManager, displayMonitorCatalog, router, new CompanionConversationHistory(),
-                stateMachine, speaker) { SaysFillers = config.SaysFillers };
+                stateMachine, speaker) { GetWaitingPhraseDelay = () => config.SaysFillers ? TimeSpan.FromSeconds(2) : null };
             using MicrophoneRecorder recorder = new(() => new SpeechInjectingWaveIn(speechSource), MicrophoneRecorder.GetDefaultInputDeviceCount)
             {
                 KeepOpenAfterRecording = TimeSpan.FromMinutes(2) // The app's default warm window.

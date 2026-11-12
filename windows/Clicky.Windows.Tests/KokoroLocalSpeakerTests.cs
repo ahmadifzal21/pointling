@@ -8,6 +8,7 @@ using NAudio.Wave;
 namespace Clicky.Windows.Tests;
 
 /// <summary>The Kokoro speaker's own logic, with the model download faked and the Windows fallback voice recorded, not played.</summary>
+[Collection(KokoroVoices.Collection)] // KokoroSharp's voice loading isn't safe in parallel.
 public sealed class KokoroLocalSpeakerTests : IDisposable
 {
     private readonly string scratchModelsFolderPath = Path.Combine(Path.GetTempPath(), "ClickyTests", Guid.NewGuid().ToString("N"), "models");
@@ -262,6 +263,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         public static readonly Func<string, KokoroInference> NeverLoaded = _ => throw new InvalidOperationException("no model in this test");
 
         private int synthesizeCallCount;
+        public System.Collections.Concurrent.ConcurrentQueue<float> Speeds { get; } = new();
         public Func<int, bool> FailsOnCall { get; init; } = _ => false;
         public TimeSpan TimePerChunk { get; init; } = TimeSpan.Zero;
         public int SynthesizeCallCount => Volatile.Read(ref synthesizeCallCount);
@@ -271,9 +273,10 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
 
         public KokoroInference Load(string modelFilePath) => new(Synthesize, () => Interlocked.Increment(ref releaseCount));
 
-        private float[] Synthesize(int[] tokens, float[,,] voiceStyle)
+        private float[] Synthesize(int[] tokens, float[,,] voiceStyle, float speed)
         {
             int callNumber = Interlocked.Increment(ref synthesizeCallCount); // Call 1 is the warm-up at load.
+            Speeds.Enqueue(speed);
             Thread.Sleep(TimePerChunk);
             if (FailsOnCall(callNumber)) throw new InvalidOperationException($"ONNX run {callNumber} failed");
             return VoiceTestAudio.Tone(0.05, 0.5f);
@@ -374,9 +377,46 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         Assert.Equal(callsAfterLoad + 2, fakeKokoroModel.SynthesizeCallCount);
     }
 
+    [Theory]
+    [InlineData(0.9, 0.9f)]
+    [InlineData(2.0, 1.2f)] // Kept to 0.8–1.2.
+    public async Task TheConfiguredRate_IsUsedForTheWaitingPhrasesAndTheAnswerAlike(double configuredSpeed, float expectedSpeed)
+    {
+        FakeKokoroModel fakeKokoroModel = new();
+        (KokoroLocalSpeaker kokoroLocalSpeaker, _) = await CreateReadySpeakerAsync(fakeKokoroModel, prerenderedLines: ["One moment."],
+            voiceSettings: new VoiceSettings { KokoroSpeed = configuredSpeed });
+
+        await kokoroLocalSpeaker.SpeakAsync("That's the Save button.", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.All(fakeKokoroModel.Speeds, speed => Assert.Equal(expectedSpeed, speed));
+        Assert.True(fakeKokoroModel.Speeds.Count >= 3, "warm-up, the pre-rendered phrase and the answer");
+    }
+
+    [Fact]
+    public async Task CancellingDuringAWaitingPhrase_DropsTheQueuedAnswer()
+    {
+        FakeKokoroModel fakeKokoroModel = new() { TimePerChunk = TimeSpan.FromMilliseconds(300) };
+        (KokoroLocalSpeaker kokoroLocalSpeaker, _) = await CreateReadySpeakerAsync(fakeKokoroModel, prerenderedLines: ["One moment."]);
+        System.Threading.Channels.Channel<SpokenLine> spokenLines = System.Threading.Channels.Channel.CreateUnbounded<SpokenLine>();
+        using CancellationTokenSource speechCancellation = new();
+        bool answerStarted = false;
+
+        spokenLines.Writer.TryWrite(new SpokenLine("One moment."));
+        spokenLines.Writer.TryWrite(new SpokenLine("That's the Save button.", () => answerStarted = true));
+        Task speech = kokoroLocalSpeaker.SpeakLinesAsync(spokenLines.Reader, speechCancellation.Token);
+        await Task.Delay(50); // The phrase is playing; the answer is still being synthesized.
+        speechCancellation.Cancel();
+        await speech.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(400); // Long enough for the answer's synthesis to have finished.
+
+        Assert.False(answerStarted);
+        Assert.False(kokoroLocalSpeaker.IsSpeaking);
+    }
+
     /// <summary>A speaker whose (fake) model has loaded and warmed up; <paramref name="createdPlayers"/> collects its sound outputs.</summary>
     private static async Task<(KokoroLocalSpeaker Speaker, RecordingFallbackSpeaker Fallback)> CreateReadySpeakerAsync(
-        FakeKokoroModel fakeKokoroModel, List<FakeWavePlayer>? createdPlayers = null, IReadOnlyList<string>? prerenderedLines = null)
+        FakeKokoroModel fakeKokoroModel, List<FakeWavePlayer>? createdPlayers = null, IReadOnlyList<string>? prerenderedLines = null,
+        VoiceSettings? voiceSettings = null)
     {
         RecordingFallbackSpeaker fallbackSpeaker = new();
         KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _) => Task.FromResult("fake-model.onnx"), fakeKokoroModel.Load, () =>
@@ -387,7 +427,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         }, fallbackSpeaker) { PrerenderedLines = prerenderedLines ?? [] };
         TaskCompletionSource modelReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
         kokoroLocalSpeaker.StatusChanged += status => { if (status == "Voice model ready.") modelReady.TrySetResult(); };
-        kokoroLocalSpeaker.Prepare(new VoiceSettings());
+        kokoroLocalSpeaker.Prepare(voiceSettings ?? new VoiceSettings());
         await modelReady.Task.WaitAsync(TimeSpan.FromSeconds(30));
         return (kokoroLocalSpeaker, fallbackSpeaker);
     }

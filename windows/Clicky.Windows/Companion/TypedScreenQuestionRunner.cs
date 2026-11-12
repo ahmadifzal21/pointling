@@ -57,8 +57,11 @@ internal sealed class TypedScreenQuestionRunner(
     /// <summary>Whether to keep each turn on disk for the bench (config saveTurns, E11 T11.28).</summary>
     public Func<bool> ShouldSaveTurns { get; set; } = () => false;
 
-    /// <summary>Whether a slow voice answer gets a spoken filler (<see cref="SpokenFillers"/>); the voice bench turns it off to compare.</summary>
-    public bool SaysFillers { get; init; } = true;
+    /// <summary>
+    /// How long after the key release a voice answer still waiting for text gets a waiting phrase (<see cref="SpokenFillers"/>);
+    /// null: never. Read per turn, so a config change applies to the next question.
+    /// </summary>
+    public Func<TimeSpan?> GetWaitingPhraseDelay { get; set; } = () => TimeSpan.FromSeconds(2);
 
     /// <summary>Whether to read the page when a browser is in front (config readBrowserPage).</summary>
     public Func<bool> ShouldReadBrowserPage { get; set; } = () => true;
@@ -255,15 +258,15 @@ internal sealed class TypedScreenQuestionRunner(
                 Walkthrough.DisarmTarget("more lines follow it");
         };
         replyPlayback.FirstLineStarted += () => TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.AnswerHeard);
-        if (SaysFillers && isVoice && !trigger.IsWalkthrough) _ = SayFillerIfStillSilentAsync();
+        if (GetWaitingPhraseDelay() is { } waitingPhraseDelay && isVoice && !trigger.IsWalkthrough) _ = SayFillerIfStillSilentAsync(waitingPhraseDelay);
 
-        // A voice question still silent SpokenFillers.Delay after the key release gets a "let me look". Runs on the UI
-        // thread like ReplyPlayback.
-        async Task SayFillerIfStillSilentAsync()
+        // A voice question still waiting for its answer waitingPhraseDelay after the key release gets a waiting phrase. Runs
+        // on the UI thread like ReplyPlayback; a new press or a cancelled turn cancels it before it is said.
+        async Task SayFillerIfStillSilentAsync(TimeSpan waitingPhraseDelay)
         {
             try
             {
-                TimeSpan remaining = SpokenFillers.Delay - TurnEventLog.SinceTurnStarted(thisTurnId);
+                TimeSpan remaining = waitingPhraseDelay - TurnEventLog.SinceTurnStarted(thisTurnId);
                 if (remaining > TimeSpan.Zero) await Task.Delay(remaining, cancellationToken);
             }
             catch (OperationCanceledException)

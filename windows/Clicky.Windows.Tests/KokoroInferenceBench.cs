@@ -264,6 +264,95 @@ public sealed class KokoroInferenceBench
                           string.Join(" | ", chunks.Select(chunk => new string(chunk.Select(token => Tokenizer.TokenToChar[token]).ToArray()))));
     }
 
+    /// <summary>
+    /// Filler listening test (reports/Natural sounding Kokoro fillers.md): each variant renders two fillers, each followed by
+    /// 0.5 s and the same answer line as the app plays it. A today; B new text with real "…" and a long hum, speed 0.88,
+    /// cleaned up; B2 the same ending in commas; C the hum and the phrase rendered apart (0.78 / 0.93) with 200 ms between;
+    /// D rendered inside a longer sentence and cut at the pause after the phrase. Opt-in with CLICKY_KOKORO_FILLER_BENCH=1.
+    /// Writes bench/results/kokoro-filler-*-{variant}.wav.
+    /// </summary>
+    [Fact]
+    public void RenderFillerVariants()
+    {
+        if (Environment.GetEnvironmentVariable("CLICKY_KOKORO_FILLER_BENCH") is not { Length: > 0 }) return;
+        KokoroVoice voice = KokoroVoiceManager.GetVoice("af_heart");
+        string langCode = KokoroLangCodeHelper.GetLangCode(voice);
+        using KokoroModel model = new(Path.Combine(ModelFileDownload.ModelsFolderPath, "kokoro-v1.0.onnx"), new SessionOptions { InterOpNumThreads = 1 });
+        const string Hum = "[hmm](/hˈʌmm/)", Mmm = "[mmm](/mmm/)";
+
+        // Text -> phonemes with KokoroSharp's G2P, then "~" becomes a real ellipsis token (its tokenizer turns "…" into ".").
+        int[] Tokens(string text)
+        {
+            string phonemes = string.Join("… ", text.Split('~').Select(part => part.Trim()).Where(part => part.Length > 0)
+                .Select(part => Tokenizer.Phonemize(part, langCode).Trim().TrimEnd('.')));
+            if (text.TrimEnd().EndsWith('~')) phonemes += "…";
+            return Tokenizer.TokenizePhonemes(phonemes.ToCharArray());
+        }
+        float[] Render(string text, float speed = 1) => KokoroPlayback.PostProcessSamples(model.Infer(Tokens(text), voice.Features, speed));
+        float[] Silence(double seconds) => new float[(int)(24000 * seconds)];
+
+        float[] answer = [.. Render("on your taskbar,"), .. Silence(0.25), .. Render("the start button is the Windows logo."), .. Silence(0.65)];
+        (string Name, Func<int, float[]> Filler)[] variants =
+        [
+            ("A-today", phrase => Render(phrase == 0 ? "mm, let me look." : "hmm, let me check.")),
+            ("B-new-text-slower", phrase => Clean(Render(phrase == 0 ? $"{Hum}~ let's see~" : $"{Mmm}, let me look~", 0.88f))),
+            ("B2-comma-endings", phrase => Clean(Render(phrase == 0 ? $"{Hum}, let's see," : $"{Mmm}, let me look,", 0.88f))),
+            ("C-hum-then-phrase", phrase => Clean([.. Clean(Render(phrase == 0 ? $"{Hum}~" : $"{Mmm}~", 0.78f)), .. Silence(0.2),
+                                                   .. Clean(Render(phrase == 0 ? "let's see~" : "let me look~", 0.93f))])),
+            ("D-cut-from-sentence", phrase =>
+            {
+                string filler = phrase == 0 ? $"{Hum}~ let's see~" : $"{Mmm}, let me look~";
+                float[] alone = Clean(Render(filler, 0.9f)); // Where the filler should end: its length said on its own.
+                return Clean(CutAtQuietestPointNear(Render($"{filler} the start button is down in the taskbar, near the left edge of your screen.", 0.9f),
+                    alone.Length));
+            })
+        ];
+        Directory.CreateDirectory(ResultsFolder);
+        string stamp = $"{DateTime.Now:yyyyMMdd-HHmm}";
+        StringBuilder phonemes = new();
+        foreach ((string name, Func<int, float[]> filler) in variants)
+        {
+            float[] first = filler(0), second = filler(1);
+            SaveWav([.. first, .. Silence(0.5), .. answer, .. Silence(1.0), .. second, .. Silence(0.5), .. answer],
+                Path.Combine(ResultsFolder, $"kokoro-filler-{stamp}-{name}.wav"));
+            phonemes.AppendLine($"{name}: fillers {first.Length / 24.0:F0} ms and {second.Length / 24.0:F0} ms");
+        }
+        phonemes.AppendLine($"B phonemes: {new string(Tokens($"{Hum}~ let's see~").Select(token => Tokenizer.TokenToChar[token]).ToArray())}");
+        Console.WriteLine($"Filler samples kokoro-filler-{stamp}-*.wav\n{phonemes}");
+    }
+
+    /// <summary>Trims silence below −50 dBFS (keeping 30 ms), fades in 10 ms and out 60 ms, and sets the level 2 dB below the answer.</summary>
+    private static float[] Clean(float[] samples)
+    {
+        const float Floor = 0.00316f; // −50 dBFS
+        int first = Array.FindIndex(samples, sample => Math.Abs(sample) > Floor), last = Array.FindLastIndex(samples, sample => Math.Abs(sample) > Floor);
+        if (first < 0) return samples;
+        int start = Math.Max(0, first - 720), end = Math.Min(samples.Length, last + 720); // 30 ms either side.
+        float[] clean = samples[start..end];
+        int fadeIn = Math.Min(240, clean.Length), fadeOut = Math.Min(1440, clean.Length);
+        for (int index = 0; index < clean.Length; index++)
+        {
+            float gain = 0.794f; // −2 dB
+            if (index < fadeIn) gain *= index / (float)fadeIn;
+            if (index >= clean.Length - fadeOut) gain *= (clean.Length - 1 - index) / (float)fadeOut;
+            clean[index] *= gain;
+        }
+        return clean;
+    }
+
+    /// <summary>
+    /// The audio up to the quietest 10 ms window between 300 ms before and 400 ms after <paramref name="expectedEnd"/>: inside a
+    /// sentence Kokoro runs the filler into the next words without a clear pause, so the cut goes at the deepest dip there.
+    /// </summary>
+    private static float[] CutAtQuietestPointNear(float[] samples, int expectedEnd)
+    {
+        const int Window = 240;
+        int from = Math.Max(0, expectedEnd - 7200) / Window, to = Math.Min(samples.Length - Window, expectedEnd + 9600) / Window;
+        int quietest = Enumerable.Range(from, Math.Max(1, to - from))
+            .MinBy(window => samples.AsSpan(window * Window, Window).ToArray().Sum(sample => sample * sample));
+        return samples[..((quietest + 1) * Window)];
+    }
+
     /// <summary>Empty when the fp16 file takes the same inputs as the fp32 one (KokoroModel.Infer feeds tokens, style, speed by name).</summary>
     private static string InputSignatureMismatch(string fp32Model, string fp16Model)
     {

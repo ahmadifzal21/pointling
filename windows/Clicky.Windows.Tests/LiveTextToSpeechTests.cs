@@ -38,7 +38,7 @@ public sealed class LiveTextToSpeechTests(ITestOutputHelper output)
             KokoroVoice heartVoice = KokoroVoiceManager.GetVoice("af_heart");
             int[] tokens = KokoroSharp.Processing.Tokenizer.Tokenize(TypicalReply, KokoroLangCodeHelper.GetLangCode(heartVoice));
             Stopwatch synthesisStopwatch = Stopwatch.StartNew();
-            float[] samples = kokoroInference.Synthesize(tokens, heartVoice.Features);
+            float[] samples = kokoroInference.Synthesize(tokens, heartVoice.Features, 1f);
             output.WriteLine($"{samples.Length / 24000.0:0.0} s of audio in {synthesisStopwatch.ElapsedMilliseconds} ms");
             Assert.True(samples.Length > 24000, "at least a second of speech");
             Assert.Contains(samples, sample => Math.Abs(sample) > 0.01f);

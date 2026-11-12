@@ -218,4 +218,28 @@ public sealed class VoiceSettings
     /// low-quality call mode. When off, the microphone stays open for two minutes after each question instead.
     /// </summary>
     public bool InstantListening { get; set; }
+
+    /// <summary>
+    /// Kokoro's speaking rate, for answers and waiting phrases alike so the voice stays the same (1.0 is the model's own; used
+    /// within 0.8–1.2). Baseline 1.0: a slower default only after a listening comparison.
+    /// </summary>
+    public double KokoroSpeed { get; set; } = 1.0;
+
+    /// <summary>How the reply's first spoken line is cut into its first chunk, the one the user waits for. Baseline: words.</summary>
+    public KokoroFirstChunk KokoroFirstChunk { get; set; } = KokoroFirstChunk.Words;
+
+    /// <summary>
+    /// Seconds after the key release before a voice question still waiting for its answer hears a short waiting phrase
+    /// ("one moment."); 0 turns waiting phrases off.
+    /// </summary>
+    public double WaitingPhraseDelaySeconds { get; set; } = 2.0;
+}
+
+public enum KokoroFirstChunk
+{
+    /// <summary>At most 30 tokens, cut at punctuation or else at a word (the baseline; it can cut inside a phrase).</summary>
+    Words,
+
+    /// <summary>The line up to its first punctuation when that is 10–45 tokens in (a whole clause), else as <see cref="Words"/>.</summary>
+    Clause
 }

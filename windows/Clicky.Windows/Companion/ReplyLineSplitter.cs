@@ -67,6 +67,7 @@ internal sealed partial class ReplyLineSplitter
         for (int index = 0; index + 1 < firstLine.Length; index++)
         {
             if (firstLine[index] is not ('.' or '!' or '?') || !char.IsWhiteSpace(firstLine[index + 1])) continue;
+            if (firstLine[index] == '.' && EndsWithAbbreviation(firstLine, index)) continue; // "e.g. this" is one sentence.
             // Only split where more words follow; a tag after the sentence belongs to it, and so does an unseen next character.
             int nextVisible = index + 1;
             while (nextVisible < firstLine.Length && char.IsWhiteSpace(firstLine[nextVisible])) nextVisible++;
@@ -74,6 +75,23 @@ internal sealed partial class ReplyLineSplitter
         }
         if (newline >= 0) return (newline + 1, true);
         return isReplyComplete ? (text.Length, true) : null;
+    }
+
+    private static readonly HashSet<string> Abbreviations = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "approx", "no", "fig", "jr", "sr", "inc", "ltd", "co", "dept"
+    };
+
+    /// <summary>
+    /// Whether the period at <paramref name="periodIndex"/> ends an abbreviation rather than a sentence: a known one ("Dr."),
+    /// a single letter ("J."), or a dotted one ("e.g.", "U.S.", "a.m."). Splitting there would put a sentence pause inside it.
+    /// </summary>
+    private static bool EndsWithAbbreviation(string line, int periodIndex)
+    {
+        int wordStart = periodIndex;
+        while (wordStart > 0 && !char.IsWhiteSpace(line[wordStart - 1])) wordStart--;
+        string word = line[wordStart..periodIndex].TrimStart('(', '"', '\'');
+        return word.Length == 1 && char.IsLetter(word[0]) || word.Contains('.') || Abbreviations.Contains(word);
     }
 
     [GeneratedRegex(@"\[POINT:[^\]]*\]")]

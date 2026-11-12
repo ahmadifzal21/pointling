@@ -75,15 +75,15 @@ internal static class SpokenLines
 }
 
 /// <summary>The loaded model, reduced to what the speaker needs, so tests can stand in a fake that fails or is slow.</summary>
-/// <param name="Synthesize">Tokens + voice style -> 24 kHz mono samples. Can't be interrupted once started (one ONNX run).</param>
-internal sealed record KokoroInference(Func<int[], float[,,], float[]> Synthesize, Action Release)
+/// <param name="Synthesize">Tokens + voice style + speed -> 24 kHz mono samples. Can't be interrupted once started (one ONNX run).</param>
+internal sealed record KokoroInference(Func<int[], float[,,], float, float[]> Synthesize, Action Release)
 {
     public static KokoroInference Load(string modelFilePath)
     {
         // ORT's default threads (one per physical core, pinned) instead of KokoroSharp's 8 unpinned: 25 % faster first chunks
         // on the Core Ultra 5 125H (KokoroInferenceBench, 12 Nov: 983 against 1311 ms median at 31 tokens).
         KokoroModel kokoroModel = new(modelFilePath, new SessionOptions { InterOpNumThreads = 1 });
-        return new KokoroInference((tokens, voiceStyle) => kokoroModel.Infer(tokens, voiceStyle), kokoroModel.Dispose);
+        return new KokoroInference((tokens, voiceStyle, speed) => kokoroModel.Infer(tokens, voiceStyle, speed), kokoroModel.Dispose);
     }
 }
 
@@ -99,8 +99,18 @@ internal sealed record KokoroInference(Func<int[], float[,,], float[]> Synthesiz
 /// are called from the UI thread.
 /// </para>
 /// </summary>
-internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
+internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
 {
+    /// <summary>
+    /// Text fixes before Kokoro's G2P reads a line. A dollar amount with cents loses its thousands commas: G2P reads "$1,249.50"
+    /// as "one dollar, two hundred forty nine point five zero", but "$1249.50" as "twelve forty nine dollar fifty".
+    /// </summary>
+    internal static string PrepareForSpeech(string text) =>
+        DollarsWithCents().Replace(text, amount => amount.Value.Replace(",", ""));
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\$\d{1,3}(?:,\d{3})+\.\d{2}\b")]
+    private static partial System.Text.RegularExpressions.Regex DollarsWithCents();
+
     public const string DefaultVoiceName = "af_heart";
 
     /// <summary>
@@ -140,7 +150,33 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
     /// </summary>
     public IReadOnlyList<string> PrerenderedLines { get; init; } = [];
 
-    private (KokoroVoice Voice, IReadOnlyDictionary<string, float[]> Samples)? prerendered;
+    private (KokoroVoice Voice, float Speed, IReadOnlyDictionary<string, float[]> Samples)? prerendered;
+
+    /// <summary>The settings of the last <see cref="Prepare"/>; read at each line, so a config change applies to the next one.</summary>
+    private VoiceSettings voiceSettings = new();
+
+    private float Speed => (float)Math.Clamp(voiceSettings.KokoroSpeed, 0.8, 1.2);
+
+    /// <summary>A clause first chunk (<see cref="KokoroFirstChunk.Clause"/>) has 10–45 tokens: Kokoro is weak below ~10, and slow above.</summary>
+    private const int MinClauseTokens = 10, MaxClauseTokens = 45;
+
+    /// <summary>
+    /// The chunks of the reply's first synthesized line. Words caps the first at 30 tokens (KokoroSharp cuts at punctuation,
+    /// else at a word). Clause takes the line up to its first punctuation when that is 10–45 tokens in, so the first chunk is
+    /// a whole clause; otherwise as Words. Later chunks use KokoroSharp's defaults either way.
+    /// </summary>
+    internal static List<int[]> SplitFirstLine(int[] tokens, KokoroFirstChunk firstChunk)
+    {
+        if (firstChunk == KokoroFirstChunk.Clause && tokens.Length > MinClauseTokens)
+        {
+            int clauseEnd = Array.FindIndex(tokens, MinClauseTokens - 1, token => Tokenizer.PunctuationTokens.Contains(token));
+            int restStart = clauseEnd + 1;
+            while (restStart < tokens.Length && Tokenizer.TokenToChar[tokens[restStart]] == ' ') restStart++;
+            if (clauseEnd >= 0 && clauseEnd < MaxClauseTokens && restStart < tokens.Length)
+                return [tokens[..restStart], .. SegmentationSystem.SplitToSegments(tokens[restStart..], new DefaultSegmentationConfig())];
+        }
+        return SegmentationSystem.SplitToSegments(tokens, QuickFirstSoundSegmentation);
+    }
 
     /// <summary>The gap after a pre-rendered line (a filler) before the answer, from the same "relaxed" pick.</summary>
     private static readonly TimeSpan PauseAfterPrerenderedLine = TimeSpan.FromMilliseconds(500);
@@ -210,6 +246,7 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
 
     public void Prepare(VoiceSettings voiceSettings)
     {
+        this.voiceSettings = voiceSettings;
         SelectVoice(voiceSettings.KokoroVoice);
         if (!isModelLoadStarted)
         {
@@ -336,20 +373,28 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
             {
                 lineInProgress = spokenLine;
                 if (double.IsNaN(firstLineMs)) firstLineMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
-                if (spokenLine.OnStarted is not null)
+                // A line starts when its first audio plays, so its start is queued with that audio, not before: if the line
+                // is still being synthesized when the one before it ends (a waiting phrase), the silence in between isn't it.
+                Action? startOfThisLine = spokenLine.OnStarted;
+                void QueueStartOfThisLine()
                 {
-                    pendingLineStarts.Enqueue((queuedByteCount, spokenLine.OnStarted));
+                    if (startOfThisLine is not null) pendingLineStarts.Enqueue((queuedByteCount, startOfThisLine));
+                    startOfThisLine = null;
                 }
 
                 if (string.IsNullOrWhiteSpace(spokenLine.Text))
                 {
+                    QueueStartOfThisLine();
                     if (!hasStartedPlaying) RunLineStartsThatHavePlayed(); // A line that only points, before any sound.
                     lineInProgress = null;
                     continue;
                 }
 
-                if (prerendered is { } cache && cache.Voice == kokoroVoice && cache.Samples.TryGetValue(spokenLine.Text, out float[]? prerenderedSamples))
+                float speed = Speed;
+                if (prerendered is { } cache && cache.Voice == kokoroVoice && cache.Speed == speed &&
+                    cache.Samples.TryGetValue(spokenLine.Text, out float[]? prerenderedSamples))
                 {
+                    QueueStartOfThisLine();
                     QueueAudio(prerenderedSamples);
                     QueueSilence(PauseAfterPrerenderedLine);
                     if (!hasStartedPlaying) await StartPlayingAsync("pre-rendered");
@@ -362,17 +407,21 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
                 double segmentStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
                 bool isFirstSynthesizedLine = !hasSynthesizedALine;
                 hasSynthesizedALine = true;
-                List<int[]> tokenChunks = await RunExclusiveInferenceAsync(() => SegmentationSystem.SplitToSegments(
-                    Tokenizer.Tokenize(spokenLine.Text.Trim(), KokoroLangCodeHelper.GetLangCode(kokoroVoice)),
-                    isFirstSynthesizedLine ? QuickFirstSoundSegmentation : new DefaultSegmentationConfig()), speechCancellationToken);
+                KokoroFirstChunk firstChunk = voiceSettings.KokoroFirstChunk;
+                List<int[]> tokenChunks = await RunExclusiveInferenceAsync(() =>
+                {
+                    int[] tokens = Tokenizer.Tokenize(PrepareForSpeech(spokenLine.Text.Trim()), KokoroLangCodeHelper.GetLangCode(kokoroVoice));
+                    return isFirstSynthesizedLine ? SplitFirstLine(tokens, firstChunk) : SegmentationSystem.SplitToSegments(tokens, new DefaultSegmentationConfig());
+                }, speechCancellationToken);
                 if (!hasStartedPlaying) segmentMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - segmentStartMs;
                 foreach (int[] tokenChunk in tokenChunks)
                 {
                     double synthStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
                     float[] chunkSamples = await RunExclusiveInferenceAsync(
-                        () => KokoroPlayback.PostProcessSamples(kokoroInference.Synthesize(tokenChunk, kokoroVoice.Features)),
+                        () => KokoroPlayback.PostProcessSamples(kokoroInference.Synthesize(tokenChunk, kokoroVoice.Features, speed)),
                         speechCancellationToken);
                     speechCancellationToken.ThrowIfCancellationRequested();
+                    QueueStartOfThisLine();
                     QueueAudio(chunkSamples);
                     if (tokenChunk.Length > 0 && Tokenizer.PunctuationTokens.Contains(tokenChunk[^1]))
                     {
@@ -502,7 +551,7 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
             if (selectedKokoroVoice is { } warmUpVoice)
             {
                 await RunExclusiveInferenceAsync(() => warmUpInference.Synthesize(
-                    Tokenizer.Tokenize("Warming up the voice.", KokoroLangCodeHelper.GetLangCode(warmUpVoice)), warmUpVoice.Features),
+                    Tokenizer.Tokenize("Warming up the voice.", KokoroLangCodeHelper.GetLangCode(warmUpVoice)), warmUpVoice.Features, Speed),
                     cancellationToken);
             }
 
@@ -513,10 +562,11 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
             {
                 Stopwatch prerenderStopwatch = Stopwatch.StartNew();
                 Dictionary<string, float[]> samples = [];
+                float prerenderSpeed = Speed; // Same rate as the answers; a later rate change renders them live instead.
                 foreach (string line in PrerenderedLines) // One lock each, so a reply asked meanwhile waits for one line at most.
                     samples[line] = await RunExclusiveInferenceAsync(() => KokoroPlayback.PostProcessSamples(warmUpInference.Synthesize(
-                        Tokenizer.Tokenize(line, KokoroLangCodeHelper.GetLangCode(prerenderVoice)), prerenderVoice.Features)), cancellationToken);
-                prerendered = (prerenderVoice, samples);
+                        Tokenizer.Tokenize(line, KokoroLangCodeHelper.GetLangCode(prerenderVoice)), prerenderVoice.Features, prerenderSpeed)), cancellationToken);
+                prerendered = (prerenderVoice, prerenderSpeed, samples);
                 Console.WriteLine($"Kokoro pre-rendered {samples.Count} lines in {prerenderStopwatch.ElapsedMilliseconds} ms");
             }
             if (selectedKokoroVoice is not null)

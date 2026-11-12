@@ -143,6 +143,72 @@ public class ScreenQuestionAnswerTests
                 CompanionTurnTiming.Describe(turnEventLog.ReadTurn(turnId)));
         });
 
+    /// <summary>A voice turn (it has a turn id, started at the "release") with the given backend and waiting-phrase delay.</summary>
+    private static (FakeSpeaker Speaker, CompanionTurnEventLog Log) RunVoiceTurn(ICompanionChatBackend backend, TimeSpan? waitingPhraseDelay,
+        bool isVoice = true, TimeSpan? cancelAfter = null)
+    {
+        FakeSpeaker speaker = new();
+        CompanionTurnEventLog turnEventLog = new();
+        StaTestThread.Run(() =>
+        {
+            using DisplayMonitorCatalog displayMonitorCatalog = new();
+            using CursorOverlayManager cursorOverlayManager = new(displayMonitorCatalog, isCursorAlwaysVisible: false);
+            ChatBackendRouter router = new(() => new JobBackendRouting { Answer = ChatBackendKind.ClaudeCodeCli, Fallback = null }, [backend]);
+            TypedScreenQuestionRunner runner = new(cursorOverlayManager, displayMonitorCatalog, router, new CompanionConversationHistory(),
+                textToSpeechSpeaker: speaker, turnEventLog: turnEventLog) { GetWaitingPhraseDelay = () => waitingPhraseDelay };
+            using CancellationTokenSource cancellation = new();
+            if (cancelAfter is { } delay) cancellation.CancelAfter(delay);
+            int? turnId = isVoice ? turnEventLog.StartTurn("release") : null;
+            StaTestThread.WaitFor(runner.AnswerAsync("where is it", callerCancellationToken: cancellation.Token, turnId: turnId));
+            StaTestThread.WaitFor(Task.Delay(300)); // A phrase that was going to be said has been by now.
+        });
+        return (speaker, turnEventLog);
+    }
+
+    private static FakeBackend SlowBackend() => new(async cancellationToken =>
+    {
+        await Task.Delay(250, cancellationToken);
+        return "over there. [POINT:none]";
+    });
+
+    [Fact]
+    public void ASlowVoiceAnswer_HearsOneWaitingPhraseFirst_ThenTheAnswer()
+    {
+        (FakeSpeaker speaker, CompanionTurnEventLog log) = RunVoiceTurn(SlowBackend(), TimeSpan.FromMilliseconds(50));
+
+        Assert.Equal(2, speaker.SpokenTexts.Count);
+        Assert.Contains(speaker.SpokenTexts[0], SpokenFillers.Phrases);
+        Assert.Equal("over there.", speaker.SpokenTexts[1]);
+        Assert.Single(log.ReadAfter(0), turnEvent => turnEvent.Kind == CompanionTurnEventKind.FillerQueued);
+    }
+
+    [Fact]
+    public void AnAnswerAlreadyArriving_GetsNoWaitingPhrase()
+    {
+        // The first piece streams as soon as the backend is asked (after the screen capture); the rest takes 1.5 s more. At
+        // the 1 s mark the answer is arriving, so a phrase would only delay it.
+        StreamingBackend arriving = new(["over ", "there. [POINT:none]"]) { AfterPiece = index => index == 0 ? Task.Delay(1500) : Task.CompletedTask };
+        (FakeSpeaker speaker, _) = RunVoiceTurn(arriving, TimeSpan.FromSeconds(1));
+
+        Assert.Equal(["over there."], speaker.SpokenTexts);
+    }
+
+    [Fact]
+    public void NoWaitingPhrase_WhenTurnedOff_ForATypedQuestion_OrOnceTheTurnIsCancelled()
+    {
+        Assert.Equal(["over there."], RunVoiceTurn(SlowBackend(), waitingPhraseDelay: null).Speaker.SpokenTexts);
+        Assert.Equal(["over there."], RunVoiceTurn(SlowBackend(), TimeSpan.FromMilliseconds(50), isVoice: false).Speaker.SpokenTexts);
+        Assert.Empty(RunVoiceTurn(SlowBackend(), TimeSpan.FromMilliseconds(100), cancelAfter: TimeSpan.FromMilliseconds(30)).Speaker.SpokenTexts);
+    }
+
+    [Fact]
+    public void WaitingPhrases_AreShortPlainWords_NeverAHum()
+    {
+        Assert.All(SpokenFillers.Phrases, phrase => Assert.DoesNotMatch(SpokenFillers.HumOrFilledPause(), phrase));
+        Assert.All(["mm, let me look.", "hmm", "Hmmm", "umm", "uh", "mmm, okay"], hum => Assert.Matches(SpokenFillers.HumOrFilledPause(), hum));
+        Assert.All(SpokenFillers.Phrases, phrase => Assert.InRange(phrase.Split(' ').Length, 2, 3));
+    }
+
     /// <summary>Streams its reply in the given pieces, pausing between them so the UI thread can show and speak each one.</summary>
     private sealed class StreamingBackend(string[] pieces, Exception? failAfterPieces = null) : ICompanionChatBackend
     {

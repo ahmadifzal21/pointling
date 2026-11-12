@@ -100,6 +100,8 @@ public partial class App : Application
         ClickyConfigurationStore configurationStore = clickyConfigurationStore;
         typedScreenQuestionRunner.ShouldReadBrowserPage = () => configurationStore.CurrentConfiguration.ReadBrowserPage;
         typedScreenQuestionRunner.ShouldSaveTurns = () => configurationStore.CurrentConfiguration.SaveTurns;
+        typedScreenQuestionRunner.GetWaitingPhraseDelay = () =>
+            configurationStore.CurrentConfiguration.Voice.WaitingPhraseDelaySeconds is > 0 and var seconds ? TimeSpan.FromSeconds(seconds) : null;
         // Background jobs: a finished one is announced (when Clicky isn't talking) and its summary shown on a card.
         ITextToSpeechSpeaker speaker = textToSpeechSpeaker;
         agentJobManager = new Clicky.Windows.Agents.AgentJobManager(() => configurationStore.CurrentConfiguration.Agents,

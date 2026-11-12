@@ -22,6 +22,18 @@ public sealed class ReplyLineSplitterTests
         Assert.Equal(["Click it to open your apps."], splitter.Finish().Select(line => line.Text));
     }
 
+    [Theory]
+    [InlineData("e.g. the U.S. version saves at 10:30 a.m. by default. Then it closes.", "e.g. the U.S. version saves at 10:30 a.m. by default.")]
+    [InlineData("ask Dr. Patel about it. She knows.", "ask Dr. Patel about it.")]
+    [InlineData("it costs $12.99 now. That's less.", "it costs $12.99 now.")]
+    [InlineData("see J. Smith first. Then us.", "see J. Smith first.")]
+    public void AnAbbreviationOrNumber_DoesNotEndTheSentence(string reply, string firstSentence)
+    {
+        ReplyLineSplitter splitter = new();
+
+        Assert.Equal([firstSentence], Feed(splitter, reply));
+    }
+
     [Fact]
     public void Newline_EndsALine_EvenWithoutPunctuation()
     {
