@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading.Channels;
 using Clicky.Windows.Configuration;
 using KokoroSharp;
+using Microsoft.ML.OnnxRuntime;
 using KokoroSharp.Core;
 using KokoroSharp.Processing;
 using NAudio.Wave;
@@ -79,7 +80,9 @@ internal sealed record KokoroInference(Func<int[], float[,,], float[]> Synthesiz
 {
     public static KokoroInference Load(string modelFilePath)
     {
-        KokoroModel kokoroModel = new(modelFilePath);
+        // ORT's default threads (one per physical core, pinned) instead of KokoroSharp's 8 unpinned: 25 % faster first chunks
+        // on the Core Ultra 5 125H (KokoroInferenceBench, 12 Nov: 983 against 1311 ms median at 31 tokens).
+        KokoroModel kokoroModel = new(modelFilePath, new SessionOptions { InterOpNumThreads = 1 });
         return new KokoroInference((tokens, voiceStyle) => kokoroModel.Infer(tokens, voiceStyle), kokoroModel.Dispose);
     }
 }
