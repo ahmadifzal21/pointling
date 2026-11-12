@@ -73,6 +73,9 @@
   <ItemGroup>
     <None Include="$(PkgKokoroSharp)\content\voices\*.npy" Link="voices\%(Filename)%(Extension)" Visible="false"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- The voices above are Apache-2.0 (Kokoro): a copy of the license and the credits travel with every build. -->
+    <None Include="..\..\CREDITS.md;..\..\LICENSE-APACHE;..\..\LICENSE" Visible="false"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
   <!-- Whisper.net looks for its native DLLs only in runtimes\ next to the exe, not in the folder the single-file

@@ -93,6 +93,13 @@ the official [HeyClicky for Mac](https://www.heyclicky.com/for-mac).
 - [windows/PORTING-PLAN.md](windows/PORTING-PLAN.md): how each Mac part maps to its Windows counterpart.
 - [AGENTS.md](AGENTS.md): architecture notes for coding agents (Claude Code, Codex) working on this repo.
 
+## Credits
+
+Clicky's voices come from [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad (Apache-2.0), including
+`af_sol` from [Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) via
+[onnx-community](https://huggingface.co/onnx-community/Kokoro-82M-v1.1-zh-ONNX). [CREDITS.md](CREDITS.md) lists every
+model, voice, dataset and library Clicky uses, with its license.
+
 ## License
 
 MIT, the same as the original. See [LICENSE](LICENSE): the copyright notice for Farza's original work stays with the code
