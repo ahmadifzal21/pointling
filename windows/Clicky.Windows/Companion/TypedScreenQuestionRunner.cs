@@ -239,7 +239,11 @@ internal sealed class TypedScreenQuestionRunner(
         IReadOnlyList<CompanionScreenCapture> screenCaptures = [];
         ReplyPlayback replyPlayback = null!; // Assigned next; PerformReplyCall reads it only once the reply plays.
         replyPlayback = new(textToSpeechSpeaker,
-            onSpeechStarting: () => interactionStateMachine.Apply(CompanionInteractionTrigger.ReplyReady), // Responding while speaking.
+            onSpeechStarting: () =>
+            {
+                TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.SpeechQueued);
+                interactionStateMachine.Apply(CompanionInteractionTrigger.ReplyReady); // Responding while speaking.
+            },
             showText: cursorOverlayManager.ShowResponseText, perform: PerformReplyCall, cancellationToken);
         // A target counts only in the reply's last line: when more lines follow, it was just shown, not a step to wait on.
         replyPlayback.LineAdded += lineCount =>

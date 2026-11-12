@@ -18,6 +18,9 @@ internal enum CompanionTurnEventKind
     /// <summary>Text: the whole reply, [POINT] tags included.</summary>
     ReplyReady,
 
+    /// <summary>The first spoken line was handed to the speaker (on the UI thread, after the reply was parsed).</summary>
+    SpeechQueued,
+
     /// <summary>Text: the spoken line whose audio just started.</summary>
     SpeechStarted,
 
@@ -119,6 +122,7 @@ internal static class CompanionTurnTiming
         [CompanionTurnEventKind.CaptureDone] = "capture",
         [CompanionTurnEventKind.TextDelta] = "first text",
         [CompanionTurnEventKind.ReplyReady] = "answer",
+        [CompanionTurnEventKind.SpeechQueued] = "first line",
         [CompanionTurnEventKind.SpeechStarted] = "first sound",
         [CompanionTurnEventKind.Pointed] = "pointed",
         [CompanionTurnEventKind.Failed] = "failed",

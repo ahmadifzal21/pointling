@@ -159,6 +159,72 @@ public sealed class KokoroInferenceBench
         Console.WriteLine(report);
     }
 
+    /// <summary>
+    /// Kokoro first-sound plan, item 1: the first chunk capped at 30 (today), 20 or 15 tokens. Per cap and line: how the line is
+    /// split, the first chunk's synthesis time (median of 5, the app's thread setting), and a WAV of the whole line as the app
+    /// plays it (chunks back to back, KokoroSharp's pause after punctuation) for a listening check. Opt-in with
+    /// CLICKY_KOKORO_CHUNK_BENCH=1 (about 1 min). Writes bench/results/kokoro-chunks-*.md and .wav.
+    /// </summary>
+    [Fact]
+    public void CompareFirstChunkCaps()
+    {
+        if (Environment.GetEnvironmentVariable("CLICKY_KOKORO_CHUNK_BENCH") is not { Length: > 0 }) return;
+        string[] lines =
+        [
+            "the Windows start button is at the bottom, in the taskbar.",
+            "click the X at the top right corner of the window.",
+            "this is VS Code, with your heyclicky project open."
+        ];
+        KokoroVoice voice = KokoroVoiceManager.GetVoice("af_heart");
+        using KokoroModel model = new(Path.Combine(ModelFileDownload.ModelsFolderPath, "kokoro-v1.0.onnx"), new SessionOptions { InterOpNumThreads = 1 });
+        PauseAfterSegmentStrategy pauses = new();
+        string stamp = $"{DateTime.Now:yyyyMMdd-HHmm}";
+        Directory.CreateDirectory(ResultsFolder);
+        StringBuilder report = new($"# Kokoro first-chunk caps {DateTime.Now:yyyy-MM-dd HH:mm}\n\nPower: {PowerLine()}. First-chunk synth: median of 5 " +
+                                   "after a warm-up, one session with the app's threads. Chunks shown as phonemes; | marks a cut.\n\n");
+        report.AppendLine("| Line | Cap | Chunks (tokens) | First chunk synth ms | Mid-line stall ms | Split | WAV |").AppendLine("|---|---|---|---|---|---|---|");
+        model.Infer(Tokenizer.Tokenize("Warming up the voice.", KokoroLangCodeHelper.GetLangCode(voice)), voice.Features);
+        for (int lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+        {
+            int[] tokens = Tokenizer.Tokenize(lines[lineIndex], KokoroLangCodeHelper.GetLangCode(voice));
+            foreach (int cap in new[] { 30, 20, 15 })
+            {
+                List<int[]> chunks = SegmentationSystem.SplitToSegments(tokens, new DefaultSegmentationConfig { MaxFirstSegmentLength = cap });
+                List<double> firstChunkMs = [];
+                for (int run = 0; run < 5; run++)
+                {
+                    long start = Stopwatch.GetTimestamp();
+                    model.Infer(chunks[0], voice.Features);
+                    firstChunkMs.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                }
+                // Replays the app's timeline: chunk k is ready once chunks 0..k are synthesized one after another; playback starts
+                // when chunk 0 is ready, and if a chunk isn't ready when the audio before it ends, the app plays silence (a stall).
+                List<float> lineSamples = [];
+                double readyAtMs = 0, audioEndMs = double.NaN, stallMs = 0;
+                foreach (int[] chunk in chunks)
+                {
+                    long start = Stopwatch.GetTimestamp();
+                    float[] samples = KokoroPlayback.PostProcessSamples(model.Infer(chunk, voice.Features));
+                    readyAtMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                    int pauseSamples = chunk.Length > 0 && Tokenizer.PunctuationTokens.Contains(chunk[^1])
+                        ? (int)(24000 * pauses[Tokenizer.TokenToChar[chunk[^1]]]) : 0;
+                    if (double.IsNaN(audioEndMs)) audioEndMs = readyAtMs;
+                    else if (readyAtMs > audioEndMs) { stallMs += readyAtMs - audioEndMs; audioEndMs = readyAtMs; }
+                    audioEndMs += (samples.Length + pauseSamples) / 24.0;
+                    lineSamples.AddRange(samples);
+                    lineSamples.AddRange(new float[pauseSamples]);
+                }
+                string wav = $"kokoro-chunks-{stamp}-line{lineIndex + 1}-cap{cap}.wav";
+                SaveWav([.. lineSamples], Path.Combine(ResultsFolder, wav));
+                string split = string.Join(" | ", chunks.Select(chunk => new string(chunk.Select(token => Tokenizer.TokenToChar[token]).ToArray())));
+                report.AppendLine($"| {lineIndex + 1}: {lines[lineIndex]} | {cap} | {string.Join(" + ", chunks.Select(chunk => chunk.Length))} | " +
+                                  $"{firstChunkMs.Order().ElementAt(2):F0} | {stallMs:F0} | {split} | {wav} |");
+            }
+        }
+        File.WriteAllText(Path.Combine(ResultsFolder, $"kokoro-chunks-{stamp}.md"), report.ToString());
+        Console.WriteLine(report);
+    }
+
     /// <summary>Empty when the fp16 file takes the same inputs as the fp32 one (KokoroModel.Infer feeds tokens, style, speed by name).</summary>
     private static string InputSignatureMismatch(string fp32Model, string fp16Model)
     {

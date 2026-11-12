@@ -44,7 +44,7 @@ public sealed class VoiceTurnBench
     ];
 
     private sealed record TurnRow(string Config, int Turn, string Mic, double UiBlockedMs, double ListeningSetMs, double ListeningPaintedMs,
-        double MicRecordingMs, double FirstBufferMs, double HoldSeconds, IReadOnlyDictionary<string, double> FromRelease, string Transcript, string Route, string AnsweredBy, FirstClauseTiming.Result? FirstClause);
+        double MicRecordingMs, double FirstBufferMs, double HoldSeconds, IReadOnlyDictionary<string, double> FromRelease, string Transcript, string Route, string AnsweredBy, FirstClauseTiming.Result? FirstClause, string KokoroFirstSound);
 
     private static int CountKokoroTokens(string text) =>
         KokoroSharp.Processing.Tokenizer.Tokenize(text, KokoroSharp.Core.KokoroLangCodeHelper.GetLangCode(KokoroSharp.KokoroVoiceManager.GetVoice(KokoroLocalSpeaker.DefaultVoiceName))).Length;
@@ -195,7 +195,9 @@ public sealed class VoiceTurnBench
                 lock (textPieces)
                     firstClause = FirstClauseTiming.Analyze([.. textPieces.Select(piece => (piece.Ms - holdSeconds * 1000, piece.Delta))], CountKokoroTokens);
                 rows.Add(new TurnRow(config.Name, turn + 1, isWarm ? "warm" : "cold", uiBlockedMs, listeningSetAt, listeningPaintedAt,
-                    micRecordingAt, firstBufferAt, holdSeconds, fromRelease, transcript, route, answeredBy, firstClause));
+                    micRecordingAt, firstBufferAt, holdSeconds, fromRelease, transcript, route, answeredBy, firstClause,
+                    console.Lines.Skip(linesBefore).Select(line => Regex.Match(line, @"Kokoro first sound after (\d+) ms .*synth (\d+) for (\d+) tokens"))
+                        .FirstOrDefault(match => match.Success) is { } kokoro ? $"{kokoro.Groups[1].Value} ({kokoro.Groups[2].Value} synth, {kokoro.Groups[3].Value} tok)" : "–"));
                 StaTestThread.WaitFor(Task.Delay(TimeSpan.FromSeconds(1))); // Let the pointer settle and hide before the next press.
             }
 
@@ -224,20 +226,23 @@ public sealed class VoiceTurnBench
                 $"{Sec(row.FromRelease, "pointed")} | {Sec(row.FromRelease, "done")} | {row.Transcript} | {row.Route} | {row.AnsweredBy} |");
         }
 
-        report.AppendLine().AppendLine($"## First say line: when it was complete, and when a first clause of it was (step B)").AppendLine();
-        report.AppendLine($"Seconds from release. Clause = first , . ? ! ; : after {FirstClauseTiming.MinClauseTokens} Kokoro tokens, or a cut at the " +
-                          $"last word once {FirstClauseTiming.ForcedCutTokens} tokens arrived; else the whole line. Saved = line − clause.").AppendLine();
-        report.AppendLine("| Config | Turn | Answered by | First text | Clause | Line | Saved | Clause tok | Line tok | Clause | Line |");
-        report.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|");
+        report.AppendLine().AppendLine("## First say line: from arriving to being heard (Kokoro first-sound plan, steps B and 1–2)").AppendLine();
+        report.AppendLine("Seconds from release. Arrived = the line's closing \") reached the backend callback; queued = handed to the speaker on " +
+                          $"the UI thread; Kokoro = its own first-sound ms (synth ms, tokens). Clause saving = how much earlier a first clause " +
+                          $"(≥ {FirstClauseTiming.MinClauseTokens} tokens, forced at {FirstClauseTiming.ForcedCutTokens}) was complete.").AppendLine();
+        report.AppendLine("| Config | Turn | Answered by | First text | Arrived | Queued | First sound | Arrived→queued | Queued→sound | Kokoro ms | Clause saving | Line |");
+        report.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|");
         foreach (TurnRow row in rows)
         {
+            double queued = row.FromRelease.GetValueOrDefault("first line", double.NaN), sound = row.FromRelease.GetValueOrDefault("first sound", double.NaN);
             if (row.FirstClause is not { } clause)
             {
-                report.AppendLine($"| {row.Config} | {row.Turn} | {row.AnsweredBy} | – | – | – | – | – | – | no say line | |");
+                report.AppendLine($"| {row.Config} | {row.Turn} | {row.AnsweredBy} | – | – | {queued:F2} | {sound:F2} | – | {sound - queued:F2} | {row.KokoroFirstSound} | – | no say line |");
                 continue;
             }
-            report.AppendLine($"| {row.Config} | {row.Turn} | {row.AnsweredBy} | {clause.FirstTextMs / 1000:F2} | {clause.ClauseMs / 1000:F2} | " +
-                $"{clause.LineMs / 1000:F2} | {(clause.LineMs - clause.ClauseMs) / 1000:F2} | {clause.ClauseTokens} | {clause.LineTokens} | {clause.Clause} | {clause.Line} |");
+            double arrived = clause.LineMs / 1000;
+            report.AppendLine($"| {row.Config} | {row.Turn} | {row.AnsweredBy} | {clause.FirstTextMs / 1000:F2} | {arrived:F2} | {queued:F2} | {sound:F2} | " +
+                $"{queued - arrived:F2} | {sound - queued:F2} | {row.KokoroFirstSound} | {(clause.LineMs - clause.ClauseMs) / 1000:F2} | {clause.Line} |");
         }
 
         return report.ToString();
