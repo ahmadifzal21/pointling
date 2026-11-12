@@ -136,10 +136,10 @@ public class ScreenQuestionAnswerTests
             StaTestThread.WaitFor(runner.AnswerAsync("where is it", turnId: turnId));
 
             Assert.Equal([CompanionTurnEventKind.TurnStarted, CompanionTurnEventKind.TranscriptReady, CompanionTurnEventKind.CaptureDone,
-                    CompanionTurnEventKind.ReplyReady, CompanionTurnEventKind.SpeechQueued, CompanionTurnEventKind.SpeechStarted, CompanionTurnEventKind.TurnEnded],
+                    CompanionTurnEventKind.ReplyReady, CompanionTurnEventKind.SpeechQueued, CompanionTurnEventKind.SpeechStarted, CompanionTurnEventKind.AnswerHeard, CompanionTurnEventKind.TurnEnded],
                 turnEventLog.ReadTurn(turnId).Select(turnEvent => turnEvent.Kind));
             Assert.Equal("over there. [POINT:none]", turnEventLog.ReadTurn(turnId)[3].Text);
-            Assert.Matches(@"^Turn 1 timing from release: transcript [\d.]+ s, capture [\d.]+ s, answer [\d.]+ s, first line [\d.]+ s, first sound [\d.]+ s, done [\d.]+ s$",
+            Assert.Matches(@"^Turn 1 timing from release: transcript [\d.]+ s, capture [\d.]+ s, answer [\d.]+ s, first line [\d.]+ s, first sound [\d.]+ s, answer heard [\d.]+ s, done [\d.]+ s$",
                 CompanionTurnTiming.Describe(turnEventLog.ReadTurn(turnId)));
         });
 

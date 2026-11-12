@@ -33,13 +33,14 @@ public sealed class VoiceTurnBench
         "Explain what this window is for and how I should use it" // Complex (E12 T12.5): with the claude config it goes to Codex.
     ];
 
-    private sealed record BenchConfig(string Name, ChatBackendKind Kind, ChatBackendKind? Complex);
+    private sealed record BenchConfig(string Name, ChatBackendKind Kind, ChatBackendKind? Complex, bool SaysFillers = true);
 
     private static readonly BenchConfig[] AllConfigs =
     [
         // App defaults: Answer = Claude (Sonnet, low effort, one session kept across turns), complex questions to Codex
         // (gpt-6-luna, low; both prestarted at the press). "codex" answers everything with Codex, so it routes nothing.
         new("claude", ChatBackendKind.ClaudeCodeCli, ChatBackendKind.CodexCli),
+        new("claude-no-filler", ChatBackendKind.ClaudeCodeCli, ChatBackendKind.CodexCli, SaysFillers: false), // To compare.
         new("codex", ChatBackendKind.CodexCli, null)
     ];
 
@@ -107,7 +108,7 @@ public sealed class VoiceTurnBench
         using DisplayMonitorCatalog displayMonitorCatalog = new();
         using CursorOverlayManager cursorOverlayManager = new(displayMonitorCatalog, isCursorAlwaysVisible: false);
         using ISpeechToTextTranscriber transcriber = SpeechToTextTranscriberFactory.Create(voiceSettings);
-        using KokoroLocalSpeaker speaker = new();
+        using KokoroLocalSpeaker speaker = new() { PrerenderedLines = SpokenFillers.Phrases }; // As App builds it.
         transcriber.Prepare(voiceSettings);
         speaker.Prepare(voiceSettings);
         WaitForLine(console, line => line.Contains("Foundry Local") && line.Contains("loaded and warmed up"), TimeSpan.FromMinutes(5));
@@ -141,7 +142,7 @@ public sealed class VoiceTurnBench
                  new TextPieceRecordingBackend(new CodexCliChatBackend(() => new CodexCliBackendSettings()), RecordTextPiece)],
                 RoutingEmbeddingClassifier.GetOrStartLoading); // As CreateRouter wires it.
             TypedScreenQuestionRunner runner = new(cursorOverlayManager, displayMonitorCatalog, router, new CompanionConversationHistory(),
-                stateMachine, speaker);
+                stateMachine, speaker) { SaysFillers = config.SaysFillers };
             using MicrophoneRecorder recorder = new(() => new SpeechInjectingWaveIn(speechSource), MicrophoneRecorder.GetDefaultInputDeviceCount)
             {
                 KeepOpenAfterRecording = TimeSpan.FromMinutes(2) // The app's default warm window.
@@ -230,19 +231,21 @@ public sealed class VoiceTurnBench
         report.AppendLine("Seconds from release. Arrived = the line's closing \") reached the backend callback; queued = handed to the speaker on " +
                           $"the UI thread; Kokoro = its own first-sound ms (synth ms, tokens). Clause saving = how much earlier a first clause " +
                           $"(≥ {FirstClauseTiming.MinClauseTokens} tokens, forced at {FirstClauseTiming.ForcedCutTokens}) was complete.").AppendLine();
-        report.AppendLine("| Config | Turn | Answered by | First text | Arrived | Queued | First sound | Arrived→queued | Queued→sound | Kokoro ms | Clause saving | Line |");
-        report.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|");
+        report.AppendLine("| Config | Turn | Answered by | First text | Arrived | Queued | Filler | First sound | Answer heard | Arrived→heard | Kokoro ms | Clause saving | Line |");
+        report.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
         foreach (TurnRow row in rows)
         {
             double queued = row.FromRelease.GetValueOrDefault("first line", double.NaN), sound = row.FromRelease.GetValueOrDefault("first sound", double.NaN);
+            double filler = row.FromRelease.GetValueOrDefault("filler", double.NaN), heard = row.FromRelease.GetValueOrDefault("answer heard", sound);
+            string fillerText = double.IsNaN(filler) ? "–" : $"{filler:F2}";
             if (row.FirstClause is not { } clause)
             {
-                report.AppendLine($"| {row.Config} | {row.Turn} | {row.AnsweredBy} | – | – | {queued:F2} | {sound:F2} | – | {sound - queued:F2} | {row.KokoroFirstSound} | – | no say line |");
+                report.AppendLine($"| {row.Config} | {row.Turn} | {row.AnsweredBy} | – | – | {queued:F2} | {fillerText} | {sound:F2} | {heard:F2} | – | {row.KokoroFirstSound} | – | no say line |");
                 continue;
             }
             double arrived = clause.LineMs / 1000;
-            report.AppendLine($"| {row.Config} | {row.Turn} | {row.AnsweredBy} | {clause.FirstTextMs / 1000:F2} | {arrived:F2} | {queued:F2} | {sound:F2} | " +
-                $"{queued - arrived:F2} | {sound - queued:F2} | {row.KokoroFirstSound} | {(clause.LineMs - clause.ClauseMs) / 1000:F2} | {clause.Line} |");
+            report.AppendLine($"| {row.Config} | {row.Turn} | {row.AnsweredBy} | {clause.FirstTextMs / 1000:F2} | {arrived:F2} | {queued:F2} | " +
+                $"{fillerText} | {sound:F2} | {heard:F2} | {heard - arrived:F2} | {row.KokoroFirstSound} | {(clause.LineMs - clause.ClauseMs) / 1000:F2} | {clause.Line} |");
         }
 
         return report.ToString();

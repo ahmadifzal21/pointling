@@ -109,8 +109,11 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
     /// </summary>
     private static readonly DefaultSegmentationConfig QuickFirstSoundSegmentation = new() { MaxFirstSegmentLength = 30 };
 
-    /// <summary>KokoroSharp's natural pauses after a chunk ending in punctuation (0.5 s after a period, 0.1 s after a comma).</summary>
-    private static readonly PauseAfterSegmentStrategy PauseAfterPunctuation = new();
+    /// <summary>
+    /// Silence after a chunk ending in punctuation: "relaxed" pacing, picked by ear on 12 Nov over KokoroSharp's 0.1 s / 0.5 s
+    /// (kokoro-pacing-*.wav). A comma gets a short breath; a sentence end (. ! ? ; : and the rest) a longer one.
+    /// </summary>
+    private static TimeSpan PauseAfterPunctuation(char punctuation) => TimeSpan.FromSeconds(punctuation == ',' ? 0.25 : 0.65);
 
     /// <summary>
     /// Played after the last chunk. The speech counts as finished once the queued audio has been handed to the sound card,
@@ -130,6 +133,17 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
     private readonly SemaphoreSlim inferenceLock = new(1, 1);
     private KokoroInference? loadedKokoroInference;
     private KokoroVoice? selectedKokoroVoice;
+
+    /// <summary>
+    /// Lines rendered once after loading (the spoken fillers), so saying one starts at once instead of after ~0.6 s of synthesis.
+    /// shortcut: rendered for the voice selected at load; after a voice change they're synthesized live until Clicky restarts.
+    /// </summary>
+    public IReadOnlyList<string> PrerenderedLines { get; init; } = [];
+
+    private (KokoroVoice Voice, IReadOnlyDictionary<string, float[]> Samples)? prerendered;
+
+    /// <summary>The gap after a pre-rendered line (a filler) before the answer, from the same "relaxed" pick.</summary>
+    private static readonly TimeSpan PauseAfterPrerenderedLine = TimeSpan.FromMilliseconds(500);
     private bool isModelLoadStarted;
 
     /// <summary>Completed by <see cref="Prepare"/> (a config save) to cut short the wait before the next load attempt.</summary>
@@ -254,6 +268,7 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
         long queuedByteCount = 0;
         Queue<(long StartByte, Action OnStarted)> pendingLineStarts = new();
         bool hasStartedPlaying = false;
+        bool hasSynthesizedALine = false;
         SpokenLine? lineInProgress = null;
         using CancellationTokenSource stopWatchingLineStarts = CancellationTokenSource.CreateLinkedTokenSource(speechCancellationToken);
         Task watchingLineStarts = Task.CompletedTask;
@@ -301,6 +316,22 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
             double firstLineMs = double.NaN, segmentMs = 0, synthMs = 0, outputWaitMs = 0;
             using CancellationTokenRegistration stopPlaybackOnCancel = speechCancellationToken.Register(() => output?.Stop(queuedSpeechAudio));
 
+            async Task StartPlayingAsync(string firstAudioSource)
+            {
+                double outputWaitStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
+                output = await openingOutput.WaitAsync(speechCancellationToken);
+                outputWaitMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - outputWaitStartMs;
+                double playStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
+                hasStartedPlaying = true;
+                output.Play(queuedSpeechAudio);
+                double firstSoundMs = firstSoundStopwatch.Elapsed.TotalMilliseconds; // Before the first line's marks run.
+                SoundStarted?.Invoke();
+                RunLineStartsThatHavePlayed();
+                watchingLineStarts = WatchLineStartsAsync(stopWatchingLineStarts.Token);
+                Console.WriteLine($"Kokoro first sound after {firstSoundMs:F0} ms (first line {firstLineMs:F0}, {firstAudioSource}, " +
+                    $"output wait {outputWaitMs:F0}, play {firstSoundMs - playStartMs:F0})");
+            }
+
             await foreach (SpokenLine spokenLine in spokenLines.ReadAllAsync(speechCancellationToken))
             {
                 lineInProgress = spokenLine;
@@ -317,11 +348,23 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
                     continue;
                 }
 
-                // Only the very first chunk is kept short; later lines are synthesized while earlier ones are still being heard.
+                if (prerendered is { } cache && cache.Voice == kokoroVoice && cache.Samples.TryGetValue(spokenLine.Text, out float[]? prerenderedSamples))
+                {
+                    QueueAudio(prerenderedSamples);
+                    QueueSilence(PauseAfterPrerenderedLine);
+                    if (!hasStartedPlaying) await StartPlayingAsync("pre-rendered");
+                    lineInProgress = null;
+                    continue;
+                }
+
+                // The first synthesized chunk is kept short (it's what the user waits for, even after a filler); later lines are
+                // synthesized while earlier ones are still being heard.
                 double segmentStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
+                bool isFirstSynthesizedLine = !hasSynthesizedALine;
+                hasSynthesizedALine = true;
                 List<int[]> tokenChunks = await RunExclusiveInferenceAsync(() => SegmentationSystem.SplitToSegments(
                     Tokenizer.Tokenize(spokenLine.Text.Trim(), KokoroLangCodeHelper.GetLangCode(kokoroVoice)),
-                    hasStartedPlaying ? new DefaultSegmentationConfig() : QuickFirstSoundSegmentation), speechCancellationToken);
+                    isFirstSynthesizedLine ? QuickFirstSoundSegmentation : new DefaultSegmentationConfig()), speechCancellationToken);
                 if (!hasStartedPlaying) segmentMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - segmentStartMs;
                 foreach (int[] tokenChunk in tokenChunks)
                 {
@@ -333,25 +376,13 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
                     QueueAudio(chunkSamples);
                     if (tokenChunk.Length > 0 && Tokenizer.PunctuationTokens.Contains(tokenChunk[^1]))
                     {
-                        QueueSilence(TimeSpan.FromSeconds(PauseAfterPunctuation[Tokenizer.TokenToChar[tokenChunk[^1]]]));
+                        QueueSilence(PauseAfterPunctuation(Tokenizer.TokenToChar[tokenChunk[^1]]));
                     }
 
                     if (!hasStartedPlaying)
                     {
                         synthMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - synthStartMs;
-                        double outputWaitStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
-                        output = await openingOutput.WaitAsync(speechCancellationToken);
-                        outputWaitMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - outputWaitStartMs;
-                        double playStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
-                        hasStartedPlaying = true;
-                        output.Play(queuedSpeechAudio);
-                        double firstSoundMs = firstSoundStopwatch.Elapsed.TotalMilliseconds; // Before the first line's marks run.
-                        SoundStarted?.Invoke();
-                        RunLineStartsThatHavePlayed();
-                        watchingLineStarts = WatchLineStartsAsync(stopWatchingLineStarts.Token);
-                        Console.WriteLine($"Kokoro first sound after {firstSoundMs:F0} ms (first line {firstLineMs:F0}, " +
-                            $"tokenize {segmentMs:F0}, synth {synthMs:F0} for {tokenChunk.Length} tokens, output wait {outputWaitMs:F0}, " +
-                            $"play {firstSoundMs - playStartMs:F0})");
+                        await StartPlayingAsync($"tokenize {segmentMs:F0}, synth {synthMs:F0} for {tokenChunk.Length} tokens");
                     }
                 }
                 lineInProgress = null;
@@ -478,6 +509,16 @@ internal sealed class KokoroLocalSpeaker : ITextToSpeechSpeaker
             loadedKokoroInference = kokoroInference;
             _ = audioOutput.GetOrOpenAsync(); // Open the sound device now too, so the first reply doesn't wait for it.
             Console.WriteLine($"Kokoro loaded and warmed up in {loadStopwatch.ElapsedMilliseconds} ms from {modelFilePath}");
+            if (selectedKokoroVoice is { } prerenderVoice && PrerenderedLines.Count > 0)
+            {
+                Stopwatch prerenderStopwatch = Stopwatch.StartNew();
+                Dictionary<string, float[]> samples = [];
+                foreach (string line in PrerenderedLines) // One lock each, so a reply asked meanwhile waits for one line at most.
+                    samples[line] = await RunExclusiveInferenceAsync(() => KokoroPlayback.PostProcessSamples(warmUpInference.Synthesize(
+                        Tokenizer.Tokenize(line, KokoroLangCodeHelper.GetLangCode(prerenderVoice)), prerenderVoice.Features)), cancellationToken);
+                prerendered = (prerenderVoice, samples);
+                Console.WriteLine($"Kokoro pre-rendered {samples.Count} lines in {prerenderStopwatch.ElapsedMilliseconds} ms");
+            }
             if (selectedKokoroVoice is not null)
             {
                 ReportStatus("Voice model ready.");

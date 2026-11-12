@@ -18,11 +18,17 @@ internal enum CompanionTurnEventKind
     /// <summary>Text: the whole reply, [POINT] tags included.</summary>
     ReplyReady,
 
+    /// <summary>Text: the filler said because the answer was slow (<see cref="SpokenFillers"/>).</summary>
+    FillerQueued,
+
     /// <summary>The first spoken line was handed to the speaker (on the UI thread, after the reply was parsed).</summary>
     SpeechQueued,
 
-    /// <summary>Text: the spoken line whose audio just started.</summary>
+    /// <summary>The speaker's first audio: the filler's when one was said, else the answer's.</summary>
     SpeechStarted,
+
+    /// <summary>The answer's own first line started playing (after the filler, if any).</summary>
+    AnswerHeard,
 
     /// <summary>Text: the label of what the cursor flew to.</summary>
     Pointed,
@@ -51,6 +57,12 @@ internal sealed class CompanionTurnEventLog
     private readonly List<CompanionTurnEvent> events = [];
     private readonly List<ChannelWriter<CompanionTurnEvent>> liveReaders = [];
     private readonly Stopwatch clock = Stopwatch.StartNew();
+
+    /// <summary>How long ago turn <paramref name="turnId"/> started (its key release, for a voice turn); zero if it's gone.</summary>
+    public TimeSpan SinceTurnStarted(int turnId) =>
+        ReadTurn(turnId).FirstOrDefault(turnEvent => turnEvent.Kind == CompanionTurnEventKind.TurnStarted) is { } started
+            ? clock.Elapsed - started.Elapsed
+            : TimeSpan.Zero;
     private long lastSequence;
     private int lastTurnId;
 
@@ -122,8 +134,10 @@ internal static class CompanionTurnTiming
         [CompanionTurnEventKind.CaptureDone] = "capture",
         [CompanionTurnEventKind.TextDelta] = "first text",
         [CompanionTurnEventKind.ReplyReady] = "answer",
+        [CompanionTurnEventKind.FillerQueued] = "filler",
         [CompanionTurnEventKind.SpeechQueued] = "first line",
         [CompanionTurnEventKind.SpeechStarted] = "first sound",
+        [CompanionTurnEventKind.AnswerHeard] = "answer heard",
         [CompanionTurnEventKind.Pointed] = "pointed",
         [CompanionTurnEventKind.Failed] = "failed",
         [CompanionTurnEventKind.Cancelled] = "cancelled",

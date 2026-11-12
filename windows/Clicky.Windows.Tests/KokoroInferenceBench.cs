@@ -225,6 +225,45 @@ public sealed class KokoroInferenceBench
         Console.WriteLine(report);
     }
 
+    /// <summary>
+    /// Pacing listening check: one voice turn (a filler, then a two-line answer) chunked as the app chunks it, at three pause
+    /// levels (seconds after the filler / a comma / a sentence end). Opt-in with CLICKY_KOKORO_PACING_BENCH=1 (under a minute).
+    /// Writes bench/results/kokoro-pacing-*.wav.
+    /// </summary>
+    [Fact]
+    public void RenderPacingSamples()
+    {
+        if (Environment.GetEnvironmentVariable("CLICKY_KOKORO_PACING_BENCH") is not { Length: > 0 }) return;
+        (string Name, double AfterFiller, double Comma, double SentenceEnd)[] levels =
+            [("today", 0.2, 0.1, 0.5), ("relaxed", 0.5, 0.25, 0.65), ("very-relaxed", 0.7, 0.35, 0.8)];
+        string[] answerLines = ["on your taskbar, the start button is the Windows logo.", "click it, and the start menu opens."];
+        KokoroVoice voice = KokoroVoiceManager.GetVoice("af_heart");
+        string langCode = KokoroLangCodeHelper.GetLangCode(voice);
+        using KokoroModel model = new(Path.Combine(ModelFileDownload.ModelsFolderPath, "kokoro-v1.0.onnx"), new SessionOptions { InterOpNumThreads = 1 });
+        float[] Render(int[] tokens) => KokoroPlayback.PostProcessSamples(model.Infer(tokens, voice.Features));
+        float[] filler = Render(Tokenizer.Tokenize("mm, let me look.", langCode));
+        // The app's chunks: the first answer line with the quick 30-token cap, the next with KokoroSharp's default.
+        List<int[]> chunks = [.. SegmentationSystem.SplitToSegments(Tokenizer.Tokenize(answerLines[0], langCode), new DefaultSegmentationConfig { MaxFirstSegmentLength = 30 }),
+                              .. SegmentationSystem.SplitToSegments(Tokenizer.Tokenize(answerLines[1], langCode), new DefaultSegmentationConfig())];
+        List<(float[] Samples, char? EndsWith)> renderedChunks = [.. chunks.Select(chunk => (Render(chunk),
+            chunk.Length > 0 && Tokenizer.PunctuationTokens.Contains(chunk[^1]) ? Tokenizer.TokenToChar[chunk[^1]] : (char?)null))];
+        Directory.CreateDirectory(ResultsFolder);
+        string stamp = $"{DateTime.Now:yyyyMMdd-HHmm}";
+        foreach ((string name, double afterFiller, double comma, double sentenceEnd) in levels)
+        {
+            List<float> turn = [.. filler, .. new float[(int)(24000 * afterFiller)]];
+            foreach ((float[] samples, char? endsWith) in renderedChunks)
+            {
+                turn.AddRange(samples);
+                double pause = endsWith switch { ',' => comma, null => 0, _ => sentenceEnd };
+                turn.AddRange(new float[(int)(24000 * pause)]);
+            }
+            SaveWav([.. turn], Path.Combine(ResultsFolder, $"kokoro-pacing-{stamp}-{name}.wav"));
+        }
+        Console.WriteLine($"Pacing samples: kokoro-pacing-{stamp}-*.wav; chunks: " +
+                          string.Join(" | ", chunks.Select(chunk => new string(chunk.Select(token => Tokenizer.TokenToChar[token]).ToArray()))));
+    }
+
     /// <summary>Empty when the fp16 file takes the same inputs as the fp32 one (KokoroModel.Infer feeds tokens, style, speed by name).</summary>
     private static string InputSignatureMismatch(string fp32Model, string fp16Model)
     {

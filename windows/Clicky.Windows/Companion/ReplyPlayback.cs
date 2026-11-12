@@ -54,6 +54,11 @@ internal sealed class ReplyPlayback(
     public event Action<int>? LineAdded;
     public bool HasStartedSpeaking { get; private set; }
 
+    /// <summary>The reply's first line started playing (after a filler, if one was said). Raised once, off the UI thread.</summary>
+    public event Action? FirstLineStarted;
+
+    private bool isSpeakerStarted;
+
     /// <summary>Finishes when everything queued has been said (or the speech was stopped).</summary>
     public Task Speech { get; private set; } = Task.CompletedTask;
 
@@ -178,14 +183,36 @@ internal sealed class ReplyPlayback(
         {
             HasStartedSpeaking = true;
             onSpeechStarting();
-            Speech = textToSpeechSpeaker.SpeakLinesAsync(spokenLines.Reader, cancellationToken);
         }
+        StartSpeakerOnce();
         spokenLines.Writer.TryWrite(new SpokenLine(text, onStarted));
+    }
+
+    /// <summary>
+    /// Says a filler (<see cref="SpokenFillers"/>) ahead of the reply, while it is still being written. It goes into the same
+    /// queue, so the reply plays after it instead of cutting it off. Not shown, not in history, owns no marks. Does nothing
+    /// once the reply has started speaking, after the turn ended, or without a speaker.
+    /// </summary>
+    /// <returns>Whether the filler was queued.</returns>
+    public bool SayFiller(string text)
+    {
+        if (textToSpeechSpeaker is null || HasStartedSpeaking || cancellationToken.IsCancellationRequested ||
+            spokenLines.Reader.Completion.IsCompleted) return false;
+        StartSpeakerOnce();
+        return spokenLines.Writer.TryWrite(new SpokenLine(text));
+    }
+
+    private void StartSpeakerOnce()
+    {
+        if (isSpeakerStarted) return;
+        isSpeakerStarted = true;
+        Speech = textToSpeechSpeaker!.SpeakLinesAsync(spokenLines.Reader, cancellationToken);
     }
 
     /// <summary>The line has started playing: its calls go out now, spread over most of its length.</summary>
     private void Release(LineGroup line)
     {
+        if (line.Index == 0 && !line.HasStarted) FirstLineStarted?.Invoke();
         line.HasStarted = true;
         List<ProgramCall> calls = [.. line.PendingCalls];
         line.PendingCalls.Clear();

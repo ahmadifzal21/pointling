@@ -354,9 +354,29 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         Assert.False(kokoroLocalSpeaker.IsSpeaking);
     }
 
+    [Fact]
+    public async Task APrerenderedLine_PlaysWithoutSynthesis_AndTheNextLineStillStartsWithAShortChunk()
+    {
+        FakeKokoroModel fakeKokoroModel = new();
+        (KokoroLocalSpeaker kokoroLocalSpeaker, _) = await CreateReadySpeakerAsync(fakeKokoroModel, prerenderedLines: ["mm, let me look."]);
+        int callsAfterLoad = fakeKokoroModel.SynthesizeCallCount; // Warm-up plus the pre-rendered line.
+        System.Threading.Channels.Channel<SpokenLine> spokenLines = System.Threading.Channels.Channel.CreateUnbounded<SpokenLine>();
+        TaskCompletionSource answerStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        spokenLines.Writer.TryWrite(new SpokenLine("mm, let me look."));
+        spokenLines.Writer.TryWrite(new SpokenLine("the Windows start button is at the bottom, in the taskbar.", answerStarted.SetResult));
+        spokenLines.Writer.TryComplete();
+        await kokoroLocalSpeaker.SpeakLinesAsync(spokenLines.Reader, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(2, callsAfterLoad);
+        Assert.True(answerStarted.Task.IsCompleted);
+        // The answer line is 55 tokens: the quick first-chunk cap (30) splits it in two even though the filler played first.
+        Assert.Equal(callsAfterLoad + 2, fakeKokoroModel.SynthesizeCallCount);
+    }
+
     /// <summary>A speaker whose (fake) model has loaded and warmed up; <paramref name="createdPlayers"/> collects its sound outputs.</summary>
     private static async Task<(KokoroLocalSpeaker Speaker, RecordingFallbackSpeaker Fallback)> CreateReadySpeakerAsync(
-        FakeKokoroModel fakeKokoroModel, List<FakeWavePlayer>? createdPlayers = null)
+        FakeKokoroModel fakeKokoroModel, List<FakeWavePlayer>? createdPlayers = null, IReadOnlyList<string>? prerenderedLines = null)
     {
         RecordingFallbackSpeaker fallbackSpeaker = new();
         KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _) => Task.FromResult("fake-model.onnx"), fakeKokoroModel.Load, () =>
@@ -364,7 +384,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
             FakeWavePlayer fakeWavePlayer = new();
             lock (createdPlayers ?? []) createdPlayers?.Add(fakeWavePlayer);
             return fakeWavePlayer;
-        }, fallbackSpeaker);
+        }, fallbackSpeaker) { PrerenderedLines = prerenderedLines ?? [] };
         TaskCompletionSource modelReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
         kokoroLocalSpeaker.StatusChanged += status => { if (status == "Voice model ready.") modelReady.TrySetResult(); };
         kokoroLocalSpeaker.Prepare(new VoiceSettings());

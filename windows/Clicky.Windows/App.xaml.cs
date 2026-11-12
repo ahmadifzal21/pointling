@@ -71,7 +71,7 @@ public partial class App : Application
         speechToTextTranscriber = SpeechToTextTranscriberFactory.Create(clickyConfigurationStore.CurrentConfiguration.Voice);
         speechToTextTranscriber.StatusChanged += status => Dispatcher.BeginInvoke(() => companionPanelWindow.SetVoiceNote(status));
         speechToTextTranscriber.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
-        textToSpeechSpeaker = new KokoroLocalSpeaker();
+        textToSpeechSpeaker = new KokoroLocalSpeaker { PrerenderedLines = SpokenFillers.Phrases };
         textToSpeechSpeaker.StatusChanged += status => Dispatcher.BeginInvoke(() => companionPanelWindow.SetVoiceNote(status));
         textToSpeechSpeaker.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
         microphoneRecorder = new MicrophoneRecorder { KeepOpenAfterRecording = GetMicrophoneKeepOpenTime(clickyConfigurationStore.CurrentConfiguration.Voice) };

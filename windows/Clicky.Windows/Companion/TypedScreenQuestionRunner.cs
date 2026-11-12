@@ -57,6 +57,9 @@ internal sealed class TypedScreenQuestionRunner(
     /// <summary>Whether to keep each turn on disk for the bench (config saveTurns, E11 T11.28).</summary>
     public Func<bool> ShouldSaveTurns { get; set; } = () => false;
 
+    /// <summary>Whether a slow voice answer gets a spoken filler (<see cref="SpokenFillers"/>); the voice bench turns it off to compare.</summary>
+    public bool SaysFillers { get; init; } = true;
+
     /// <summary>Whether to read the page when a browser is in front (config readBrowserPage).</summary>
     public Func<bool> ShouldReadBrowserPage { get; set; } = () => true;
 
@@ -251,6 +254,28 @@ internal sealed class TypedScreenQuestionRunner(
             if (armedATargetThisTurn && armedTargetLine < lineCount - 1 && Walkthrough?.HasTarget == true)
                 Walkthrough.DisarmTarget("more lines follow it");
         };
+        replyPlayback.FirstLineStarted += () => TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.AnswerHeard);
+        if (SaysFillers && isVoice && !trigger.IsWalkthrough) _ = SayFillerIfStillSilentAsync();
+
+        // A voice question still silent SpokenFillers.Delay after the key release gets a "let me look". Runs on the UI
+        // thread like ReplyPlayback.
+        async Task SayFillerIfStillSilentAsync()
+        {
+            try
+            {
+                TimeSpan remaining = SpokenFillers.Delay - TurnEventLog.SinceTurnStarted(thisTurnId);
+                if (remaining > TimeSpan.Zero) await Task.Delay(remaining, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            // Not when the answer has started arriving: its first line is then about 0.5 s away, and a ~1 s filler would delay
+            // it (12 Nov bench: Claude's answer heard 3.45 s after release with the filler, 2.73 s without).
+            if (!replyPlayback.HasReceivedText && !replyPlayback.HasStartedSpeaking && SpokenFillers.Next() is var filler &&
+                replyPlayback.SayFiller(filler))
+                TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.FillerQueued, filler);
+        }
 
         void PerformReplyCall(ProgramCall call, int lineIndex)
         {
