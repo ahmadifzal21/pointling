@@ -21,6 +21,52 @@ public sealed class DictationNotepadWindowTests
         notepad.Close();
     });
 
+    [Fact]
+    public void Esc_CancelsWhileTheNotepadIsOpen_AndIsReleasedWhenItCloses() => StaTestThread.Run(() =>
+    {
+        DictationNotepadWindow notepad = new(IntPtr.Zero);
+        int cancelCount = 0;
+        notepad.CancelRequested += () => cancelCount++;
+        notepad.Open();
+        Assert.True(notepad.IsEscapeRegistered, "Esc is held elsewhere (is a Clicky panel open?)");
+
+        SendEscape();
+        PumpUntil(() => cancelCount > 0, TimeSpan.FromSeconds(3));
+        Assert.Equal(1, cancelCount);
+
+        notepad.FadeOutAndClose();
+        Assert.False(notepad.IsEscapeRegistered); // Other apps get Esc back at once, not after the fade.
+    });
+
+    private static void SendEscape()
+    {
+        EscapeInput[] inputs = [new() { Type = 1, VirtualKey = 0x1B }, new() { Type = 1, VirtualKey = 0x1B, Flags = 2 }];
+        Assert.Equal(2u, SendInput(2, inputs, System.Runtime.InteropServices.Marshal.SizeOf<EscapeInput>()));
+    }
+
+    private static void PumpUntil(Func<bool> condition, TimeSpan timeout)
+    {
+        System.Diagnostics.Stopwatch stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition() && stopwatch.Elapsed < timeout)
+        {
+            System.Windows.Threading.DispatcherFrame frame = new();
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => frame.Continue = false);
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            Thread.Sleep(10);
+        }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit, Size = 40)]
+    private struct EscapeInput
+    {
+        [System.Runtime.InteropServices.FieldOffset(0)] public uint Type;
+        [System.Runtime.InteropServices.FieldOffset(8)] public ushort VirtualKey;
+        [System.Runtime.InteropServices.FieldOffset(12)] public uint Flags;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint SendInput(uint count, EscapeInput[] inputs, int size);
+
     /// <summary>
     /// Opt-in: renders the notepad with sample text to a PNG so its look can be checked by eye. Run with
     /// <c>$env:CLICKY_NOTEPAD_SNAPSHOT="out.png"; dotnet test --filter DictationNotepadWindowTests</c>.

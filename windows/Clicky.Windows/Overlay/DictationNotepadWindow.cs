@@ -120,6 +120,7 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
     {
         if (isClosing) return;
         isClosing = true;
+        ReleaseEscape();
         DoubleAnimation fade = new(card.Opacity, 0, TimeSpan.FromMilliseconds(220));
         fade.Completed += (_, _) => Close();
         card.BeginAnimation(OpacityProperty, fade);
@@ -268,7 +269,47 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
         IntPtr handle = new WindowInteropHelper(this).Handle;
         SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
         SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE);
+        // Esc cancels while the notepad is open, like the companion panel. A hotkey because the notepad never has focus; it
+        // also keeps that Esc from reaching the app being dictated into. It fails if the panel holds Esc: the X still works.
+        HwndSource.FromHwnd(handle).AddHook(HandleWindowMessage);
+        isEscapeRegistered = RegisterHotKey(handle, EscapeHotKeyId, MOD_NOREPEAT, VK_ESCAPE);
     }
+
+    private bool isEscapeRegistered;
+
+    /// <summary>Whether Esc is this notepad's now (tests send it only then, so no other app gets the keypress).</summary>
+    internal bool IsEscapeRegistered => isEscapeRegistered;
+
+    private IntPtr HandleWindowMessage(IntPtr windowHandle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message == WM_HOTKEY && wParam.ToInt32() == EscapeHotKeyId)
+        {
+            CancelRequested?.Invoke();
+            handled = true;
+        }
+        return IntPtr.Zero;
+    }
+
+    /// <summary>Gives Esc back to other apps (when the notepad starts to close, not after the fade).</summary>
+    private void ReleaseEscape()
+    {
+        if (!isEscapeRegistered) return;
+        isEscapeRegistered = false;
+        UnregisterHotKey(new WindowInteropHelper(this).Handle, EscapeHotKeyId);
+    }
+
+    protected override void OnClosed(EventArgs eventArgs)
+    {
+        ReleaseEscape();
+        base.OnClosed(eventArgs);
+    }
+
+    private const int EscapeHotKeyId = 0xD1C7;
+    private const int WM_HOTKEY = 0x0312;
+    private const uint MOD_NOREPEAT = 0x4000;
+    private const uint VK_ESCAPE = 0x1B;
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr windowHandle, int hotKeyId, uint modifiers, uint virtualKey);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr windowHandle, int hotKeyId);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect { public int Left, Top, Right, Bottom; }

@@ -91,7 +91,7 @@ Under `voice`:
 
 Press **ctrl+alt+space** (or ask Clicky to "take a note") and a notepad opens and listens. Your words appear as you speak,
 "um"s and stutters are removed at once, and a small local model corrects each phrase after you pause. Press the shortcut
-again and the note is typed into the app you were in. The notepad's X cancels. Everything runs on your PC, and the note
+again and the note is typed into the app in front. Esc (or the notepad's X) cancels. Everything runs on your PC, and the note
 stays out of Windows clipboard history.
 
 Under `dictation` in `clicky.config.json`:
