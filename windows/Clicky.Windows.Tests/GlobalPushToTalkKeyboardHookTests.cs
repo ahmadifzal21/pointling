@@ -111,6 +111,42 @@ public sealed class GlobalPushToTalkKeyboardHookTests
             observedTransitions.ToArray());
     }
 
+    [Fact]
+    public void DictationShortcut_IsReported_AndItsTriggerKeyIsSwallowed()
+    {
+        const ushort VK_LCONTROL = 0xA2;
+        // Hooks installed later run first, so this earlier one only sees keys the dictation hook passed on.
+        ConcurrentQueue<LowLevelKeyboardEvent> keysPassedOn = new();
+        using GlobalPushToTalkKeyboardHook observer = new(PushToTalkShortcut.Default);
+        observer.KeyboardEventObserved += keysPassedOn.Enqueue;
+        Assert.True(observer.Start());
+
+        ConcurrentQueue<PushToTalkShortcutTransition> dictationTransitions = new();
+        ConcurrentQueue<PushToTalkShortcutTransition> pushToTalkTransitions = new();
+        using GlobalPushToTalkKeyboardHook keyboardHook = new(PushToTalkShortcut.Default);
+        keyboardHook.ChangeDictationShortcut(new PushToTalkShortcut(PushToTalkModifierKeys.Control, VK_F24));
+        keyboardHook.DictationShortcutTransitioned += dictationTransitions.Enqueue;
+        keyboardHook.ShortcutTransitioned += pushToTalkTransitions.Enqueue;
+        Assert.True(keyboardHook.Start());
+        try
+        {
+            SendKey(VK_LCONTROL, isKeyUp: false);
+            SendKey(VK_F24, isKeyUp: false);
+            SendKey(VK_F24, isKeyUp: true);
+        }
+        finally
+        {
+            SendKey(VK_LCONTROL, isKeyUp: true);
+        }
+
+        Assert.True(SpinWait.SpinUntil(() => dictationTransitions.Count >= 2 && keysPassedOn.Count(e => e.VirtualKeyCode == VK_LCONTROL) >= 2, TimeSpan.FromSeconds(5)));
+        Assert.Equal(new[] { PushToTalkShortcutTransition.Pressed, PushToTalkShortcutTransition.Released }, dictationTransitions.ToArray());
+        Assert.DoesNotContain(keysPassedOn, e => e.VirtualKeyCode == VK_F24); // Swallowed: the app in front never sees it.
+        Assert.Empty(pushToTalkTransitions); // ctrl alone isn't push-to-talk's ctrl+alt.
+
+        Assert.Throws<ArgumentException>(() => keyboardHook.ChangeDictationShortcut(PushToTalkShortcut.Default)); // Nothing to swallow.
+    }
+
     private static void SendKey(ushort virtualKey, bool isKeyUp)
     {
         KeyboardInput[] inputs = [new KeyboardInput { Type = 1, VirtualKey = virtualKey, Flags = isKeyUp ? 2u : 0u }];

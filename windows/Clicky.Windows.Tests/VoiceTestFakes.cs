@@ -65,6 +65,10 @@ internal sealed class FakeLiveTranscription(Func<Task<string>> finish) : ILiveTr
     public bool IsFinished { get; private set; }
     public bool IsDisposed { get; private set; }
     public void Append(float[] samples) => Interlocked.Add(ref appendedSampleCount, samples.Length);
+    public event Action<string>? TextChanged;
+
+    /// <summary>Raises <see cref="TextChanged"/> as if the model had heard <paramref name="textSoFar"/>.</summary>
+    public void Hear(string textSoFar) => TextChanged?.Invoke(textSoFar);
 
     public Task<string> FinishAsync(CancellationToken cancellationToken)
     {

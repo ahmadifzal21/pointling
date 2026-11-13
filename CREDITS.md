@@ -25,6 +25,10 @@ Kokoro's model card credits this Creative Commons audio in its v1.0 training dat
 |---|---|---|---|
 | Nemotron Speech Streaming 0.6B by NVIDIA, through Foundry Local | [nvidia/nemotron-speech-streaming-en-0.6b](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b) | [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/) | live transcription |
 | Whisper (OpenAI), GGML files by [ggerganov](https://huggingface.co/ggerganov) | [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) | MIT | transcription fallback |
+| Qwen2.5-0.5B-Instruct by the [Qwen team](https://huggingface.co/Qwen), through Foundry Local | [Qwen/Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) | Apache-2.0 | correcting dictated phrases (`"polishModel": "qwen2.5-0.5b"`) |
+| Qwen2.5-1.5B-Instruct GGUF by the [Qwen team](https://huggingface.co/Qwen) | [Qwen/Qwen2.5-1.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) | Apache-2.0 | correcting dictated phrases (default) |
+| Gemma 3 and Gemma 3n by Google, GGUF by [Unsloth](https://huggingface.co/unsloth) | [unsloth](https://huggingface.co/unsloth) `gemma-3-*-it-GGUF`, `gemma-3n-*-it-GGUF` | [Gemma Terms of Use](https://ai.google.dev/gemma/terms) | correcting dictated phrases (`"polishModel": "gemma-3-4b"` and the like) |
+| Quill 0.8B by [Quobi](https://huggingface.co/Quobi), a fine-tune of Qwen3.5-0.8B | [Quobi/Quill](https://huggingface.co/Quobi/Quill) | Apache-2.0 | correcting dictated phrases (`"polishModel": "quill-0.8b"`) |
 | all-MiniLM-L6-v2 by [sentence-transformers](https://huggingface.co/sentence-transformers), ONNX by [Xenova](https://huggingface.co/Xenova) | [Xenova/all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2) | Apache-2.0 | choosing the fast or the thorough backend |
 
 Licensed by NVIDIA Corporation under the NVIDIA Open Model License.
@@ -38,6 +42,8 @@ Licensed by NVIDIA Corporation under the NVIDIA Open Model License.
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | MIT |
 | [Whisper.net](https://github.com/sandrohanea/whisper.net) | MIT |
 | [NAudio](https://github.com/naudio/NAudio) | MIT |
+| [LLamaSharp](https://github.com/SciSharp/LLamaSharp), with [llama.cpp](https://github.com/ggml-org/llama.cpp) | MIT |
+| [Foundry Local](https://github.com/microsoft/Foundry-Local) SDK | MIT |
 
 Clicky downloads the models above from their own repositories on first use; only Kokoro v1.0's voice files ship inside
 Clicky's build (from the KokoroSharp package). The Apache License 2.0 that covers them is in [LICENSE-APACHE](LICENSE-APACHE),

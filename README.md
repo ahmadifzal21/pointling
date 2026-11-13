@@ -87,6 +87,31 @@ Under `voice`:
 - `waitingPhraseDelaySeconds`: seconds after you let go of the key before a slow answer gets "One moment." (default 2;
   0 turns it off).
 
+### Dictation notepad
+
+Press **ctrl+alt+space** (or ask Clicky to "take a note") and a notepad opens and listens. Your words appear as you speak,
+"um"s and stutters are removed at once, and a small local model corrects each phrase after you pause. Press the shortcut
+again and the note is typed into the app you were in. The notepad's X cancels. Everything runs on your PC, and the note
+stays out of Windows clipboard history.
+
+Under `dictation` in `clicky.config.json`:
+
+- `shortcut`: default `ctrl+alt+space`. It needs a key besides the modifiers; `""` turns it off.
+- `polish`: `true` (the default) corrects phrases with the local model; `false` keeps the rule cleanup only.
+- `polishModel`: the model for corrections, downloaded the first time Clicky starts with it. To compare models on your
+  PC, run the bench (`$env:CLICKY_DICTATION_BENCH=1; dotnet test --filter DictationPolishBench` in `windows`).
+  - `qwen2.5-1.5b-gguf` (the default): 1.1 GB, through LLamaSharp and Vulkan, about 1.3 s a phrase. It was the most
+    accurate in Clicky's bench (20 of 24 phrases right).
+  - `qwen2.5-0.5b`: about 820 MB, through Foundry Local on the CPU, about 0.3 s a phrase. It's less accurate
+    (17 of 24), so choose it for a slow PC.
+  - Other GGUF names: `qwen2.5-0.5b-gguf`, `gemma-3-1b`, `gemma-3-4b`, `gemma-3-12b`, `gemma-3n-e2b`, `gemma-3n-e4b` and `quill-0.8b`.
+  - Any Foundry Local chat model's alias also works.
+- `logText`: `false` by default. `true` writes each dictation, before and after correction, to Clicky's log, for tuning.
+
+Two limits: Windows doesn't let Clicky type into apps running as administrator, so the note is left on the clipboard
+instead. When Clicky restores your clipboard after typing, it only puts back text; an image you had copied is not
+restored.
+
 ## Clicky for Mac
 
 The Mac app is Farza's original and is unchanged here. Setup (Xcode, the Cloudflare Worker and its API keys) is in

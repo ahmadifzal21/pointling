@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using Clicky.Windows.Configuration;
 using Microsoft.AI.Foundry.Local;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Clicky.Windows.Voice;
 
@@ -17,9 +16,6 @@ internal sealed class FoundryLocalTranscriber(Action onUnavailable) : ISpeechToT
 {
     public const string ModelAlias = "nemotron-speech-streaming-en-0.6b";
 
-    /// <summary>The SDK's manager is a process-wide singleton; created once, on the first load.</summary>
-    private static Task? managerCreation;
-    private static readonly object ManagerCreationLock = new();
 
     private readonly CancellationTokenSource disposalCancellation = new();
     private IModel? loadedModel;
@@ -47,40 +43,13 @@ internal sealed class FoundryLocalTranscriber(Action onUnavailable) : ISpeechToT
         return await transcription.FinishAsync(cancellationToken);
     }
 
-    private static Task CreateManagerOnceAsync()
-    {
-        // The SDK's native Configuration has a finalizer that crashes the whole process when its constructor failed (seen when
-        // foundry_local.dll couldn't load its ONNX Runtime DLLs). So load the native library first: if it can't load, Foundry
-        // is reported unavailable and Whisper is used, instead of Clicky crashing.
-        string nativeLibraryPath = Path.Combine(AppContext.BaseDirectory, "foundry_local.dll");
-        if (!System.Runtime.InteropServices.NativeLibrary.TryLoad(nativeLibraryPath, out _))
-        {
-            return Task.FromException(new InvalidOperationException($"Foundry Local's native runtime couldn't be loaded from {nativeLibraryPath}."));
-        }
-
-        lock (ManagerCreationLock)
-        {
-            string clickyDataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Clicky");
-            return managerCreation ??= FoundryLocalManager.CreateAsync(new Microsoft.AI.Foundry.Local.Configuration
-            {
-                AppName = "Clicky",
-                AppDataDir = Path.Combine(clickyDataFolder, "foundry"),
-                ModelCacheDir = Path.Combine(ModelFileDownload.ModelsFolderPath, "foundry"),
-                LogsDir = Path.Combine(clickyDataFolder, "logs", "foundry"),
-                LogLevel = Microsoft.AI.Foundry.Local.LogLevel.Warning,
-                // Clicky keeps what it hears on the PC; Foundry may still send one minimal process event.
-                DisableNonessentialTelemetry = true
-            }, NullLogger.Instance);
-        }
-    }
-
     private async Task LoadAsync(CancellationToken cancellationToken)
     {
         try
         {
             Stopwatch loadStopwatch = Stopwatch.StartNew();
             ReportStatus("Loading live speech model...");
-            await CreateManagerOnceAsync().WaitAsync(cancellationToken);
+            await FoundryLocalRuntime.CreateManagerOnceAsync().WaitAsync(cancellationToken);
             ICatalog catalog = await FoundryLocalManager.Instance.GetCatalogAsync(cancellationToken);
             IModel model = await catalog.GetModelAsync(ModelAlias, cancellationToken)
                 ?? throw new InvalidOperationException($"\"{ModelAlias}\" isn't in the Foundry Local catalog.");
@@ -140,6 +109,8 @@ internal sealed class FoundryLocalTranscriber(Action onUnavailable) : ISpeechToT
         private readonly object inputLock = new();
         private bool isInputFinished;
 
+        public event Action<string>? TextChanged;
+
         public FoundryLiveTranscription(IModel model)
         {
             audioSession = new AudioSession(model);
@@ -193,12 +164,15 @@ internal sealed class FoundryLocalTranscriber(Action onUnavailable) : ISpeechToT
         {
             await using var stream = audioSession.ProcessStreamingRequestAsync(request);
             List<string> finalSegments = [];
+            LiveTextAccumulator liveText = new();
             await foreach (var item in stream)
             {
                 using (item)
                 {
-                    if (item is SpeechSegmentItem { Kind: SpeechSegmentKind.Final } segment && !string.IsNullOrWhiteSpace(segment.Text))
+                    if (item is not SpeechSegmentItem segment) continue;
+                    if (segment.Kind == SpeechSegmentKind.Final && !string.IsNullOrWhiteSpace(segment.Text))
                         finalSegments.Add(segment.Text.Trim());
+                    if (liveText.Apply(segment.Kind, segment.Text)) TextChanged?.Invoke(liveText.Text);
                 }
             }
             using var finalResponse = await stream.FinalResponse;

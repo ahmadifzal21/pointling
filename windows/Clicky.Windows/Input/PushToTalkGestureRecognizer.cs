@@ -84,6 +84,17 @@ public sealed class PushToTalkGestureRecognizer
         }
     }
 
+    /// <summary>
+    /// Forgets the press in progress (the dictation shortcut took it over: ctrl+alt+space starts as a ctrl+alt press). The
+    /// release that follows then does nothing, and it can't count as the first tap of a double tap.
+    /// </summary>
+    public void Cancel()
+    {
+        state = GestureState.Idle;
+        lastTapReleasedAt = null;
+        HandsFreeDeadline = null;
+    }
+
     /// <summary>Ends hands-free listening once its cap has passed.</summary>
     public PushToTalkGestureAction? HandleTimeElapsed(TimeSpan now)
     {

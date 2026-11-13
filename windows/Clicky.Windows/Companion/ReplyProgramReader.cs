@@ -17,7 +17,7 @@ internal sealed class ReplyProgramReader
     {
         "step", "say", "seen", "screen", "clear",
         "point", "ring", "box", "underline", "highlight", "arrow", "trace", "label", "card", "scrollhint", "click", "hover",
-        "remember", "forget", "copy", "result", "open", "agent", "agent_send", "agent_stop", "figure3d"
+        "remember", "forget", "copy", "result", "open", "agent", "agent_send", "agent_stop", "figure3d", "dictate"
     };
 
     private readonly StringBuilder pendingText = new();

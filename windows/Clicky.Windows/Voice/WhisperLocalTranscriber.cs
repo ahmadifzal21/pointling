@@ -31,6 +31,12 @@ internal interface ILiveTranscription : IDisposable
 
     /// <summary>The recording has ended: the final transcript, ready a moment after the last samples.</summary>
     Task<string> FinishAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Everything heard so far, raised (on a background thread) each time the model's text grows or is revised while the user
+    /// talks. Foundry's Nemotron sends a few words about every 0.55 s. Transcribers without live text never raise it.
+    /// </summary>
+    event Action<string>? TextChanged { add { } remove { } }
 }
 
 internal static class SpeechToTextTranscriberFactory

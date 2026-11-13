@@ -53,6 +53,9 @@ public sealed class ClickyConfiguration
 
     public VoiceSettings Voice { get; set; } = new();
 
+    /// <summary>The dictation notepad (E12).</summary>
+    public DictationSettings Dictation { get; set; } = new();
+
     /// <summary>Background jobs a reply can start with agent() (E11 T11.27).</summary>
     public AgentSettings Agents { get; set; } = new();
 
@@ -206,6 +209,31 @@ public sealed class ApiEndpointSettings
     public string ApiKey { get; set; } = "";
 
     public int ResponseTimeoutSeconds { get; set; } = 120;
+}
+
+public sealed class DictationSettings
+{
+    /// <summary>
+    /// Opens the dictation notepad and starts listening; pressed again, it types the note into the app you were in (Esc or the
+    /// notepad's X cancels). It needs a non-modifier key, which Clicky swallows; "" turns the shortcut off.
+    /// </summary>
+    public string Shortcut { get; set; } = "ctrl+alt+space";
+
+    /// <summary>
+    /// Writes what each dictation heard, and each phrase before and after correction, to Clicky's log, for tuning. Off by
+    /// default: otherwise dictated text never reaches the log.
+    /// </summary>
+    public bool LogText { get; set; }
+
+    /// <summary>Corrects each spoken phrase with a local model; off leaves the free rule cleanup only.</summary>
+    public bool Polish { get; set; } = true;
+
+    /// <summary>
+    /// The correction model: a GGUF name Clicky knows (run by LLamaSharp) or a Foundry Local alias. qwen2.5-1.5b-gguf was the most
+    /// accurate in the 13 Nov bench (20 of 24 phrases right, 1 refused by the guard) at 1.3 s a phrase (p95 1.6 s), which fits
+    /// the 2 s the stop allows for the last phrase. "qwen2.5-0.5b" (Foundry, 17 of 24, 0.3 s) is the choice for a slow PC.
+    /// </summary>
+    public string PolishModel { get; set; } = "qwen2.5-1.5b-gguf";
 }
 
 public sealed class VoiceSettings

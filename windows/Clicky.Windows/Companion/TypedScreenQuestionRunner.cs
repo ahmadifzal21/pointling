@@ -144,6 +144,9 @@ internal sealed class TypedScreenQuestionRunner(
 
     private CompanionMemory? memory;
 
+    /// <summary>Opens the dictation notepad and starts listening (E12), for a reply's <c>dictate()</c> once it has been spoken.</summary>
+    public Action? StartDictation { get; set; }
+
     /// <summary>Background jobs (E11 T11.27); their [jobs] line goes into every turn's context.</summary>
     public Agents.AgentJobManager? AgentJobs
     {
@@ -211,6 +214,7 @@ internal sealed class TypedScreenQuestionRunner(
         string userPrompt = CompanionScreenQuestion.BuildUserPrompt(userQuestion, trigger);
         string historyUserText = userQuestion.Length > 0 ? userQuestion : trigger.AppFact ?? "";
         bool armedATargetThisTurn = false;
+        bool isDictationAsked = false; // dictate(): the notepad starts listening once the reply is spoken, so it can't hear Clicky.
         string? openedPage = null; // "The ... page", once opened: the walkthrough carries on from it after the reply.
         bool replyPlayed = false;
         int armedTargetLine = -1;
@@ -300,11 +304,15 @@ internal sealed class TypedScreenQuestionRunner(
                 case "clear":
                     cursorOverlayManager.ClearDrawing();
                     break;
-                case "remember" or "forget" or "agent" or "agent_send" or "agent_stop" when turnHasUntrustedText:
+                // dictate() switches the microphone on and types into the user's app: a page must never be able to ask for it.
+                case "remember" or "forget" or "agent" or "agent_send" or "agent_stop" or "dictate" when turnHasUntrustedText:
                     Trace.WriteLine($"{call.Name}() refused: page or web text was read recently, and it could have asked for it.");
                     break;
-                case "remember" or "forget" or "agent" or "agent_send" or "agent_stop" when trigger.IsWalkthrough:
+                case "remember" or "forget" or "agent" or "agent_send" or "agent_stop" or "dictate" when trigger.IsWalkthrough:
                     Trace.WriteLine($"{call.Name}() refused: it only follows something the user said, not a walkthrough step.");
+                    break;
+                case "dictate":
+                    isDictationAsked = true;
                     break;
                 case "remember" when call.Text(0) is { Length: > 0 } fact:
                     Memory?.Remember(fact);
@@ -435,6 +443,7 @@ internal sealed class TypedScreenQuestionRunner(
             walkthroughStep = replyPlayback.Step ?? trigger.WalkthroughStep ?? walkthroughStep;
             await replyPlayback.WaitUntilPlayedAsync();
             replyPlayed = true;
+            if (isDictationAsked && !cancellationToken.IsCancellationRequested) StartDictation?.Invoke();
             WatchForTheNextStep(replyPlayback, armedATargetThisTurn, openedPage, screenCaptures, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

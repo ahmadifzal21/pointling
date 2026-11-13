@@ -8,7 +8,7 @@ namespace Clicky.Windows.Input;
 public readonly record struct LowLevelKeyboardEvent(uint VirtualKeyCode, bool IsKeyDown);
 
 /// <summary>
-/// System-wide listen-only keyboard watcher, the Windows counterpart of the Mac's listen-only
+/// System-wide keyboard watcher, the Windows counterpart of the Mac's listen-only
 /// CGEvent tap in GlobalPushToTalkShortcutMonitor. A WH_KEYBOARD_LL hook is called on the thread
 /// that installed it, and only while that thread pumps messages, so the hook gets its own
 /// background thread with a GetMessage loop: a busy WPF dispatcher can then never delay every
@@ -27,6 +27,9 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
     private WinEventCallback? foregroundEventCallback; // same GC reason
     private PushToTalkShortcutStateMachine shortcutStateMachine; // only touched on the hook thread once started
     private volatile PushToTalkShortcut? pendingShortcut;
+    private PushToTalkShortcutStateMachine? dictationStateMachine; // hook thread only, like shortcutStateMachine
+    private volatile PushToTalkShortcut? pendingDictationShortcut;
+    private bool isSwallowingDictationTriggerKey; // hook thread only
 
     /// <summary>
     /// Windows (7+) silently unhooks a low-level hook that exceeds LowLevelHooksTimeout, with no
@@ -59,6 +62,12 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
 
     /// <summary>Raised on the hook thread when the shortcut is pressed or released; same rules as above.</summary>
     public event Action<PushToTalkShortcutTransition>? ShortcutTransitioned;
+
+    /// <summary>
+    /// Raised on the hook thread when the dictation notepad shortcut (E12) is pressed or released. Its trigger key is swallowed
+    /// (the app never sees the space of ctrl+alt+space); its modifiers pass through like every other key.
+    /// </summary>
+    public event Action<PushToTalkShortcutTransition>? DictationShortcutTransitioned;
 
     public bool IsInstalled => keyboardHookHandle != IntPtr.Zero;
 
@@ -121,6 +130,12 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
                 continue;
             }
 
+            if (message.Message == WM_APP_CHANGE_DICTATION_SHORTCUT)
+            {
+                ApplyPendingDictationShortcut();
+                continue;
+            }
+
             TranslateMessage(ref message);
             DispatchMessage(ref message);
         }
@@ -160,6 +175,43 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
         PostThreadMessage(hookThreadId, WM_APP_CHANGE_SHORTCUT, IntPtr.Zero, IntPtr.Zero);
     }
 
+    /// <summary>
+    /// Sets the dictation notepad shortcut, or turns it off (null). It needs a trigger key: only that key is swallowed, so a
+    /// modifier-only shortcut would leave nothing to swallow and would collide with push-to-talk. Safe from any thread.
+    /// </summary>
+    public void ChangeDictationShortcut(PushToTalkShortcut? shortcut)
+    {
+        if (shortcut is { TriggerVirtualKeyCode: null }) throw new ArgumentException("The dictation shortcut needs a non-modifier key.", nameof(shortcut));
+        pendingDictationShortcut = shortcut ?? DictationShortcutOff;
+        if (hookThread == null) ApplyPendingDictationShortcut();
+        else PostThreadMessage(hookThreadId, WM_APP_CHANGE_DICTATION_SHORTCUT, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    /// <summary>Stands for "no dictation shortcut" in the volatile field (null means "no change pending").</summary>
+    private static readonly PushToTalkShortcut DictationShortcutOff = new(PushToTalkModifierKeys.None, 0);
+
+    private void ApplyPendingDictationShortcut()
+    {
+        if (pendingDictationShortcut is not { } shortcut) return;
+        pendingDictationShortcut = null;
+        RaiseDictationTransition(dictationStateMachine?.ResetHeldKeys() ?? PushToTalkShortcutTransition.None);
+        dictationStateMachine = shortcut == DictationShortcutOff ? null : new PushToTalkShortcutStateMachine(shortcut);
+        isSwallowingDictationTriggerKey = false;
+    }
+
+    private void RaiseDictationTransition(PushToTalkShortcutTransition shortcutTransition)
+    {
+        if (shortcutTransition == PushToTalkShortcutTransition.None) return;
+        try
+        {
+            DictationShortcutTransitioned?.Invoke(shortcutTransition);
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Debug.WriteLine($"Dictation shortcut handler failed: {exception}");
+        }
+    }
+
     private void ApplyPendingShortcut()
     {
         if (pendingShortcut is not { } shortcut || shortcut == shortcutStateMachine.Shortcut)
@@ -190,6 +242,8 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
         if (!wasOldHookStillInstalled)
         {
             RaiseShortcutTransition(shortcutStateMachine.ResetHeldKeys());
+            RaiseDictationTransition(dictationStateMachine?.ResetHeldKeys() ?? PushToTalkShortcutTransition.None);
+            isSwallowingDictationTriggerKey = false;
         }
     }
 
@@ -198,6 +252,8 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
         int objectId, int childId, uint eventThreadId, uint eventTimeMilliseconds)
     {
         RaiseShortcutTransition(shortcutStateMachine.ResetHeldKeys());
+        RaiseDictationTransition(dictationStateMachine?.ResetHeldKeys() ?? PushToTalkShortcutTransition.None);
+        isSwallowingDictationTriggerKey = false;
     }
 
     private void RaiseShortcutTransition(PushToTalkShortcutTransition shortcutTransition)
@@ -240,6 +296,21 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
                 }
 
                 RaiseShortcutTransition(shortcutStateMachine.HandleKeyboardEvent(keyboardEvent));
+                if (dictationStateMachine is { } dictation)
+                {
+                    PushToTalkShortcutTransition dictationTransition = dictation.HandleKeyboardEvent(keyboardEvent);
+                    RaiseDictationTransition(dictationTransition);
+                    if (virtualKeyCode == dictation.Shortcut.TriggerVirtualKeyCode)
+                    {
+                        // Swallow the trigger from the press until its key-up, auto-repeats included.
+                        if (dictationTransition == PushToTalkShortcutTransition.Pressed) isSwallowingDictationTriggerKey = true;
+                        if (isSwallowingDictationTriggerKey)
+                        {
+                            if (isKeyUp) isSwallowingDictationTriggerKey = false;
+                            return 1;
+                        }
+                    }
+                }
             }
         }
 
@@ -271,6 +342,7 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
     private const uint PM_NOREMOVE = 0x0000;
     private const uint WM_TIMER = 0x0113;
     private const uint WM_APP_CHANGE_SHORTCUT = 0x8000 + 1; // WM_APP + 1
+    private const uint WM_APP_CHANGE_DICTATION_SHORTCUT = 0x8000 + 2;
     private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     private const uint EVENT_SYSTEM_DESKTOPSWITCH = 0x0020;
     private const uint WINEVENT_OUTOFCONTEXT = 0x0000;

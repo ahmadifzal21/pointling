@@ -35,6 +35,8 @@ public partial class App : Application
     private ISpeechToTextTranscriber? speechToTextTranscriber;
     private PushToTalkDictation? pushToTalkDictation;
     private MicrophoneRecorder? microphoneRecorder;
+    private DictationNotepadSession? dictationNotepadSession;
+    private IDictationCorrector? dictationCorrector; // null when dictation polish is off
     private ITextToSpeechSpeaker? textToSpeechSpeaker;
     private readonly CancellationTokenSource appExitCancellation = new();
     private TypedScreenQuestionRunner? typedScreenQuestionRunner;
@@ -179,6 +181,8 @@ public partial class App : Application
             TimeSpan transitionTime = gestureClock.Elapsed;
             Dispatcher.BeginInvoke(() =>
             {
+                // While the dictation notepad listens, ctrl+alt (part of its own shortcut) is not a question.
+                if (dictationNotepadSession?.IsListening == true) return;
                 PushToTalkGestureAction? gestureAction = pushToTalkGestureRecognizer.Handle(shortcutTransition, transitionTime);
                 // Tap and gap timings vary by person and shortcut; this line is how they get tuned.
                 Console.WriteLine($"Push-to-talk {shortcutTransition} at {transitionTime.TotalMilliseconds:F0} ms -> " +
@@ -186,12 +190,50 @@ public partial class App : Application
                 ApplyGesture(gestureAction);
             });
         };
+        // The dictation notepad (E12): its shortcut starts it, and pressed again types the note into the app that was in front.
+        ApplyDictationSettings(clickyConfigurationStore.CurrentConfiguration);
+        dictationNotepadSession = new DictationNotepadSession(microphoneRecorder, speechToTextTranscriber, () =>
+            {
+                dictationCorrector?.Prepare(); // Retries a model that failed to load.
+                return dictationCorrector;
+            },
+            targetWindow => new DictationNotepadWindow(targetWindow), TextInsertion.ForegroundWindow, TextInsertion.InsertAsync,
+            () => $"Press {clickyConfigurationStore.CurrentConfiguration.Dictation.Shortcut} to type it in.");
+        DictationNotepadSession dictation = dictationNotepadSession;
+        async void StartOrFinishDictation()
+        {
+            try
+            {
+                if (dictation.IsListening)
+                {
+                    await dictation.StopAndInsertAsync();
+                    return;
+                }
+                // ctrl+alt+space begins as a ctrl+alt press, which started a push-to-talk recording: drop it quietly.
+                pushToTalkGestureRecognizer.Cancel();
+                handsFreeCapTimer.Stop();
+                highlighter.End();
+                await pushToTalkDictation.DiscardRecording();
+                typedScreenQuestionRunner.InterruptCurrentAnswer(); // Clicky stops talking, so the note can't pick up its voice.
+                await dictation.StartAsync();
+            }
+            catch (Exception exception)
+            {
+                Console.WriteLine($"Dictation notepad failed: {exception}");
+            }
+        }
+        typedScreenQuestionRunner.StartDictation = () => Dispatcher.BeginInvoke(() => { if (!dictation.IsListening) StartOrFinishDictation(); });
+        pushToTalkKeyboardHook.DictationShortcutTransitioned += shortcutTransition =>
+        {
+            if (shortcutTransition == PushToTalkShortcutTransition.Pressed) Dispatcher.BeginInvoke(StartOrFinishDictation);
+        };
         if (!pushToTalkKeyboardHook.Start())
         {
             Console.WriteLine("Clicky couldn't install its push-to-talk keyboard hook.");
         }
 
         clickyConfigurationStore.ConfigurationChanged += ApplyPushToTalkShortcutSetting;
+        clickyConfigurationStore.ConfigurationChanged += ApplyDictationSettings;
 
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
         trayContextMenu = new TrayContextMenu(clickyConfigurationStore, askAboutScreenRequested: typedScreenQuestionRunner.Run,
@@ -284,6 +326,30 @@ public partial class App : Application
         pushToTalkKeyboardHook?.ChangeShortcut(pushToTalkShortcut);
     }
 
+    /// <summary>
+    /// The dictation shortcut (one with a non-modifier key; "" or an invalid one turns it off) and the correction model, which
+    /// is replaced when its setting changes and loads on the next dictation.
+    /// </summary>
+    private void ApplyDictationSettings(ClickyConfiguration clickyConfiguration)
+    {
+        DictationSettings settings = clickyConfiguration.Dictation;
+        DictationPolish.LogText = settings.LogText;
+        bool isShortcutValid = PushToTalkShortcut.TryParse(settings.Shortcut, out PushToTalkShortcut dictationShortcut)
+            && dictationShortcut.TriggerVirtualKeyCode is not null;
+        if (!isShortcutValid && settings.Shortcut.Trim().Length > 0)
+            Console.WriteLine($"Dictation shortcut \"{settings.Shortcut}\" needs a key besides the modifiers (like ctrl+alt+space); dictation shortcut off.");
+        pushToTalkKeyboardHook?.ChangeDictationShortcut(isShortcutValid ? dictationShortcut : null);
+
+        string? wantedModel = settings.Polish && settings.PolishModel.Trim().Length > 0 ? settings.PolishModel.Trim() : null;
+        if (wantedModel == dictationCorrector?.Name) return;
+        dictationCorrector?.Dispose();
+        dictationCorrector = wantedModel is null ? null : DictationCorrectors.Create(wantedModel);
+        // Loaded now, not on the first dictation: phrases spoken while it loads can't be corrected (13 Nov test).
+        dictationCorrector?.Prepare();
+        if (dictationCorrector is not null)
+            dictationCorrector.StatusChanged += status => Dispatcher.BeginInvoke(() => companionPanelWindow?.SetVoiceNote(status));
+    }
+
     /// <summary>The panel follows the turn event log (from the start, so nothing is missed) and shows how each turn ended.</summary>
     private async Task ShowAnswersInPanelAsync(System.Threading.Channels.ChannelReader<CompanionTurnEvent> turnEvents)
     {
@@ -311,6 +377,7 @@ public partial class App : Application
             clickyConfigurationStore.ConfigurationChanged -= ApplyShowClickySetting;
             clickyConfigurationStore.ConfigurationChanged -= ApplyStartWithWindowsSetting;
             clickyConfigurationStore.ConfigurationChanged -= ApplyPushToTalkShortcutSetting;
+            clickyConfigurationStore.ConfigurationChanged -= ApplyDictationSettings;
             clickyConfigurationStore.ConfigurationChanged -= ApplyVoiceSettings;
             clickyConfigurationStore.Dispose();
         }
@@ -320,6 +387,7 @@ public partial class App : Application
         agentJobManager?.Dispose(); // Background jobs are Clicky's children: they stop with it.
         globalMouseHook?.Dispose();
         typedScreenQuestionRunner?.Shutdown(); // A prestarted CLI process or the Claude session would outlive Clicky otherwise.
+        dictationCorrector?.Dispose();
         microphoneRecorder?.Dispose();
         speechToTextTranscriber?.Dispose();
         textToSpeechSpeaker?.Dispose();
