@@ -205,17 +205,25 @@ public sealed class LiveBackendVerificationTests(ITestOutputHelper output)
         }
     }
 
-    /// <summary>Re-resolves the turn's raw [POINT] tag the way the runner did (same monitors, same screenshot sizes).</summary>
+    /// <summary>Re-resolves the turn's first point/click/hover call the way the runner did (same monitors, same screenshot sizes).</summary>
     private Point ResolveRecordedPointTarget(DisplayMonitorCatalog displayMonitorCatalog)
     {
         Assert.NotNull(lastRawResponse);
-        PointingParseResult pointingParseResult = PointTagParser.ParsePointingCoordinates(lastRawResponse!);
+        // ReadAll turns a legacy [POINT] tag into a point call too, so both reply styles resolve here.
+        (double X, double Y, int? Screen)? target = ReplyProgramReader.ReadAll(lastRawResponse!).Calls
+            .Select(call => call.Name switch
+            {
+                "point" when call.LeadingNumbers() is [var x, var y, ..] => ((double, double, int?)?)(x, y, call.ScreenNumber),
+                "click" or "hover" when call.LeadingNumbers() is [var l, var t, var r, var b, ..] => ((l + r) / 2, (t + b) / 2, call.ScreenNumber),
+                _ => null
+            })
+            .FirstOrDefault(found => found is not null);
         var screenCaptures = Task.Run(() => Clicky.Windows.ScreenCapture.CompanionScreenCaptureUtility
             .CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, CancellationToken.None)).GetAwaiter().GetResult();
-        Point? pointTarget = pointingParseResult.ScreenshotCoordinate is { } coordinate
-            ? CompanionScreenQuestion.ResolveScreenshotPoint(coordinate, pointingParseResult.ScreenNumber, screenCaptures)
+        Point? pointTarget = target is { } found
+            ? CompanionScreenQuestion.ResolveScreenshotPoint(new ScreenshotPixelCoordinate(found.X, found.Y), found.Screen, screenCaptures)
             : null;
-        Assert.True(pointTarget.HasValue, "The answer had no usable [POINT] tag.");
+        Assert.True(pointTarget.HasValue, $"The answer had no usable point target: {lastRawResponse}");
         return pointTarget!.Value;
     }
 
