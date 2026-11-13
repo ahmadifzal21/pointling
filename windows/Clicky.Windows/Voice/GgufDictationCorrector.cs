@@ -14,19 +14,30 @@ namespace Clicky.Windows.Voice;
 /// </summary>
 internal sealed class GgufDictationCorrector : IDictationCorrector
 {
-    private sealed record GgufModel(string Repository, string FileName, bool UsesQuillPrompt = false);
+    private sealed record GgufModel(string Repository, string Revision, string FileName, string Sha256, bool UsesQuillPrompt = false);
 
-    /// <summary><c>dictation.polishModel</c> names this corrector runs (Q4_K_M files, ungated repositories).</summary>
+    /// <summary>
+    /// <c>dictation.polishModel</c> names this corrector runs: Q4_K_M files from ungated repositories, each pinned to a commit
+    /// and checked against its SHA-256 (the Hugging Face LFS record, 13 Nov 2026) before llama.cpp parses it.
+    /// </summary>
     private static readonly Dictionary<string, GgufModel> Models = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["quill-0.8b"] = new("Quobi/Quill", "quill-0.8b-Q4_K_M.gguf", UsesQuillPrompt: true), // Apache-2.0
-        ["gemma-3-1b"] = new("unsloth/gemma-3-1b-it-GGUF", "gemma-3-1b-it-Q4_K_M.gguf"), // Gemma terms
-        ["gemma-3-4b"] = new("unsloth/gemma-3-4b-it-GGUF", "gemma-3-4b-it-Q4_K_M.gguf"),
-        ["gemma-3-12b"] = new("unsloth/gemma-3-12b-it-GGUF", "gemma-3-12b-it-Q4_K_M.gguf"),
-        ["gemma-3n-e2b"] = new("unsloth/gemma-3n-E2B-it-GGUF", "gemma-3n-E2B-it-Q4_K_M.gguf"),
-        ["gemma-3n-e4b"] = new("unsloth/gemma-3n-E4B-it-GGUF", "gemma-3n-E4B-it-Q4_K_M.gguf"),
-        ["qwen2.5-0.5b-gguf"] = new("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "qwen2.5-0.5b-instruct-q4_k_m.gguf"), // Apache-2.0
-        ["qwen2.5-1.5b-gguf"] = new("Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf"), // Apache-2.0
+        ["quill-0.8b"] = new("Quobi/Quill", "4cc2cc3c8e7ea9ee69126becd55be23a3a949899", "quill-0.8b-Q4_K_M.gguf",
+            "aa54d6f6108d66e4b60a57bdc04ecca6e84e073504918a64b41ac4a0f816f16d", UsesQuillPrompt: true), // Apache-2.0
+        ["gemma-3-1b"] = new("unsloth/gemma-3-1b-it-GGUF", "f0b45be0aac41bd6a100a4b5734cad5f67255bfb", "gemma-3-1b-it-Q4_K_M.gguf",
+            "8270790f3ab69fdfe860b7b64008d9a19986d8df7e407bb018184caa08798ebd"), // Gemma terms
+        ["gemma-3-4b"] = new("unsloth/gemma-3-4b-it-GGUF", "5a3566e716d80f709ed7b79817eaf7733d2a1fce", "gemma-3-4b-it-Q4_K_M.gguf",
+            "04a43a22e8d2003deda5acc262f68ec1005fa76c735a9962a8c77042a74a7d19"),
+        ["gemma-3-12b"] = new("unsloth/gemma-3-12b-it-GGUF", "d15e4c7dc21dc55d56bf8549db57a71ad8a2a35d", "gemma-3-12b-it-Q4_K_M.gguf",
+            "15b8fd9d8672cd4240c178c217ca781409291f34e353d2e913b29c7602ceb3ff"),
+        ["gemma-3n-e2b"] = new("unsloth/gemma-3n-E2B-it-GGUF", "d7bd20d510eff26f3f95260c50f032fee8931a35", "gemma-3n-E2B-it-Q4_K_M.gguf",
+            "189d42b4303cb1078ea8d00963f437cd6d884069b7ba2ba80b38cd09585dc415"),
+        ["gemma-3n-e4b"] = new("unsloth/gemma-3n-E4B-it-GGUF", "90fa8b0e431faeae50c305828bc260d6f71720e1", "gemma-3n-E4B-it-Q4_K_M.gguf",
+            "43b489bb77a81bda85180e7c490d40ad7f1d5c2ce654c9b05e15e104bd3c777e"),
+        ["qwen2.5-0.5b-gguf"] = new("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "9217f5db79a29953eb74d5343926648285ec7e67", "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"), // Apache-2.0
+        ["qwen2.5-1.5b-gguf"] = new("Qwen/Qwen2.5-1.5B-Instruct-GGUF", "91cad51170dc346986eccefdc2dd33a9da36ead9", "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"), // Apache-2.0
     };
 
     public static bool IsGgufModel(string polishModel) => Models.ContainsKey(polishModel);
@@ -103,11 +114,20 @@ internal sealed class GgufDictationCorrector : IDictationCorrector
         {
             if (!File.Exists(ModelFilePath))
             {
-                await ModelFileDownload.DownloadAsync($"https://huggingface.co/{model.Repository}/resolve/main/{model.FileName}", ModelFilePath,
+                await ModelFileDownload.DownloadAsync($"https://huggingface.co/{model.Repository}/resolve/{model.Revision}/{model.FileName}", ModelFilePath,
                     $"the dictation correction model {Name}", percent => StatusChanged?.Invoke($"Downloading correction model: {percent}%"),
                     ModelFileDownload.SharedModelDownloadHttpClient, cancellationToken);
             }
             StatusChanged?.Invoke("Loading correction model...");
+            // Checked on every load, like Kokoro v1.1: llama.cpp parses the file natively, so only the expected bytes go in.
+            string actualSha256;
+            await using (FileStream file = File.OpenRead(ModelFilePath))
+                actualSha256 = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(file, cancellationToken)).ToLowerInvariant();
+            if (actualSha256 != model.Sha256)
+            {
+                File.Delete(ModelFilePath); // A wrong or corrupt file is downloaded again on the next attempt.
+                throw new InvalidDataException($"{model.FileName} doesn't match its expected hash.");
+            }
             QuietNativeLogs();
             ModelParams modelParameters = new(ModelFilePath) { ContextSize = 1024, GpuLayerCount = 99 };
             weights = await LLamaWeights.LoadFromFileAsync(modelParameters, cancellationToken);

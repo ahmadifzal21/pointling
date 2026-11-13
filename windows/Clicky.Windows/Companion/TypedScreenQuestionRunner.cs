@@ -443,7 +443,9 @@ internal sealed class TypedScreenQuestionRunner(
             walkthroughStep = replyPlayback.Step ?? trigger.WalkthroughStep ?? walkthroughStep;
             await replyPlayback.WaitUntilPlayedAsync();
             replyPlayed = true;
-            if (isDictationAsked && !cancellationToken.IsCancellationRequested) StartDictation?.Invoke();
+            // Checked again here: web results can arrive in the same reply after dictate() was read.
+            if (isDictationAsked && turnHasUntrustedText) Trace.WriteLine("dictate() refused: page or web text was read in this turn.");
+            else if (isDictationAsked && !cancellationToken.IsCancellationRequested) StartDictation?.Invoke();
             WatchForTheNextStep(replyPlayback, armedATargetThisTurn, openedPage, screenCaptures, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

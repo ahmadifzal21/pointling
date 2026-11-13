@@ -68,9 +68,15 @@ internal static class TextInsertion
 
     private static TextInsertionResult CopyOnly(string text, TextInsertionResult result)
     {
+        CopyPrivately(text);
+        return result;
+    }
+
+    /// <summary>Puts the text on the clipboard, kept out of clipboard history and cloud sync (a busy clipboard is skipped).</summary>
+    public static void CopyPrivately(string text)
+    {
         try { Clipboard.SetDataObject(PrivateText(text), copy: true); }
         catch (Exception exception) when (exception is COMException or ExternalException) { }
-        return result;
     }
 
     /// <summary>The text plus Windows' documented markers that keep it out of clipboard history and cloud clipboard sync.</summary>

@@ -198,7 +198,7 @@ public partial class App : Application
                 return dictationCorrector;
             },
             targetWindow => new DictationNotepadWindow(targetWindow), TextInsertion.ForegroundWindow, TextInsertion.InsertAsync,
-            () => $"Press {clickyConfigurationStore.CurrentConfiguration.Dictation.Shortcut} to type it in.");
+            () => $"Press {clickyConfigurationStore.CurrentConfiguration.Dictation.Shortcut} to type it in.", TextInsertion.CopyPrivately);
         DictationNotepadSession dictation = dictationNotepadSession;
         async void StartOrFinishDictation()
         {

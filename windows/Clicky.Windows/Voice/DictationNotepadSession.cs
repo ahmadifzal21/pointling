@@ -38,6 +38,7 @@ internal sealed class DictationNotepadSession
     private readonly Func<IntPtr> getForegroundWindow;
     private readonly Func<IntPtr, string, Task<TextInsertionResult>> insertText;
     private readonly Func<string> stopHint;
+    private readonly Action<string> copyText;
     private readonly Dispatcher dispatcher;
     private readonly DispatcherTimer pauseTimer;
     private readonly DispatcherTimer maximumDurationTimer;
@@ -54,7 +55,7 @@ internal sealed class DictationNotepadSession
 
     public DictationNotepadSession(MicrophoneRecorder microphoneRecorder, ISpeechToTextTranscriber speechToTextTranscriber,
         Func<IDictationCorrector?> getCorrector, Func<IntPtr, IDictationNotepadView> createView, Func<IntPtr> getForegroundWindow,
-        Func<IntPtr, string, Task<TextInsertionResult>> insertText, Func<string> stopHint)
+        Func<IntPtr, string, Task<TextInsertionResult>> insertText, Func<string> stopHint, Action<string>? copyText = null)
     {
         this.microphoneRecorder = microphoneRecorder;
         this.speechToTextTranscriber = speechToTextTranscriber;
@@ -63,11 +64,13 @@ internal sealed class DictationNotepadSession
         this.getForegroundWindow = getForegroundWindow;
         this.insertText = insertText;
         this.stopHint = stopHint;
+        this.copyText = copyText ?? (_ => { });
         dispatcher = Dispatcher.CurrentDispatcher;
         pauseTimer = new DispatcherTimer { Interval = PauseBeforePolish };
         pauseTimer.Tick += (_, _) => HandlePause();
         maximumDurationTimer = new DispatcherTimer { Interval = MaximumDuration };
-        maximumDurationTimer.Tick += (_, _) => _ = StopAndInsertAsync();
+        // Unattended for 10 minutes: whatever window is in front then isn't one the user chose, so nothing is typed.
+        maximumDurationTimer.Tick += (_, _) => _ = StopAndInsertAsync(typeIn: false);
         // Samples arrive on NAudio's thread and go straight to the speech model, only while this session records.
         microphoneRecorder.SamplesRecorded += samples => liveTranscription?.Append(samples);
     }
@@ -118,7 +121,7 @@ internal sealed class DictationNotepadSession
     }
 
     /// <summary>Stops listening, finishes the corrections within <see cref="FinishPolishBudget"/>, and types the note in.</summary>
-    public async Task StopAndInsertAsync()
+    public async Task StopAndInsertAsync(bool typeIn = true)
     {
         if (!isListening || view is not { } notepad) return;
         int thisGeneration = generation;
@@ -147,6 +150,12 @@ internal sealed class DictationNotepadSession
         }
 
         notepad.ShowText(note, "");
+        if (!typeIn)
+        {
+            copyText(note);
+            notepad.SetStatus("Stopped after 10 minutes. The note is on the clipboard: paste it with Ctrl+V.");
+            return;
+        }
         notepad.SetStatus("Typing it in…");
         // Into the window in front now: people often start talking, then click where the text should go (13 Nov test).
         TextInsertionResult result = await insertText(getForegroundWindow(), note);
