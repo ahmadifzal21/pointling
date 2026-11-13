@@ -58,6 +58,8 @@ public partial class App : Application
         clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreateDefault();
         displayMonitorCatalog = new DisplayMonitorCatalog();
         Console.WriteLine($"Clicky config loaded from {clickyConfigurationStore.ConfigurationFilePath}");
+        ModelFileDownload.UseModelsFolder(clickyConfigurationStore.CurrentConfiguration.ModelsFolder);
+        Console.WriteLine($"Clicky models folder: {ModelFileDownload.ModelsFolderPath}");
 
         companionPanelWindow = new CompanionPanelWindow(clickyConfigurationStore);
         companionPanelWindow.QuitRequested += Shutdown;

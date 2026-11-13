@@ -194,7 +194,7 @@ public sealed class ClickyConfigurationStore : IDisposable
         return configurationJson;
     }
 
-    private static string ResolveDefaultConfigurationFilePath()
+    internal static string ResolveDefaultConfigurationFilePath()
     {
         string configurationFilePathNextToExecutable = Path.Combine(AppContext.BaseDirectory, ConfigurationFileName);
         if (File.Exists(configurationFilePathNextToExecutable))

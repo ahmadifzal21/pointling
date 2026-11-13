@@ -79,6 +79,12 @@ public sealed class ClickyConfiguration
     /// truth; changing it here (panel, tray or the file) writes or removes the registry value.
     /// </summary>
     public bool StartWithWindows { get; set; }
+
+    /// <summary>
+    /// Folder the voice and routing models are downloaded to and loaded from, e.g. "D:\\ClickyData\\models". Null or empty uses
+    /// %LOCALAPPDATA%\Clicky\models. Read at start-up, so a change takes effect after restarting Clicky; move the files yourself.
+    /// </summary>
+    public string? ModelsFolder { get; set; }
 }
 
 /// <summary>Which backend handles each job, plus the backend to try if that one fails.</summary>

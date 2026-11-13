@@ -69,7 +69,14 @@ dotnet publish -c Release
 
 ### Voice settings
 
-Clicky's settings live in `%APPDATA%\Clicky\clicky.config.json`. Under `voice`:
+Clicky's settings live in `%APPDATA%\Clicky\clicky.config.json`.
+
+`modelsFolder` (top level) is where the voice and routing models live (about 6 GB). Empty means
+`%LOCALAPPDATA%\Clicky\models`. To keep them on another drive, quit Clicky, move the folder's contents, set for example
+`"modelsFolder": "D:\\ClickyData\\models"`, and start Clicky again. If the models aren't in the new folder, Clicky downloads
+them again.
+
+Under `voice`:
 
 - `kokoroVoice`: the voice. `af_heart` and the other voices bundled with Clicky use Kokoro v1.0. `af_sol`, `af_maple`
   and `bf_vale` use Kokoro v1.1-zh, which downloads once (339 MB) into `%LOCALAPPDATA%\Clicky\models\kokoro-v1.1-zh`.

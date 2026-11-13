@@ -98,12 +98,31 @@ public sealed class WhisperModelFileTests : IDisposable
     }
 
     [Fact]
-    public async Task ProductionOverload_FindsTheModelAlreadyCachedInLocalAppData()
+    public async Task ProductionOverload_FindsTheModelAlreadyCachedInTheModelsFolder()
     {
         string cachedBaseEnModelPath = VoiceTestAudio.CachedBaseEnModelPath;
 
         Assert.Equal(cachedBaseEnModelPath, await WhisperModelFile.EnsureDownloadedAsync("base.en", _ => { }, CancellationToken.None));
-        Assert.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ModelFileDownload.ModelsFolderPath);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData(@"models")]
+    [InlineData(@"..\models")]
+    [InlineData(@"\models")]
+    public void ModelsFolder_EmptyOrNotAFullPath_UsesTheDefault(string? configuredModelsFolder)
+    {
+        Assert.Equal(ModelFileDownload.DefaultModelsFolderPath, ModelFileDownload.ResolveModelsFolderPath(configuredModelsFolder));
+    }
+
+    [Fact]
+    public void ModelsFolder_FullPath_IsUsed_WithEnvironmentVariablesExpanded()
+    {
+        Assert.Equal(@"D:\ClickyData\models", ModelFileDownload.ResolveModelsFolderPath(@" D:\ClickyData\models "));
+        Assert.Equal(Path.Combine(Environment.GetEnvironmentVariable("USERPROFILE")!, "clicky-models"),
+            ModelFileDownload.ResolveModelsFolderPath(@"%USERPROFILE%\clicky-models"));
     }
 
     public void Dispose()
