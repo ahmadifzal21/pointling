@@ -122,8 +122,21 @@ does this mean?" while circling a word just works.
 - **Background jobs**: the jobs list, **Open jobs folder**, **Stop running jobs**.
 - **Quit Clicky**.
 
-**Right-click** for the menu: the same pickers (Answer, Fallback, and the answering backend's row), Start with Windows, **Instant listening**, Open config file, Ask about my screen (typed), Test pointing, Speak test line, Save debug
+**Right-click** for the menu: the same pickers (Answer, Fallback, and the answering backend's row), Start with Windows, **Instant listening**, **Show conversation**, **Clear conversation history…**, Open config file, Ask about my screen (typed), Test pointing, Speak test line, Save debug
 screenshots, Quit Clicky.
+
+### Looking back at a conversation
+
+Rest the pointer at the **top centre of your main screen**. A thin bar appears and fills over half a second, then the
+conversation drops down: your questions on the right, Clicky's answers on the left, each with a **Copy** button when you
+hover it. The arrows in its header step to older and newer conversations. Move the pointer away and it closes half a second
+later.
+
+- A new conversation starts when Clicky starts, or after 30 minutes without a question.
+- It doesn't open while you drag a window (a mouse button is held) or while a fullscreen game, video or presentation is in
+  front, and it lets clicks through to the app below while it's closed.
+- Without the mouse: tray menu > **Show conversation** opens it with keyboard focus (Tab, Esc, Narrator).
+- Like the rest of Clicky, it is left out of screenshots, so the AI never sees it.
 
 ### What goes with each question
 
@@ -249,7 +262,8 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
   "codexCli": { "executablePath": "codex", "model": "gpt-6-luna", "reasoningEffort": "low", "webSearch": true },
   "apiEndpoint": { "baseUrl": "http://127.0.0.1:8080/v1", "apiFormat": "openai", "model": "", "apiKey": "", "responseTimeoutSeconds": 120 },
   "voice": { "speechToText": "foundry-local", "whisperModel": "base.en", "kokoroVoice": "af_heart", "instantListening": false },
-  "agents": { "backend": "claude-code-cli", "model": null, "jobsFolder": "%USERPROFILE%\\Clicky Jobs" }
+  "agents": { "backend": "claude-code-cli", "model": null, "jobsFolder": "%USERPROFILE%\\Clicky Jobs" },
+  "history": { "keep": true, "hoverReveal": true, "revealSeconds": 0.5, "retentionDays": 30 }
 }
 ```
 
@@ -286,6 +300,10 @@ Azure OpenAI isn't supported: it uses deployment URLs and an `api-key` header. P
 | `voice.kokoroVoice` | Clicky speaks with Kokoro, on your PC. The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
 | `voice.instantListening` | Keep the microphone open while Clicky runs, so every press records at once, including the 0.3 s before it. Off by default: Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality. When off, the microphone stays open for 2 minutes after each question, so follow-ups start at once, and Clicky keeps it open for 10 seconds after it starts, so the first press of the session isn't slower (the microphone icon shows for those 10 seconds). |
 | `agents.backend` / `model` / `jobsFolder` | Which CLI runs background jobs, its model, and where job folders go. |
+| `history.keep` | Save each question and answer (text only, encrypted for your Windows account) so you can look back at earlier conversations. Off keeps only this run's, in memory. |
+| `history.hoverReveal` | Resting the pointer at the top centre of the main screen opens the conversation. Off: only the tray menu opens it. |
+| `history.revealSeconds` | How long the pointer must rest there first (0.3 to 5, default 0.5). |
+| `history.retentionDays` | Saved conversations older than this are deleted when Clicky starts (default 30; 0 keeps them all). |
 
 ## 8. Privacy and safety
 
@@ -315,6 +333,7 @@ Read a log before sharing it.
 |---|---|
 | `%APPDATA%\Clicky\clicky.config.json` | Settings. A `clicky.config.json` next to `Clicky.exe` takes precedence (handy for a portable copy). |
 | `%APPDATA%\Clicky\memory.md` | What you asked Clicky to remember (next to the config file in use). |
+| `%APPDATA%\Clicky\history` | Your conversations, one file per conversation, encrypted for your Windows account; text only, never screenshots. Kept 30 days. Tray menu > **Clear conversation history…** deletes them all. |
 | `%LOCALAPPDATA%\Clicky\models` | Speech models (Foundry Local, Whisper, Kokoro). Delete to re-download. |
 | `%LOCALAPPDATA%\Clicky\logs` | Daily logs, 7 days. |
 | `%LOCALAPPDATA%\Clicky\turns` | Saved turns, only if `saveTurns` is on. |

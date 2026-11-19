@@ -21,7 +21,8 @@ internal sealed class TrayContextMenu : IDisposable
     public System.Windows.Forms.ContextMenuStrip ContextMenuStrip { get; } = new();
 
     public TrayContextMenu(ClickyConfigurationStore clickyConfigurationStore, Action askAboutScreenRequested, Action testPointingRequested,
-        Action speakTestLineRequested, Action saveDebugScreenshotsRequested, Action quitRequested)
+        Action speakTestLineRequested, Action saveDebugScreenshotsRequested, Action quitRequested,
+        Action showConversationRequested, Action clearConversationHistoryRequested)
     {
         this.clickyConfigurationStore = clickyConfigurationStore;
 
@@ -54,6 +55,9 @@ internal sealed class TrayContextMenu : IDisposable
         instantListeningMenuItem.Click += (_, _) =>
             clickyConfigurationStore.UpdateAndSave(configuration => configuration.Voice.InstantListening = !configuration.Voice.InstantListening);
         ContextMenuStrip.Items.Add(instantListeningMenuItem);
+        // The history peek without hovering: opened focused, for the keyboard and Narrator.
+        ContextMenuStrip.Items.Add("Show conversation", image: null, onClick: (_, _) => showConversationRequested());
+        ContextMenuStrip.Items.Add("Clear conversation history…", image: null, onClick: (_, _) => clearConversationHistoryRequested());
         ContextMenuStrip.Items.Add("Open config file", image: null,
             onClick: (_, _) => BackendRoutingPickerRows.OpenConfigurationFileInEditor(clickyConfigurationStore.ConfigurationFilePath));
         // Debug: the whole answer path (capture, routed backend, bubble, pointing) with a typed question instead of voice.

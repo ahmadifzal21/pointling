@@ -63,6 +63,12 @@ internal sealed class TypedScreenQuestionRunner(
     /// </summary>
     public Func<TimeSpan?> GetWaitingPhraseDelay { get; set; } = () => TimeSpan.FromSeconds(2);
 
+    /// <summary>
+    /// Each answered turn, for the history peek: the question (empty for a walkthrough's follow-up step), the reply as shown
+    /// (no seen notes), whether it was spoken, and the backend that answered. Failed and cancelled turns aren't reported.
+    /// </summary>
+    public Action<string, string, bool, string>? TurnFinished { get; set; }
+
     /// <summary>Whether to read the page when a browser is in front (config readBrowserPage).</summary>
     public Func<bool> ShouldReadBrowserPage { get; set; } = () => true;
 
@@ -437,6 +443,7 @@ internal sealed class TypedScreenQuestionRunner(
             replyPlayback.Finish(routedResponse.ResponseText);
             conversationHistory.Record(historyUserText, replyPlayback.HistoryText);
             bubbleText = replyPlayback.VisibleText;
+            TurnFinished?.Invoke(userQuestion, bubbleText, isVoice, routedResponse.AnsweringBackendKind.ToString());
             // Responding (or Idle) before pointing: both draw the triangle, which the spinner would hide during the flight.
             if (!replyPlayback.HasStartedSpeaking) interactionStateMachine.Apply(CompanionInteractionTrigger.InteractionEnded);
             ShowFinishedResponse(bubbleText);

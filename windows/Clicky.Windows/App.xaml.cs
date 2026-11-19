@@ -44,6 +44,8 @@ public partial class App : Application
     private GuidedWalkthrough? guidedWalkthrough;
     private HighlightGesture? highlightGesture;
     private Clicky.Windows.Agents.AgentJobManager? agentJobManager;
+    private ConversationLog? conversationLog;
+    private HistoryPeekWindow? historyPeekWindow;
 
     protected override void OnStartup(StartupEventArgs startupEventArgs)
     {
@@ -106,6 +108,29 @@ public partial class App : Application
         typedScreenQuestionRunner.ShouldSaveTurns = () => configurationStore.CurrentConfiguration.SaveTurns;
         typedScreenQuestionRunner.GetWaitingPhraseDelay = () =>
             configurationStore.CurrentConfiguration.Voice.WaitingPhraseDelaySeconds is > 0 and var seconds ? TimeSpan.FromSeconds(seconds) : null;
+        // The history peek at the top of the screen: every answered turn is saved (encrypted, text only) and shown there.
+        HistorySettings historySettings = clickyConfigurationStore.CurrentConfiguration.History;
+        ConversationLog history = new(ConversationLog.FolderNextTo(clickyConfigurationStore.ConfigurationFilePath)) { Keep = historySettings.Keep };
+        history.DeleteOlderThan(historySettings.RetentionDays);
+        HistoryPeekWindow peek = new(displayMonitorCatalog, history, () => configurationStore.CurrentConfiguration.PushToTalkShortcut);
+        peek.Show();
+        peek.Apply(historySettings);
+        typedScreenQuestionRunner.TurnFinished = (question, reply, isVoice, backend) =>
+        {
+            try
+            {
+                (ConversationSession session, ConversationTurn turn) = history.Append(question, reply, isVoice, backend);
+                peek.AddTurn(session, turn);
+            }
+            catch (Exception exception)
+            {
+                // The answer was already given; a history problem must not turn it into a failed turn.
+                Console.WriteLine($"Couldn't add the turn to the history: {exception}");
+            }
+        };
+        conversationLog = history;
+        historyPeekWindow = peek;
+        clickyConfigurationStore.ConfigurationChanged += ApplyHistorySettings;
         // Background jobs: a finished one is announced (when Clicky isn't talking) and its summary shown on a card.
         ITextToSpeechSpeaker speaker = textToSpeechSpeaker;
         agentJobManager = new Clicky.Windows.Agents.AgentJobManager(() => configurationStore.CurrentConfiguration.Agents,
@@ -238,7 +263,8 @@ public partial class App : Application
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
         trayContextMenu = new TrayContextMenu(clickyConfigurationStore, askAboutScreenRequested: typedScreenQuestionRunner.Run,
             testPointingRequested: pointingTestTour.Run, speakTestLineRequested: SpeakTestLine,
-            saveDebugScreenshotsRequested: SaveDebugScreenshots, quitRequested: Shutdown);
+            saveDebugScreenshotsRequested: SaveDebugScreenshots, quitRequested: Shutdown,
+            showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: ClearConversationHistory);
         trayIconManager = new TrayIconManager(trayContextMenu.ContextMenuStrip);
         trayIconManager.TrayIconLeftClicked += companionPanelWindow.TogglePanel;
         clickyConfigurationStore.WatchForHandEdits(Dispatcher);
@@ -284,6 +310,24 @@ public partial class App : Application
             // Put the toggle back to what the registry really says; that save finds them equal and stops.
             Dispatcher.BeginInvoke(SyncStartWithWindowsFromRegistry);
         }
+    }
+
+    private void ApplyHistorySettings(ClickyConfiguration clickyConfiguration)
+    {
+        if (conversationLog is not null) conversationLog.Keep = clickyConfiguration.History.Keep;
+        historyPeekWindow?.Apply(clickyConfiguration.History);
+    }
+
+    /// <summary>Tray "Clear conversation history…": deletes every saved conversation after the user says yes.</summary>
+    private void ClearConversationHistory()
+    {
+        if (conversationLog is null) return;
+        MessageBoxResult answer = MessageBox.Show("This deletes every saved conversation on this PC. You can't undo it.",
+            "Clear conversation history?", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+        conversationLog.Clear();
+        historyPeekWindow?.Reload();
+        Console.WriteLine("Conversation history cleared.");
     }
 
     private void ApplyVoiceSettings(ClickyConfiguration clickyConfiguration)
@@ -379,6 +423,7 @@ public partial class App : Application
             clickyConfigurationStore.ConfigurationChanged -= ApplyPushToTalkShortcutSetting;
             clickyConfigurationStore.ConfigurationChanged -= ApplyDictationSettings;
             clickyConfigurationStore.ConfigurationChanged -= ApplyVoiceSettings;
+            clickyConfigurationStore.ConfigurationChanged -= ApplyHistorySettings;
             clickyConfigurationStore.Dispose();
         }
 
@@ -393,6 +438,7 @@ public partial class App : Application
         textToSpeechSpeaker?.Dispose();
 
         companionPanelWindow?.Close();
+        historyPeekWindow?.Close();
         cursorOverlayManager?.Dispose();
         displayMonitorCatalog?.Dispose();
         singleInstanceMutex?.Dispose();

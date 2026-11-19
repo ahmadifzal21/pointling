@@ -59,6 +59,9 @@ public sealed class ClickyConfiguration
     /// <summary>Background jobs a reply can start with agent() (E11 T11.27).</summary>
     public AgentSettings Agents { get; set; } = new();
 
+    /// <summary>The conversation history peek at the top of the screen.</summary>
+    public HistorySettings History { get; set; } = new();
+
     /// <summary>
     /// Push-to-talk shortcut held down to talk, e.g. "ctrl+alt" (the Windows equivalent of the
     /// Mac's control+option). Modifier-only combinations are allowed.
@@ -179,6 +182,24 @@ public sealed class AgentSettings
 
     /// <summary>Each job gets a folder in here (environment variables are expanded).</summary>
     public string JobsFolder { get; set; } = @"%USERPROFILE%\Clicky Jobs";
+}
+
+public sealed class HistorySettings
+{
+    /// <summary>
+    /// Save each question and answer (text only, encrypted for your Windows account) in the history folder next to the config
+    /// file, so earlier conversations can be looked back at. Off keeps only this run's, in memory.
+    /// </summary>
+    public bool Keep { get; set; } = true;
+
+    /// <summary>Resting the pointer at the top centre of the main screen opens the history. Off: only the tray menu opens it.</summary>
+    public bool HoverReveal { get; set; } = true;
+
+    /// <summary>How long the pointer must rest at the top centre before the history opens (0.3 to 5 seconds).</summary>
+    public double RevealSeconds { get; set; } = 0.5;
+
+    /// <summary>Saved conversations older than this many days are deleted when Clicky starts; 0 keeps them all.</summary>
+    public int RetentionDays { get; set; } = 30;
 }
 
 public sealed class ApiEndpointSettings

@@ -1,0 +1,169 @@
+<!-- The conversation history peek (HeyClicky's notch peek, on Windows): a pill at the top centre of the main screen that
+     fills while the pointer rests on it, then a card with the session's turns. Built from ClickyDesignSystem tokens only;
+     the few values that have no token yet are declared here once. Placement and the hover timing live in the code-behind. -->
+<Window x:Class="Clicky.Windows.Overlay.HistoryPeekWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:ClassModifier="internal"
+        Title="Clicky conversation"
+        AutomationProperties.Name="Clicky conversation"
+        WindowStartupLocation="Manual"
+        Left="-32000"
+        Top="-32000"
+        Width="452"
+        SizeToContent="Height"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Topmost="True"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
+        TextOptions.TextFormattingMode="Display">
+    <Window.Resources>
+        <!-- The shared DS styles turn focus visuals off; opened from the tray the peek is used with the keyboard, so it draws its own ring. -->
+        <Style x:Key="PeekFocusRing">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate>
+                        <Rectangle Margin="-2" RadiusX="6" RadiusY="6" StrokeThickness="2" SnapsToDevicePixels="True"
+                                   Stroke="{StaticResource DS.OverlayCursorBlue}" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Session chevrons: secondary text when they can step, tertiary at either end (no hover there: disabled). -->
+        <Style x:Key="PeekChevronButton" TargetType="Button" BasedOn="{StaticResource DS.CircleIconButton}">
+            <Setter Property="Foreground" Value="{StaticResource DS.TextSecondary}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource PeekFocusRing}" />
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{StaticResource DS.TextTertiary}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Overlay scrollbar: the default one renders light on a dark card. A thin thumb, no track, no arrows. -->
+        <Style x:Key="PeekScrollBar" TargetType="ScrollBar">
+            <Setter Property="Width" Value="12" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Border x:Name="ThumbBar" Width="4" HorizontalAlignment="Center" CornerRadius="2"
+                                                    Background="{StaticResource DS.BorderStrong}" />
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="ThumbBar" Property="Width" Value="6" />
+                                                    <Setter TargetName="ThumbBar" Property="CornerRadius" Value="3" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- The bar floats over the turns instead of taking a column, so both text edges stay on the 16 line. -->
+        <ControlTemplate x:Key="PeekScrollViewer" TargetType="ScrollViewer">
+            <Grid>
+                <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" CanContentScroll="{TemplateBinding CanContentScroll}" />
+                <ScrollBar x:Name="PART_VerticalScrollBar" HorizontalAlignment="Right" Margin="0,4,2,4"
+                           Style="{StaticResource PeekScrollBar}"
+                           Maximum="{TemplateBinding ScrollableHeight}"
+                           ViewportSize="{TemplateBinding ViewportHeight}"
+                           Value="{Binding VerticalOffset, Mode=OneWay, RelativeSource={RelativeSource TemplatedParent}}"
+                           Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}" />
+            </Grid>
+        </ControlTemplate>
+    </Window.Resources>
+
+    <Grid>
+        <!-- The pill: hidden at rest; while the pointer rests under it, the blue bar fills over the reveal time. -->
+        <Border x:Name="Pill" Width="72" Height="4" Margin="0,6,0,0" HorizontalAlignment="Center" VerticalAlignment="Top"
+                CornerRadius="2" Background="#99ADB5B2" Opacity="0" IsHitTestVisible="False">
+            <Border x:Name="PillFill" CornerRadius="2" Background="{StaticResource DS.OverlayCursorBlue}" RenderTransformOrigin="0,0.5">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="PillFillScale" ScaleX="0" />
+                </Border.RenderTransform>
+            </Border>
+        </Border>
+
+        <Border x:Name="Card"
+                Margin="16,8,16,16"
+                VerticalAlignment="Top"
+                Visibility="Collapsed"
+                Opacity="0"
+                Background="{StaticResource DS.Surface1}"
+                BorderBrush="{StaticResource DS.BorderSubtle}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource DS.CornerRadius.Panel}">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="CardShift" />
+            </Border.RenderTransform>
+            <Border.Effect>
+                <!-- Kept stronger than a light-theme shadow: on a dark card over a light app 0.06 would not show. -->
+                <DropShadowEffect Color="Black" Opacity="0.2" BlurRadius="24" ShadowDepth="6" Direction="270" />
+            </Border.Effect>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Grid x:Name="HeaderRow" Height="40" Margin="16,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="SessionLabel" VerticalAlignment="Center" FontSize="12" FontWeight="Medium"
+                               LineHeight="16" LineStackingStrategy="BlockLineHeight" TextTrimming="CharacterEllipsis"
+                               Typography.NumeralAlignment="Tabular" Foreground="{StaticResource DS.TextSecondary}" />
+                    <Button x:Name="OlderButton" Grid.Column="1" Margin="0,0,4,0" VerticalAlignment="Center"
+                            Style="{StaticResource PeekChevronButton}" AutomationProperties.Name="Older conversation"
+                            Click="HandleOlderButtonClick">
+                        <TextBlock Text="&#xE76B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" />
+                    </Button>
+                    <Button x:Name="NewerButton" Grid.Column="2" VerticalAlignment="Center"
+                            Style="{StaticResource PeekChevronButton}" AutomationProperties.Name="Newer conversation"
+                            Click="HandleNewerButtonClick">
+                        <TextBlock Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" />
+                    </Button>
+                </Grid>
+
+                <Rectangle x:Name="HeaderDivider" Grid.Row="1" Height="1" Fill="{StaticResource DS.BorderSubtle}" />
+
+                <ScrollViewer x:Name="TurnsScroller" Grid.Row="2" Template="{StaticResource PeekScrollViewer}"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                    <StackPanel x:Name="TurnsPanel" Margin="16" />
+                </ScrollViewer>
+
+                <TextBlock x:Name="UnreadableText" Grid.Row="2" Margin="16,24" Visibility="Collapsed" TextWrapping="Wrap"
+                           FontSize="12" LineHeight="18" LineStackingStrategy="BlockLineHeight"
+                           Foreground="{StaticResource DS.TextSecondary}" Text="Clicky couldn't read this conversation." />
+
+                <Grid x:Name="EmptyState" Grid.Row="2" Height="120" Margin="16,0" Visibility="Collapsed">
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock HorizontalAlignment="Center" FontSize="13" LineHeight="20" LineStackingStrategy="BlockLineHeight"
+                                   Foreground="{StaticResource DS.TextPrimary}" Text="No questions yet." />
+                        <TextBlock x:Name="EmptyHint" Margin="0,4,0,0" HorizontalAlignment="Center" FontSize="12"
+                                   LineHeight="24" LineStackingStrategy="BlockLineHeight"
+                                   Foreground="{StaticResource DS.TextSecondary}" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
