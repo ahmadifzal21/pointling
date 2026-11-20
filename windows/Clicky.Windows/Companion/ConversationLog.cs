@@ -77,10 +77,13 @@ internal sealed class ConversationLog(string historyFolder, Func<DateTimeOffset>
         foreach (string id in memorySessions.Keys) sessions[id] = new(id, ParseSessionStart(id)!.Value);
         try
         {
-            if (Directory.Exists(historyFolder))
-                foreach (string path in Directory.EnumerateFiles(historyFolder, "*.jsonl"))
-                    if (Path.GetFileNameWithoutExtension(path) is var id && ParseSessionStart(id) is { } startedAt)
-                        sessions[id] = new(id, startedAt);
+            foreach (string path in Directory.EnumerateFiles(historyFolder, "*.jsonl"))
+                if (Path.GetFileNameWithoutExtension(path) is var id && ParseSessionStart(id) is { } startedAt)
+                    sessions[id] = new(id, startedAt);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // Nothing saved yet.
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -135,10 +138,11 @@ internal sealed class ConversationLog(string historyFolder, Func<DateTimeOffset>
 
     private ConversationSession StartSession(DateTimeOffset now)
     {
-        // Two sessions can start in the same second only after a Clear; the later one moves on a second so names stay unique.
+        // A session saved by an earlier run can have this second's name (after a restart within the second, or a clock change);
+        // the new one moves on a second so names stay unique.
         DateTimeOffset startedAt = now;
         string id = startedAt.ToString(SessionIdFormat, CultureInfo.InvariantCulture);
-        while (memorySessions.ContainsKey(id) || File.Exists(SessionPath(id)))
+        while (File.Exists(SessionPath(id)))
         {
             startedAt = startedAt.AddSeconds(1);
             id = startedAt.ToString(SessionIdFormat, CultureInfo.InvariantCulture);
@@ -154,8 +158,11 @@ internal sealed class ConversationLog(string historyFolder, Func<DateTimeOffset>
             ? new DateTimeOffset(local)
             : null;
 
-    private static string Protect(ConversationTurn turn) =>
-        Convert.ToBase64String(ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(turn, JsonOptions), Entropy, DataProtectionScope.CurrentUser));
+    private static string Protect(ConversationTurn turn) => ProtectJson(JsonSerializer.SerializeToUtf8Bytes(turn, JsonOptions));
+
+    /// <summary>One saved line: the JSON encrypted for the current Windows user, as base64.</summary>
+    internal static string ProtectJson(byte[] json) =>
+        Convert.ToBase64String(ProtectedData.Protect(json, Entropy, DataProtectionScope.CurrentUser));
 
     private static ConversationTurn? Unprotect(string line)
     {

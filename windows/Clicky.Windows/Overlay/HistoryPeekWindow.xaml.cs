@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -20,8 +22,10 @@ namespace Clicky.Windows.Overlay;
 /// <summary>
 /// The conversation history peek. Resting the pointer at the top centre of the main screen fills a small pill, then shows
 /// the session's turns; it closes half a second after the pointer leaves. The tray's "Show conversation" opens it focused,
-/// for the keyboard and Narrator. It never takes focus otherwise, lets clicks through while closed, and is left out of
-/// screenshots, so the model never reads its own history.
+/// for the keyboard and Narrator: each turn is one keyboard stop that reads as "You, time: question. Clicky: answer", Up and
+/// Down move between turns, Tab reaches its Copy button, and Esc closes it and gives the keyboard back to the app the user
+/// was in. It never takes focus otherwise, lets clicks through while closed, and is left out of screenshots, so the model
+/// never reads its own history.
 /// </summary>
 internal sealed partial class HistoryPeekWindow : Window
 {
@@ -36,6 +40,7 @@ internal sealed partial class HistoryPeekWindow : Window
     private const double MaximumCardHeightDips = 560;
     private static readonly TimeSpan HideDelay = TimeSpan.FromSeconds(0.5);
     private static readonly TimeSpan TimeStampGap = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan CopiedLabelTime = TimeSpan.FromSeconds(1.5);
 
     /// <summary>The one easing curve for the peek: a quick ease-out.</summary>
     private static readonly KeySpline EaseOut = new(0.22, 1, 0.36, 1);
@@ -46,10 +51,16 @@ internal sealed partial class HistoryPeekWindow : Window
     private readonly HoverDwell hoverDwell = new(TimeSpan.FromSeconds(0.5), HideDelay);
     private readonly DispatcherTimer pointerTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly Stopwatch clock = Stopwatch.StartNew();
+
+    /// <summary>Kept in a field: Windows calls it for as long as the hook lives.</summary>
+    private readonly WinEventProcedure foregroundChanged;
+
+    private IntPtr foregroundHook;
     private IReadOnlyList<ConversationSession> sessions = [];
     private int shownSessionIndex;
     private DateTimeOffset? lastShownTurnAt;
     private bool isCardShown;
+    private PeekTurn? copyShownForFocus;
     private IntPtr windowHandle;
 
     public HistoryPeekWindow(DisplayMonitorCatalog displayMonitorCatalog, ConversationLog conversationLog, Func<string> getPushToTalkShortcut)
@@ -57,14 +68,41 @@ internal sealed partial class HistoryPeekWindow : Window
         this.displayMonitorCatalog = displayMonitorCatalog;
         this.conversationLog = conversationLog;
         this.getPushToTalkShortcut = getPushToTalkShortcut;
+        foregroundChanged = (_, _, window, _, _, _, _) => RememberForeground(window);
+        IsPointerBlocked = () => IsMouseButtonDown() || IsFullscreenAppInFront();
+        Now = () => clock.Elapsed;
         InitializeComponent();
         pointerTimer.Tick += (_, _) => FollowPointer();
         displayMonitorCatalog.MonitorsChanged += PlaceOnMainMonitor;
-        Deactivated += (_, _) => { if (hoverDwell.IsOpenedByKeyboard) Collapse(); };
-        KeyDown += (_, keyEventArgs) => { if (keyEventArgs.Key == Key.Escape) Collapse(); };
+        Deactivated += (_, _) => HandleDeactivated();
+        PreviewKeyDown += HandlePreviewKeyDown;
+        GotFocus += (_, routedEventArgs) => FollowFocusForCopy(TurnOf(routedEventArgs.OriginalSource));
         AddPressFeedback(OlderButton);
         AddPressFeedback(NewerButton);
     }
+
+    /// <summary>Where the pointer is, in physical pixels (null if Windows can't say). Swapped in tests.</summary>
+    internal Func<(int X, int Y)?> ReadCursor { get; set; } = ReadSystemCursor;
+
+    /// <summary>A mouse button is held (a window drag: Snap Layouts live up here) or a fullscreen app is in front. Swapped in tests.</summary>
+    internal Func<bool> IsPointerBlocked { get; set; }
+
+    internal Func<TimeSpan> Now { get; set; }
+
+    /// <summary>Windows' "Animation effects" setting: off makes every transition instant. Swapped in tests.</summary>
+    internal Func<bool> AreAnimationsOn { get; set; } = () => SystemParameters.ClientAreaAnimation;
+
+    internal Func<string, bool> CopyText { get; set; } = CompanionActions.Copy;
+
+    /// <summary>Gives the keyboard back to a window (on Esc). Swapped in tests, so a test run never moves the user's focus.</summary>
+    internal Action<IntPtr> ReturnFocus { get; set; } = ReturnFocusTo;
+
+    /// <summary>The last window the user was in that isn't Clicky or the taskbar (clicking the tray icon activates the taskbar).</summary>
+    internal IntPtr WindowToReturnTo { get; private set; }
+
+    internal bool IsCardShown => isCardShown;
+
+    internal IReadOnlyList<PeekTurn> Turns => TurnsPanel.Children.OfType<PeekTurn>().ToArray();
 
     /// <summary>Applies the history settings: the reveal time and whether hovering opens the peek at all.</summary>
     public void Apply(HistorySettings historySettings)
@@ -80,14 +118,22 @@ internal sealed partial class HistoryPeekWindow : Window
         ShowPill(false);
     }
 
-    /// <summary>The tray's "Show conversation": opens focused, so Tab, Esc and Narrator work; closes on Esc or a click elsewhere.</summary>
+    /// <summary>
+    /// The tray's "Show conversation": opens focused on the newest turn, so Narrator reads it at once; Up/Down, Tab and Esc
+    /// work from there. Closes on Esc (giving the keyboard back to the user's app) or a click elsewhere.
+    /// </summary>
     public void ShowFromTray()
     {
         hoverDwell.OpenByKeyboard();
         Expand();
         Activate();
-        Dispatcher.BeginInvoke(DispatcherPriority.Input, () => MoveFocus(new TraversalRequest(FocusNavigationDirection.First)));
+        IInputElement start = Turns.LastOrDefault() ?? (IInputElement)(EmptyState.Visibility == Visibility.Visible ? EmptyTitle : UnreadableText);
+        FocusManager.SetFocusedElement(this, start);
+        // Keyboard focus only after the activation's own messages: WPF gives the window itself focus on WM_SETFOCUS, which
+        // arrives after Activate returns, and Narrator would then read only the window's name.
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { if (isCardShown) FocusElement(start); });
     }
+
 
     /// <summary>A turn just recorded: shown at once when the newest session is on screen, else picked up on the next open.</summary>
     public void AddTurn(ConversationSession session, ConversationTurn turn)
@@ -122,30 +168,73 @@ internal sealed partial class HistoryPeekWindow : Window
         SetWindowLong(windowHandle, GWL_EXSTYLE, GetWindowLong(windowHandle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT);
         SetWindowDisplayAffinity(windowHandle, WDA_EXCLUDEFROMCAPTURE); // Best effort: older Windows simply shows it in captures.
         HwndSource.FromHwnd(windowHandle).AddHook(HandleWindowMessage);
+        RememberForeground(GetForegroundWindow());
+        foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, foregroundChanged, 0, 0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         PlaceOnMainMonitor();
     }
 
     protected override void OnClosed(EventArgs eventArgs)
     {
         pointerTimer.Stop();
+        UnhookWinEvent(foregroundHook);
         displayMonitorCatalog.MonitorsChanged -= PlaceOnMainMonitor;
         base.OnClosed(eventArgs);
     }
 
     /// <summary>Clicks on the peek (Copy, the chevrons, the scrollbar) leave the user's app in front, unless it was opened from the tray.</summary>
-    private IntPtr HandleWindowMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    internal IntPtr HandleWindowMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (message != WM_MOUSEACTIVATE || hoverDwell.IsOpenedByKeyboard) return IntPtr.Zero;
         handled = true;
         return MA_NOACTIVATE;
     }
 
-    private DisplayMonitor MainMonitor => displayMonitorCatalog.Monitors.FirstOrDefault(monitor => monitor.IsPrimary) ?? displayMonitorCatalog.Monitors[0];
+    /// <summary>Esc closes the peek; Up and Down move between turns (from a turn or its Copy button).</summary>
+    internal void HandlePreviewKeyDown(object sender, KeyEventArgs keyEventArgs)
+    {
+        if (keyEventArgs.Key == Key.Escape)
+        {
+            CloseFromKeyboard();
+            keyEventArgs.Handled = true;
+            return;
+        }
+        if (keyEventArgs.Key is not (Key.Up or Key.Down) || TurnOf(FocusManager.GetFocusedElement(this)) is not { } focusedTurn) return;
+        IReadOnlyList<PeekTurn> turns = Turns;
+        int next = turns.ToList().IndexOf(focusedTurn) + (keyEventArgs.Key == Key.Down ? 1 : -1);
+        if (next >= 0 && next < turns.Count) FocusElement(turns[next]);
+        keyEventArgs.Handled = true; // At either end too: the arrow must not scroll the list away from the focused turn.
+    }
+
+    /// <summary>Opened from the tray, a click elsewhere closes the peek; that click already put the keyboard where the user wants it.</summary>
+    internal void HandleDeactivated()
+    {
+        if (hoverDwell.IsOpenedByKeyboard) Collapse();
+    }
+
+    /// <summary>
+    /// Records the window the user is in, so Esc can give the keyboard back. Clicky's own windows and the taskbar don't count:
+    /// opening the tray menu activates the taskbar, and the peek opens from that menu.
+    /// </summary>
+    internal void RememberForeground(IntPtr window)
+    {
+        // Windows 11 reports the taskbar's XAML input child (Windows.UI.Input.InputSite.WindowClass), not Shell_TrayWnd itself.
+        window = GetAncestor(window, GA_ROOT);
+        if (window == IntPtr.Zero || IsTaskbarWindow(window)) return;
+        GetWindowThreadProcessId(window, out uint processId);
+        if (processId == Environment.ProcessId) return;
+        WindowToReturnTo = window;
+    }
+
+    internal static bool IsTaskbarWindow(IntPtr window) =>
+        ClassName(window) is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow" or "TopLevelWindowForOverflowXamlIsland";
+
+    /// <summary>The primary monitor: the catalog always lists it first.</summary>
+    private DisplayMonitor MainMonitor => displayMonitorCatalog.Monitors[0];
 
     /// <summary>Centred on the main monitor, at the top of its work area (below a taskbar docked at the top).</summary>
-    private void PlaceOnMainMonitor()
+    internal void PlaceOnMainMonitor()
     {
-        if (windowHandle == IntPtr.Zero) return;
         DisplayMonitor monitor = MainMonitor;
         int windowWidthPixels = (int)Math.Round((CardWidthDips + 2 * ShadowMarginDips) * monitor.DpiScaleX);
         int left = monitor.Bounds.Left + (monitor.Bounds.Width - windowWidthPixels) / 2;
@@ -153,19 +242,30 @@ internal sealed partial class HistoryPeekWindow : Window
         Card.MaxHeight = Math.Min(monitor.WorkArea.Height / monitor.DpiScaleY * 0.6, MaximumCardHeightDips);
     }
 
-    private void FollowPointer()
+    /// <summary>The hot zone's centre on the main monitor, in physical pixels (where a resting pointer opens the peek).</summary>
+    internal (int X, int Y) HotZoneCentre
     {
-        if (!GetCursorPos(out NativePoint pointer)) return;
+        get
+        {
+            DisplayMonitor monitor = MainMonitor;
+            return (monitor.Bounds.Left + monitor.Bounds.Width / 2, monitor.WorkArea.Top + (int)(HotZoneHeightDips / 2 * monitor.DpiScaleY));
+        }
+    }
+
+    /// <summary>One look at the pointer (every 100 ms while hover reveal is on): opens, keeps open or closes the peek.</summary>
+    internal void FollowPointer()
+    {
+        if (ReadCursor() is not { } pointer) return;
         DisplayMonitor monitor = MainMonitor;
         double zoneHalfWidth = HotZoneWidthDips / 2 * monitor.DpiScaleX;
         double zoneCentre = monitor.Bounds.Left + monitor.Bounds.Width / 2.0;
         bool isInZone = pointer.X >= zoneCentre - zoneHalfWidth && pointer.X <= zoneCentre + zoneHalfWidth
             && pointer.Y >= monitor.Bounds.Top && pointer.Y <= monitor.WorkArea.Top + HotZoneHeightDips * monitor.DpiScaleY;
         bool isOnPanel = isCardShown && IsOnPanel(pointer, monitor);
-        // Only asked while it matters: a held button means a window drag (Snap Layouts live up here), fullscreen means a game or video.
-        bool isBlocked = (isInZone || hoverDwell.State == HoverDwellState.Arming) && (IsMouseButtonDown() || IsFullscreenAppInFront());
+        // Only asked while it matters: these checks cost a few system calls.
+        bool isBlocked = (isInZone || hoverDwell.State == HoverDwellState.Arming) && IsPointerBlocked();
         HoverDwellState before = hoverDwell.State;
-        HoverDwellStep step = hoverDwell.Tick(clock.Elapsed, isInZone, isOnPanel, isBlocked);
+        HoverDwellStep step = hoverDwell.Tick(Now(), isInZone, isOnPanel, isBlocked);
         if (step.State == before) return;
         switch (step.State)
         {
@@ -184,9 +284,9 @@ internal sealed partial class HistoryPeekWindow : Window
         }
     }
 
-    private bool IsOnPanel(NativePoint pointer, DisplayMonitor monitor)
+    private bool IsOnPanel((int X, int Y) pointer, DisplayMonitor monitor)
     {
-        if (!GetWindowRect(windowHandle, out NativeRect windowRect)) return false;
+        GetWindowRect(windowHandle, out NativeRect windowRect); // Only asked while the card is shown, so the handle is live.
         double inset = (ShadowMarginDips - PanelSlackDips) * monitor.DpiScaleX;
         return pointer.X >= windowRect.Left + inset && pointer.X <= windowRect.Right - inset
             && pointer.Y >= windowRect.Top && pointer.Y <= windowRect.Bottom - inset;
@@ -226,6 +326,17 @@ internal sealed partial class HistoryPeekWindow : Window
         Animate(Card, OpacityProperty, null, 0, 140, () => { if (!isCardShown) Card.Visibility = Visibility.Collapsed; });
     }
 
+    /// <summary>
+    /// Esc. Opened from the tray, the peek is the active window, and it stays on screen (for the pill) after it closes, so
+    /// without this the user's next keystrokes would go nowhere: the keyboard goes back to the app they were in.
+    /// </summary>
+    private void CloseFromKeyboard()
+    {
+        bool wasOpenedByKeyboard = hoverDwell.IsOpenedByKeyboard;
+        Collapse();
+        if (wasOpenedByKeyboard) ReturnFocus(WindowToReturnTo);
+    }
+
     private void LoadNewestSession()
     {
         sessions = conversationLog.Sessions();
@@ -236,6 +347,7 @@ internal sealed partial class HistoryPeekWindow : Window
     {
         TurnsPanel.Children.Clear();
         lastShownTurnAt = null;
+        copyShownForFocus = null;
         bool isEmpty = sessions.Count == 0;
         EmptyState.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
         HeaderRow.Visibility = HeaderDivider.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
@@ -267,22 +379,26 @@ internal sealed partial class HistoryPeekWindow : Window
     {
         ShowSession(shownSessionIndex + step);
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, TurnsScroller.ScrollToEnd);
-        // At either end the button that was clicked is now disabled; keep keyboard focus on the one that still steps.
-        if (OlderButton.IsKeyboardFocused && !OlderButton.IsEnabled) NewerButton.Focus();
-        else if (NewerButton.IsKeyboardFocused && !NewerButton.IsEnabled) OlderButton.Focus();
+        // At either end the button that was used is now disabled; keep the keyboard on the one that still steps.
+        IInputElement? focused = FocusManager.GetFocusedElement(this);
+        if (focused == OlderButton && !OlderButton.IsEnabled) FocusElement(NewerButton);
+        else if (focused == NewerButton && !NewerButton.IsEnabled) FocusElement(OlderButton);
     }
 
     /// <summary>"Hold [ctrl] [alt] and ask about your screen.", with the keys of the configured talk shortcut drawn as key caps.</summary>
     private void FillEmptyHint()
     {
+        string[] keys = getPushToTalkShortcut().Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(key => key.ToLowerInvariant()).ToArray();
         EmptyHint.Inlines.Clear();
         EmptyHint.Inlines.Add(new Run("Hold "));
-        foreach (string key in getPushToTalkShortcut().Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        foreach (string key in keys)
         {
-            EmptyHint.Inlines.Add(new InlineUIContainer(KeyCap(key.ToLowerInvariant())) { BaselineAlignment = BaselineAlignment.Center });
+            EmptyHint.Inlines.Add(new InlineUIContainer(KeyCap(key)) { BaselineAlignment = BaselineAlignment.Center });
             EmptyHint.Inlines.Add(new Run(" "));
         }
         EmptyHint.Inlines.Add(new Run("and ask about your screen."));
+        AutomationProperties.SetName(EmptyTitle, $"No questions yet. Hold {string.Join(" ", keys)} and ask about your screen.");
     }
 
     private Border KeyCap(string key) => new()
@@ -297,14 +413,15 @@ internal sealed partial class HistoryPeekWindow : Window
 
     /// <summary>
     /// One turn: a time stamp when the clock moved on, the question in a chip on the right, the reply as plain text on the left,
-    /// and a Copy button that shows on hover or keyboard focus. A walkthrough's follow-up has no question, so no chip.
+    /// and a Copy button that shows on hover or keyboard focus. A walkthrough's follow-up has no question, so no chip. The
+    /// whole turn is one keyboard stop, named for Narrator.
     /// </summary>
-    private UIElement AddTurnElement(ConversationTurn turn)
+    private PeekTurn AddTurnElement(ConversationTurn turn)
     {
-        StackPanel turnPanel = new() { Margin = new Thickness(0, TurnsPanel.Children.Count == 0 ? 0 : 16, 0, 0) };
+        StackPanel turnPanel = new();
         string time = ConversationLabels.Time(turn.At, CultureInfo.CurrentCulture);
-        bool hasQuestion = turn.User.Trim().Length > 0;
-        if (hasQuestion)
+        string question = turn.User.Trim();
+        if (question.Length > 0)
         {
             if (lastShownTurnAt is not { } previous || turn.At - previous >= TimeStampGap)
             {
@@ -321,16 +438,6 @@ internal sealed partial class HistoryPeekWindow : Window
                 Typography.SetNumeralAlignment(timeStamp, FontNumeralAlignment.Tabular);
                 turnPanel.Children.Add(timeStamp);
             }
-            TextBlock question = new()
-            {
-                Text = turn.User.Trim(),
-                FontSize = 12,
-                LineHeight = 18,
-                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = Token("DS.TextSecondary")
-            };
-            AutomationProperties.SetName(question, $"You, {time}: {turn.User.Trim()}");
             turnPanel.Children.Add(new Border
             {
                 Background = Token("DS.Surface3"),
@@ -338,7 +445,15 @@ internal sealed partial class HistoryPeekWindow : Window
                 Padding = new Thickness(12, 8, 12, 8),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 MaxWidth = 300,
-                Child = question
+                Child = new TextBlock
+                {
+                    Text = question,
+                    FontSize = 12,
+                    LineHeight = 18,
+                    LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = Token("DS.TextSecondary")
+                }
             });
         }
         lastShownTurnAt = turn.At;
@@ -347,7 +462,6 @@ internal sealed partial class HistoryPeekWindow : Window
         reply.Foreground = Token("DS.TextPrimary");
         reply.LineHeight = 20;
         reply.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-        AutomationProperties.SetName(reply, $"Clicky: {turn.Reply}");
 
         Button copyButton = new()
         {
@@ -359,11 +473,11 @@ internal sealed partial class HistoryPeekWindow : Window
         };
         AutomationProperties.SetName(copyButton, "Copy answer");
         AddPressFeedback(copyButton);
-        DispatcherTimer copiedTimer = new() { Interval = TimeSpan.FromSeconds(1.5) };
+        DispatcherTimer copiedTimer = new() { Interval = CopiedLabelTime };
         copiedTimer.Tick += (_, _) => { copiedTimer.Stop(); copyButton.Content = "Copy"; };
         copyButton.Click += (_, _) =>
         {
-            if (!CompanionActions.Copy(turn.Reply)) return;
+            if (!CopyText(turn.Reply)) return;
             copyButton.Content = "Copied";
             copiedTimer.Stop();
             copiedTimer.Start();
@@ -380,22 +494,63 @@ internal sealed partial class HistoryPeekWindow : Window
             Child = copyButton
         };
 
-        Grid replyRow = new() { Margin = new Thickness(0, hasQuestion ? 8 : 0, 0, 0), Background = Brushes.Transparent };
+        Grid replyRow = new() { Margin = new Thickness(0, question.Length > 0 ? 8 : 0, 0, 0), Background = Brushes.Transparent };
         replyRow.Children.Add(reply);
         replyRow.Children.Add(copyBacking);
-        void ShowCopy(bool isShown) => Animate(copyBacking, OpacityProperty, null, isShown ? 1 : 0, 120);
-        replyRow.MouseEnter += (_, _) => ShowCopy(true);
-        replyRow.MouseLeave += (_, _) => { if (!copyButton.IsKeyboardFocused) ShowCopy(false); };
-        copyButton.GotKeyboardFocus += (_, _) => ShowCopy(true);
-        copyButton.LostKeyboardFocus += (_, _) => { if (!replyRow.IsMouseOver) ShowCopy(false); };
         turnPanel.Children.Add(replyRow);
 
-        TurnsPanel.Children.Add(turnPanel);
-        return turnPanel;
+        PeekTurn peekTurn = new(SpokenText(time, question, turn.Reply), copyBacking, replyRow)
+        {
+            Margin = new Thickness(0, TurnsPanel.Children.Count == 0 ? 0 : 16, 0, 0),
+            Content = turnPanel,
+            FocusVisualStyle = (Style)FindResource("PeekFocusRing")
+        };
+        copyButton.Tag = peekTurn; // So Up/Down and the Copy reveal know which turn a focused Copy button belongs to.
+        replyRow.MouseEnter += (_, _) => ShowCopy(peekTurn, true);
+        replyRow.MouseLeave += (_, _) => { if (copyShownForFocus != peekTurn) ShowCopy(peekTurn, false); };
+
+        TurnsPanel.Children.Add(peekTurn);
+        return peekTurn;
+    }
+
+    /// <summary>
+    /// What Narrator reads for a turn: "You, 2:14 PM: Where is Save? Clicky: Top right." The question gets a full stop only
+    /// when it has no end punctuation, and the reply loses its ** bold marks.
+    /// </summary>
+    internal static string SpokenText(string time, string question, string reply)
+    {
+        string spokenReply = "Clicky: " + reply.Replace("**", "", StringComparison.Ordinal);
+        if (question.Length == 0) return spokenReply;
+        return $"You, {time}: {question}{(question[^1] is '.' or '?' or '!' ? "" : ".")} {spokenReply}";
+    }
+
+    private static PeekTurn? TurnOf(object? element) => element switch
+    {
+        PeekTurn turn => turn,
+        FrameworkElement { Tag: PeekTurn turn } => turn,
+        _ => null
+    };
+
+    /// <summary>The Copy button shows for the turn the keyboard is on (and hides on the one it left, unless the pointer is there).</summary>
+    private void FollowFocusForCopy(PeekTurn? focusedTurn)
+    {
+        if (focusedTurn == copyShownForFocus) return;
+        if (copyShownForFocus is { } previous && !previous.ReplyRow.IsMouseOver) ShowCopy(previous, false);
+        copyShownForFocus = focusedTurn;
+        if (focusedTurn is not null) ShowCopy(focusedTurn, true);
+    }
+
+    private void ShowCopy(PeekTurn turn, bool isShown) => Animate(turn.CopyBacking, OpacityProperty, null, isShown ? 1 : 0, 120);
+
+    /// <summary>Moves focus inside the peek: logical focus always, keyboard focus too when the peek is the active window.</summary>
+    private void FocusElement(IInputElement element)
+    {
+        FocusManager.SetFocusedElement(this, element);
+        Keyboard.Focus(element);
     }
 
     /// <summary>Buttons press in to 0.98 while held; nothing scales on hover.</summary>
-    private static void AddPressFeedback(ButtonBase button)
+    private void AddPressFeedback(ButtonBase button)
     {
         ScaleTransform scale = new(1, 1);
         button.RenderTransform = scale;
@@ -414,9 +569,9 @@ internal sealed partial class HistoryPeekWindow : Window
     /// Every peek transition: one ease-out curve, opacity and transforms only. With Windows animation effects off the change
     /// is instant (the pill's fill is feedback, so it is animated separately and always plays).
     /// </summary>
-    private static void Animate(IAnimatable target, DependencyProperty property, double? from, double to, int milliseconds, Action? completed = null)
+    private void Animate(IAnimatable target, DependencyProperty property, double? from, double to, int milliseconds, Action? completed = null)
     {
-        Duration duration = TimeSpan.FromMilliseconds(SystemParameters.ClientAreaAnimation ? milliseconds : 0);
+        Duration duration = TimeSpan.FromMilliseconds(AreAnimationsOn() ? milliseconds : 0);
         DoubleAnimationUsingKeyFrames animation = new() { Duration = duration };
         if (from is { } start) animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(start, KeyTime.FromTimeSpan(TimeSpan.Zero)));
         animation.KeyFrames.Add(new SplineDoubleKeyFrame(to, KeyTime.FromTimeSpan(duration.TimeSpan), EaseOut));
@@ -428,38 +583,55 @@ internal sealed partial class HistoryPeekWindow : Window
 
     private void SetClickThrough(bool isClickThrough)
     {
-        if (windowHandle == IntPtr.Zero) return;
         int exStyle = GetWindowLong(windowHandle, GWL_EXSTYLE);
         SetWindowLong(windowHandle, GWL_EXSTYLE, isClickThrough ? exStyle | WS_EX_TRANSPARENT : exStyle & ~WS_EX_TRANSPARENT);
     }
 
-    private static bool IsMouseButtonDown() => (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 || (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+    private static (int X, int Y)? ReadSystemCursor() => GetCursorPos(out NativePoint point) ? (point.X, point.Y) : null;
+
+    internal static bool IsMouseButtonDown() => (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 || (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
 
     /// <summary>
     /// A fullscreen game, video or presentation is in front: Windows says so (Direct3D fullscreen, presentation mode), or the
-    /// front window covers a whole monitor without being merely maximized. Not QUNS_BUSY: Windows reports it with an ordinary
-    /// maximized editor in front (seen 2026-11-20), which would have kept the peek from ever opening.
+    /// front window covers a whole monitor. Not QUNS_BUSY: Windows reports it with an ordinary maximized editor in front
+    /// (seen 2026-11-20), which would have kept the peek from ever opening.
     /// </summary>
-    private bool IsFullscreenAppInFront()
+    internal bool IsFullscreenAppInFront() =>
+        SHQueryUserNotificationState(out int state) == 0 && state is QUNS_RUNNING_D3D_FULL_SCREEN or QUNS_PRESENTATION_MODE
+        || IsFullscreenWindow(GetForegroundWindow());
+
+    /// <summary>The window covers a whole monitor without being merely maximized, and isn't the desktop or the peek itself.</summary>
+    internal bool IsFullscreenWindow(IntPtr window)
     {
-        if (SHQueryUserNotificationState(out int state) == 0 && state is QUNS_RUNNING_D3D_FULL_SCREEN or QUNS_PRESENTATION_MODE) return true;
-        IntPtr front = GetForegroundWindow();
-        if (front == IntPtr.Zero || front == windowHandle || front == GetShellWindow() || IsZoomed(front)) return false;
-        System.Text.StringBuilder className = new(32);
-        GetClassName(front, className, className.Capacity);
-        if (className.ToString() is "WorkerW" or "Progman") return false; // The desktop.
-        if (!GetWindowRect(front, out NativeRect rect)) return false;
+        if (window == IntPtr.Zero || window == windowHandle || window == GetShellWindow() || IsZoomed(window)) return false;
+        if (ClassName(window) is "WorkerW" or "Progman") return false; // The desktop.
+        if (!GetWindowRect(window, out NativeRect rect)) return false;
         return displayMonitorCatalog.Monitors.Any(monitor => rect.Left <= monitor.Bounds.Left && rect.Top <= monitor.Bounds.Top
             && rect.Right >= monitor.Bounds.Right && rect.Bottom >= monitor.Bounds.Bottom);
     }
+
+    private static string ClassName(IntPtr window)
+    {
+        StringBuilder className = new(64);
+        GetClassName(window, className, className.Capacity);
+        return className.ToString();
+    }
+
+    /// <summary>Hands the keyboard back to the window the user was in, if it still exists.</summary>
+    internal static void ReturnFocusTo(IntPtr window)
+    {
+        if (IsWindow(window)) SetForegroundWindow(window);
+    }
+
+    private delegate void WinEventProcedure(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint thread, uint time);
 
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
     private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
-    private const int WM_MOUSEACTIVATE = 0x0021;
-    private static readonly IntPtr MA_NOACTIVATE = 3;
+    internal const int WM_MOUSEACTIVATE = 0x0021;
+    internal static readonly IntPtr MA_NOACTIVATE = 3;
     private static readonly IntPtr HWND_TOPMOST = -1;
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOACTIVATE = 0x0010;
@@ -467,6 +639,10 @@ internal sealed partial class HistoryPeekWindow : Window
     private const int VK_RBUTTON = 0x02;
     private const int QUNS_RUNNING_D3D_FULL_SCREEN = 3;
     private const int QUNS_PRESENTATION_MODE = 4;
+    private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+    private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+    private const uint GA_ROOT = 2;
 
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X; public int Y; }
     [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left; public int Top; public int Right; public int Bottom; }
@@ -480,7 +656,43 @@ internal sealed partial class HistoryPeekWindow : Window
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int virtualKey);
     [DllImport("shell32.dll")] private static extern int SHQueryUserNotificationState(out int state);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr handle);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr handle);
     [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr handle, uint flags);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr handle);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr handle, System.Text.StringBuilder className, int maxCount);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr handle, StringBuilder className, int maxCount);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventProcedure procedure, uint processId, uint threadId, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+}
+
+/// <summary>
+/// One turn in the history peek and one keyboard stop. Narrator reads its name ("You, 2:14 PM: question. Clicky: answer")
+/// when it gets focus, as an item of the conversation list.
+/// </summary>
+internal sealed class PeekTurn : ContentControl
+{
+    public PeekTurn(string spokenText, Border copyBacking, Grid replyRow)
+    {
+        Focusable = true;
+        IsTabStop = true;
+        CopyBacking = copyBacking;
+        ReplyRow = replyRow;
+        AutomationProperties.SetName(this, spokenText);
+    }
+
+    /// <summary>The Copy button's backing, faded in for the turn under the pointer or the keyboard.</summary>
+    internal Border CopyBacking { get; }
+
+    internal Grid ReplyRow { get; }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new PeekTurnAutomationPeer(this);
+
+    private sealed class PeekTurnAutomationPeer(PeekTurn owner) : FrameworkElementAutomationPeer(owner)
+    {
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.ListItem;
+
+        protected override string GetClassNameCore() => nameof(PeekTurn);
+    }
 }

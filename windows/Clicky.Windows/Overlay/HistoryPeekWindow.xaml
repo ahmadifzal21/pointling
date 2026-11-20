@@ -22,6 +22,12 @@
         FontFamily="Segoe UI Variable Text, Segoe UI"
         TextOptions.TextFormattingMode="Display">
     <Window.Resources>
+      <ResourceDictionary>
+        <!-- Its own copy of the tokens, so the peek doesn't depend on the app object (and can be built in tests). -->
+        <ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary Source="/Clicky;component/Tray/ClickyDesignSystem.xaml" />
+        </ResourceDictionary.MergedDictionaries>
+
         <!-- The shared DS styles turn focus visuals off; opened from the tray the peek is used with the keyboard, so it draws its own ring. -->
         <Style x:Key="PeekFocusRing">
             <Setter Property="Control.Template">
@@ -86,6 +92,7 @@
                            Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}" />
             </Grid>
         </ControlTemplate>
+      </ResourceDictionary>
     </Window.Resources>
 
     <Grid>
@@ -146,17 +153,21 @@
                 <Rectangle x:Name="HeaderDivider" Grid.Row="1" Height="1" Fill="{StaticResource DS.BorderSubtle}" />
 
                 <ScrollViewer x:Name="TurnsScroller" Grid.Row="2" Template="{StaticResource PeekScrollViewer}"
+                              AutomationProperties.Name="Conversation"
                               VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                     <StackPanel x:Name="TurnsPanel" Margin="16" />
                 </ScrollViewer>
 
+                <!-- Focusable so that, opened from the tray, Narrator reads it instead of nothing. -->
                 <TextBlock x:Name="UnreadableText" Grid.Row="2" Margin="16,24" Visibility="Collapsed" TextWrapping="Wrap"
+                           Focusable="True" FocusVisualStyle="{x:Null}"
                            FontSize="12" LineHeight="18" LineStackingStrategy="BlockLineHeight"
                            Foreground="{StaticResource DS.TextSecondary}" Text="Clicky couldn't read this conversation." />
 
                 <Grid x:Name="EmptyState" Grid.Row="2" Height="120" Margin="16,0" Visibility="Collapsed">
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock HorizontalAlignment="Center" FontSize="13" LineHeight="20" LineStackingStrategy="BlockLineHeight"
+                        <TextBlock x:Name="EmptyTitle" HorizontalAlignment="Center" FontSize="13" LineHeight="20"
+                                   LineStackingStrategy="BlockLineHeight" Focusable="True" FocusVisualStyle="{x:Null}"
                                    Foreground="{StaticResource DS.TextPrimary}" Text="No questions yet." />
                         <TextBlock x:Name="EmptyHint" Margin="0,4,0,0" HorizontalAlignment="Center" FontSize="12"
                                    LineHeight="24" LineStackingStrategy="BlockLineHeight"

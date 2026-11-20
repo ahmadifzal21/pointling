@@ -59,6 +59,25 @@ public class HoverDwellTests
     }
 
     [Fact]
+    public void AZeroRevealTime_ShowsAFullBarAndOpensOnTheNextLook()
+    {
+        HoverDwell dwell = new(TimeSpan.Zero, HideDelay);
+        Assert.Equal(new HoverDwellStep(HoverDwellState.Arming, 1), dwell.Tick(Seconds(0), true, false, false));
+        Assert.Equal(HoverDwellState.Open, dwell.Tick(Seconds(0.1), true, false, false).State);
+
+        dwell.RevealTime = Seconds(1);
+        Assert.Equal(Seconds(1), dwell.RevealTime);
+    }
+
+    [Fact]
+    public void Hidden_StaysHiddenWhileThePointerIsElsewhere()
+    {
+        HoverDwell dwell = new(Reveal, HideDelay);
+        Assert.Equal(new HoverDwellStep(HoverDwellState.Hidden, 0), dwell.Tick(Seconds(0), false, false, false));
+        Assert.Equal(HoverDwellState.Hidden, dwell.Tick(Seconds(1), false, isOnPanel: true, false).State); // The panel isn't shown yet.
+    }
+
+    [Fact]
     public void OpenedByKeyboard_IgnoresThePointerUntilClosed()
     {
         HoverDwell dwell = new(Reveal, HideDelay);

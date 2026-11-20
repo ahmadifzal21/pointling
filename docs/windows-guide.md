@@ -135,7 +135,10 @@ later.
 - A new conversation starts when Clicky starts, or after 30 minutes without a question.
 - It doesn't open while you drag a window (a mouse button is held) or while a fullscreen game, video or presentation is in
   front, and it lets clicks through to the app below while it's closed.
-- Without the mouse: tray menu > **Show conversation** opens it with keyboard focus (Tab, Esc, Narrator).
+- Without the mouse: tray menu > **Show conversation** opens it with the keyboard on your latest question and answer.
+  **Up** and **Down** move between turns, **Tab** reaches that turn's **Copy** (Enter or Space copies), and **Esc** closes
+  it and puts the keyboard back in the app you were using. Narrator reads each turn as "You, 2:14 PM: your question.
+  Clicky: the answer".
 - Like the rest of Clicky, it is left out of screenshots, so the AI never sees it.
 
 ### What goes with each question
