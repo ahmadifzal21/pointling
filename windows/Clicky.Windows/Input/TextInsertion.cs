@@ -12,13 +12,14 @@ internal enum TextInsertionResult
     FocusMoved,
     /// <summary>The window runs as administrator, and Windows silently drops typing from a normal app (UIPI).</summary>
     WindowIsElevated,
-    /// <summary>The clipboard was locked by another app or the keys couldn't be sent.</summary>
+    /// <summary>The keys couldn't be sent (with the clipboard locked by another app, typing the characters failed too).</summary>
     Failed,
 }
 
 /// <summary>
 /// Types dictated text into the window the user was in, the way Wispr Flow, Handy and OpenWhispr do: put it on the clipboard,
 /// send the paste keys, put the old clipboard text back. The dictation is marked to stay out of Win+V history and cloud sync.
+/// If another app has the clipboard locked, the characters are typed instead.
 /// Runs on the UI (STA) thread.
 /// </summary>
 internal static class TextInsertion
@@ -41,7 +42,8 @@ internal static class TextInsertion
         }
         catch (Exception exception) when (exception is COMException or ExternalException)
         {
-            return TextInsertionResult.Failed; // Another app has the clipboard open.
+            // Another app has the clipboard open: type the characters instead, which never touches the clipboard.
+            return TypeText(text) ? TextInsertionResult.Inserted : TextInsertionResult.Failed;
         }
 
         if (!SendPasteKeys(PasteKeyFor(WindowClassName(targetWindow)))) return TextInsertionResult.Failed;
@@ -109,6 +111,31 @@ internal static class TextInsertion
     private static Input KeyInput(ushort virtualKey, uint flags) =>
         new() { Type = INPUT_KEYBOARD, Keyboard = new KeyboardInput { VirtualKey = virtualKey, Flags = flags } };
 
+    // shortcut: slower than a paste for long notes, and unchecked with an IME on or in apps that read raw scan codes; only used when
+    // the clipboard is locked.
+    private static bool TypeText(string text)
+    {
+        Input[] inputs = TypingKeys(text).Select(key => new Input { Type = INPUT_KEYBOARD, Keyboard = key }).ToArray();
+        return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()) == inputs.Length;
+    }
+
+    /// <summary>
+    /// The key events that type the text one UTF-16 unit at a time (an emoji is two units, each pressed and released). A line break
+    /// is Shift+Enter: a plain Enter would send the message in a chat app, where a pasted line break doesn't.
+    /// </summary>
+    internal static KeyboardInput[] TypingKeys(string text) =>
+        text.Replace("\r\n", "\n").Replace('\r', '\n').SelectMany(character => character == '\n'
+            ? new[]
+            {
+                new KeyboardInput { VirtualKey = VK_SHIFT }, new KeyboardInput { VirtualKey = VK_RETURN },
+                new KeyboardInput { VirtualKey = VK_RETURN, Flags = KEYEVENTF_KEYUP }, new KeyboardInput { VirtualKey = VK_SHIFT, Flags = KEYEVENTF_KEYUP },
+            }
+            : new[]
+            {
+                new KeyboardInput { ScanCode = character, Flags = KEYEVENTF_UNICODE },
+                new KeyboardInput { ScanCode = character, Flags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP },
+            }).ToArray();
+
     private static string WindowClassName(IntPtr window)
     {
         StringBuilder className = new(256);
@@ -153,7 +180,7 @@ internal static class TextInsertion
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct KeyboardInput { public ushort VirtualKey; public ushort ScanCode; public uint Flags; public uint Time; public IntPtr ExtraInfo; }
+    internal struct KeyboardInput { public ushort VirtualKey; public ushort ScanCode; public uint Flags; public uint Time; public IntPtr ExtraInfo; }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MouseInputPadding { public int X, Y; public uint Data, Flags, Time; public IntPtr ExtraInfo; } // Sizes the union.
@@ -169,6 +196,8 @@ internal static class TextInsertion
     private const uint INPUT_KEYBOARD = 1;
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
+    internal const uint KEYEVENTF_UNICODE = 0x0004;
+    internal const ushort VK_RETURN = 0x0D;
     private const ushort VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_INSERT = 0x2D;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     private const uint TOKEN_QUERY = 0x0008;
