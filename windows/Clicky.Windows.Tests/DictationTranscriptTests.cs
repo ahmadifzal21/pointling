@@ -236,6 +236,8 @@ public sealed class DictationCorrectionGuardTests
     [InlineData("Hi Sarah, I wanted to follow up on the meeting we had on Tuesday, no Wednesday", "Hi Sarah, I wanted to follow up on the meeting we had on Wednesday.")]
     [InlineData("also please book the room for three people actually four people", "Also, please book the room for 4 people.")]
     [InlineData("can you send me the final numbers by Friday", "<think>\n\n</think>\n\nCan you send me the final numbers by Friday?")]
+    // A small word heard earlier can be added again ("the" before "mat").
+    [InlineData("the cat sat on mat", "The cat sat on the mat.")]
     public void Cleanups_AreAccepted(string phrase, string output) => Assert.NotNull(DictationCorrectionGuard.Accept(phrase, output));
 
     [Theory]
@@ -254,6 +256,9 @@ public sealed class DictationCorrectionGuardTests
     // Chatted instead of cleaning.
     [InlineData("please book the room", "Sure, I can help you with that! How many rooms would you like to reserve?")]
     [InlineData("please book the room", "")]
+    // Reordered the heard words (20 Nov test, Parakeet dictation).
+    [InlineData("that I have.", "I have that.")]
+    [InlineData("Bector, back to the tool", "Back to the tool, Bector.")]
     public void AnswersAndRewrites_AreRejected(string phrase, string output) => Assert.Null(DictationCorrectionGuard.Accept(phrase, output));
 
     [Fact]

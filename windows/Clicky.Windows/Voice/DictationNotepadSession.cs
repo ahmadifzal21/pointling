@@ -128,10 +128,12 @@ internal sealed class DictationNotepadSession
         ILiveTranscription? live = liveTranscription;
         EndListening();
         notepad.SetStatus("Finishing…");
+        Stopwatch sinceStop = Stopwatch.StartNew();
 
         float[] samples = await microphoneRecorder.StopAsync(); // The last buffers still reach the live transcription.
         liveTranscription = null;
         string heardText = await FinalTranscriptAsync(live, samples);
+        long transcriptMs = sinceStop.ElapsedMilliseconds;
         if (thisGeneration != generation) return;
         transcript.SetHeardText(heardText);
         if (DictationPolish.LogText) Console.WriteLine($"Dictation heard: \"{heardText}\"");
@@ -159,7 +161,8 @@ internal sealed class DictationNotepadSession
         notepad.SetStatus("Typing it in…");
         // Into the window in front now: people often start talking, then click where the text should go (13 Nov test).
         TextInsertionResult result = await insertText(getForegroundWindow(), note);
-        Console.WriteLine($"Dictation notepad: {note.Length} characters, {result}." + (DictationPolish.LogText ? $" Note: \"{note}\"" : ""));
+        Console.WriteLine($"Dictation notepad: {note.Length} characters, {result}; transcript {transcriptMs} ms and typed in {sinceStop.ElapsedMilliseconds} ms after the stop."
+            + (DictationPolish.LogText ? $" Note: \"{note}\"" : ""));
         if (thisGeneration != generation) return;
         if (result == TextInsertionResult.Inserted)
         {

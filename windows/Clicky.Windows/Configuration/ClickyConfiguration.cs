@@ -255,6 +255,13 @@ public sealed class DictationSettings
     /// the 2 s the stop allows for the last phrase. "qwen2.5-0.5b" (Foundry, 17 of 24, 0.3 s) is the choice for a slow PC.
     /// </summary>
     public string PolishModel { get; set; } = "qwen2.5-1.5b-gguf";
+
+    /// <summary>
+    /// What hears the dictation: "nemotron" (the default, the same live model as push-to-talk: words appear as you speak) or
+    /// "parakeet" (NVIDIA Parakeet TDT 0.6B v3, about 670 MB downloaded on first use: more accurate and it punctuates, but
+    /// words appear phrase by phrase, at each pause). Until Parakeet has loaded, dictation uses Nemotron.
+    /// </summary>
+    public string SpeechModel { get; set; } = "nemotron";
 }
 
 public sealed class VoiceSettings

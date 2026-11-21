@@ -286,7 +286,16 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | `claudeCodeCli.webTools` | Allow Claude to search the web. |
 | `codexCli.reasoningEffort` / `webSearch` | The same two for Codex. |
 | `apiEndpoint.apiFormat` | `openai` (POST `{baseUrl}/chat/completions`, key as a Bearer token) or `anthropic` (POST `{baseUrl}/messages`, key as `x-api-key`, `anthropic-version: 2023-06-01`). The **API format** buttons set it. |
-| `apiEndpoint.baseUrl` / `.model` / `.apiKey` | Where the API backend sends questions, usually ending in `/v1`. It must be `https://` unless the server is on this PC (`127.0.0.1` / `localhost`), so your key and screenshots never cross the network unencrypted; redirects aren't followed. See the table below. Leave `model` empty only for servers that use their loaded model. The model must accept images. |
+| `apiEndpoint.baseUrl` / `.model` / `.apiKey` | Where the API backend sends questions, usually ending in `/v1`. It must be `https://` unless the server is on this PC (`127.0.0.1` / `localhost`), so your key and screenshots never cross the network unencrypted; redirects aren't followed. See the provider table below. Leave `model` empty only for servers that use their loaded model. The model must accept images. |
+| `voice.speechToText` | `foundry-local` (default: Foundry Local's streaming speech model, with Whisper as fallback), or `whisper-local`. |
+| `voice.whisperModel` | `base.en` (about 140 MB) or `small.en` (about 470 MB, more accurate). |
+| `voice.kokoroVoice` | Clicky speaks with Kokoro, on your PC. The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
+| `voice.instantListening` | Keep the microphone open while Clicky runs, so every press records at once, including the 0.3 s before it. Off by default: Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality. When off, the microphone stays open for 2 minutes after each question, so follow-ups start at once, and Clicky keeps it open for 10 seconds after it starts, so the first press of the session isn't slower (the microphone icon shows for those 10 seconds). |
+| `agents.backend` / `model` / `jobsFolder` | Which CLI runs background jobs, its model, and where job folders go. |
+| `history.keep` | Save each question and answer (text only, encrypted for your Windows account) so you can look back at earlier conversations. Off keeps only this run's, in memory. |
+| `history.hoverReveal` | Resting the pointer at the top centre of the main screen opens the conversation. Off: only the tray menu opens it. |
+| `history.revealSeconds` | How long the pointer must rest there first (0.3 to 5, default 0.5). |
+| `history.retentionDays` | Saved conversations older than this are deleted when Clicky starts (default 30; 0 keeps them all). |
 
 | Provider | `apiFormat` | `baseUrl` | Key | `model` |
 |---|---|---|---|---|
@@ -298,15 +307,6 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | Anthropic (paid) | `anthropic` | `https://api.anthropic.com/v1` | required | required, e.g. `claude-sonnet-5-5` |
 
 Azure OpenAI isn't supported: it uses deployment URLs and an `api-key` header. Paid APIs charge their normal price for every question: Clicky's ~5k-token instructions plus one image per screen.
-| `voice.speechToText` | `foundry-local` (default: Foundry Local's streaming speech model, with Whisper as fallback), or `whisper-local`. |
-| `voice.whisperModel` | `base.en` (about 140 MB) or `small.en` (about 470 MB, more accurate). |
-| `voice.kokoroVoice` | Clicky speaks with Kokoro, on your PC. The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
-| `voice.instantListening` | Keep the microphone open while Clicky runs, so every press records at once, including the 0.3 s before it. Off by default: Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality. When off, the microphone stays open for 2 minutes after each question, so follow-ups start at once, and Clicky keeps it open for 10 seconds after it starts, so the first press of the session isn't slower (the microphone icon shows for those 10 seconds). |
-| `agents.backend` / `model` / `jobsFolder` | Which CLI runs background jobs, its model, and where job folders go. |
-| `history.keep` | Save each question and answer (text only, encrypted for your Windows account) so you can look back at earlier conversations. Off keeps only this run's, in memory. |
-| `history.hoverReveal` | Resting the pointer at the top centre of the main screen opens the conversation. Off: only the tray menu opens it. |
-| `history.revealSeconds` | How long the pointer must rest there first (0.3 to 5, default 0.5). |
-| `history.retentionDays` | Saved conversations older than this are deleted when Clicky starts (default 30; 0 keeps them all). |
 
 ## 8. Privacy and safety
 

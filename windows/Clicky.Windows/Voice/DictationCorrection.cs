@@ -64,10 +64,19 @@ internal static partial class DictationCorrectionGuard
         if (outputWords.Length < inputWords.Length * 0.5 || outputWords.Length > inputWords.Length + 2) return null;
         HashSet<string> heard = [.. inputWords];
         int insertedSmallWords = 0;
+        int nextHeardIndex = 0;
         for (int index = 0; index < outputWords.Length; index++)
         {
             string word = outputWords[index];
-            if (heard.Contains(word) || word.All(char.IsDigit) || IsContractionOfAHeardWord(word, heard)) continue;
+            if (word.All(char.IsDigit)) continue;
+            string heardForm = IsContractionOfAHeardWord(word, heard) ? word[..word.IndexOf('\'')] : word;
+            // Heard words keep their order: "that I have" -> "I have that" changes the meaning (20 Nov test).
+            int heardIndex = Array.IndexOf(inputWords, heardForm, nextHeardIndex);
+            if (heardIndex >= 0)
+            {
+                nextHeardIndex = heardIndex + 1;
+                continue;
+            }
             // Between heard words only: "This is really exciting", never a tail like "The intent is?" (13 Nov test).
             bool isBetweenWords = index > 0 && index < outputWords.Length - 1;
             if (SmallInsertableWords.Contains(word) && isBetweenWords && ++insertedSmallWords <= 2) continue;

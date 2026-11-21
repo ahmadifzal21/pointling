@@ -37,6 +37,7 @@ public partial class App : Application
     private MicrophoneRecorder? microphoneRecorder;
     private DictationNotepadSession? dictationNotepadSession;
     private IDictationCorrector? dictationCorrector; // null when dictation polish is off
+    private DictationSpeechToText? dictationSpeechToText;
     private ITextToSpeechSpeaker? textToSpeechSpeaker;
     private readonly CancellationTokenSource appExitCancellation = new();
     private TypedScreenQuestionRunner? typedScreenQuestionRunner;
@@ -216,8 +217,10 @@ public partial class App : Application
             });
         };
         // The dictation notepad (E12): its shortcut starts it, and pressed again types the note into the app that was in front.
+        dictationSpeechToText = new DictationSpeechToText(speechToTextTranscriber);
+        dictationSpeechToText.StatusChanged += status => Dispatcher.BeginInvoke(() => companionPanelWindow?.SetVoiceNote(status));
         ApplyDictationSettings(clickyConfigurationStore.CurrentConfiguration);
-        dictationNotepadSession = new DictationNotepadSession(microphoneRecorder, speechToTextTranscriber, () =>
+        dictationNotepadSession = new DictationNotepadSession(microphoneRecorder, dictationSpeechToText, () =>
             {
                 dictationCorrector?.Prepare(); // Retries a model that failed to load.
                 return dictationCorrector;
@@ -384,6 +387,11 @@ public partial class App : Application
             Console.WriteLine($"Dictation shortcut \"{settings.Shortcut}\" needs a key besides the modifiers (like ctrl+alt+space); dictation shortcut off.");
         pushToTalkKeyboardHook?.ChangeDictationShortcut(isShortcutValid ? dictationShortcut : null);
 
+        string speechModel = settings.SpeechModel.Trim().ToLowerInvariant();
+        if (speechModel is not ("nemotron" or "parakeet" or ""))
+            Console.WriteLine($"Dictation speechModel \"{settings.SpeechModel}\" isn't \"nemotron\" or \"parakeet\"; using nemotron.");
+        dictationSpeechToText?.UseParakeet(speechModel == "parakeet");
+
         string? wantedModel = settings.Polish && settings.PolishModel.Trim().Length > 0 ? settings.PolishModel.Trim() : null;
         if (wantedModel == dictationCorrector?.Name) return;
         dictationCorrector?.Dispose();
@@ -434,6 +442,7 @@ public partial class App : Application
         typedScreenQuestionRunner?.Shutdown(); // A prestarted CLI process or the Claude session would outlive Clicky otherwise.
         dictationCorrector?.Dispose();
         microphoneRecorder?.Dispose();
+        dictationSpeechToText?.Dispose();
         speechToTextTranscriber?.Dispose();
         textToSpeechSpeaker?.Dispose();
 
