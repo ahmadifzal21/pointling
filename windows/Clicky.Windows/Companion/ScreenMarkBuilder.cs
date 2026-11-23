@@ -1,4 +1,5 @@
 using System.Windows;
+using Clicky.Windows.Automation;
 using Clicky.Windows.Overlay;
 using Clicky.Windows.ScreenCapture;
 
@@ -15,8 +16,15 @@ internal static class ScreenMarkBuilder
         "ring", "box", "underline", "highlight", "arrow", "trace", "label", "scrollhint", "card", "figure3d"
     };
 
-    public static ScreenMark? FromCall(ProgramCall call, IReadOnlyList<CompanionScreenCapture> screenCaptures)
+    public static ScreenMark? FromCall(ProgramCall call, IReadOnlyList<CompanionScreenCapture> screenCaptures,
+        UiaOutlineSnapshot? outline = null)
     {
+        if (ControlReferenceResolver.HasReference(call))
+        {
+            if (!ControlReferenceResolver.TryResolve(call, outline, out Rect bounds) || call.Name != "ring") return null;
+            // A circular ring would lose the control's rectangle; a box preserves its exact physical bounds.
+            return new ScreenMark(ScreenMarkKind.Box, [bounds.TopLeft, bounds.BottomRight]) { Text = call.Label };
+        }
         if (CompanionScreenQuestion.CaptureForScreen(call.ScreenNumber, screenCaptures) is not { } capture) return null;
         double scaleX = capture.CapturedMonitor.Bounds.Width / (double)capture.ScreenshotWidthPixels;
         double scaleY = capture.CapturedMonitor.Bounds.Height / (double)capture.ScreenshotHeightPixels;

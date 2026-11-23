@@ -43,12 +43,40 @@ internal static class ProgramCallParser
         position++;
 
         List<object?> arguments = [];
+        bool hasNamedReference = false;
         while (true)
         {
             SkipSpaces(text, ref position);
             if (position >= text.Length) return ProgramParseOutcome.Incomplete;
             if (text[position] == ')') { position++; break; }
-            ProgramParseOutcome valueOutcome = TryReadValue(text, ref position, depth: 0, out object? value);
+            int afterArgumentName = position;
+            while (afterArgumentName < text.Length && IsIdentifierPart(text[afterArgumentName])) afterArgumentName++;
+            string argumentName = text[position..afterArgumentName];
+            SkipSpaces(text, ref afterArgumentName);
+            if (afterArgumentName >= text.Length) return ProgramParseOutcome.Incomplete;
+
+            object? value;
+            ProgramParseOutcome valueOutcome;
+            if (text[afterArgumentName] == '=')
+            {
+                if (argumentName != "ref" || name is not ("point" or "click" or "hover" or "ring") || hasNamedReference)
+                    return ProgramParseOutcome.Invalid;
+                position = afterArgumentName + 1;
+                SkipSpaces(text, ref position);
+                if (position >= text.Length) return ProgramParseOutcome.Incomplete;
+                if (text[position] is not ('"' or '\'')) return ProgramParseOutcome.Invalid;
+                valueOutcome = TryReadString(text, ref position, out object? reference);
+                value = new Dictionary<string, object?> { ["ref"] = reference };
+                hasNamedReference = true;
+            }
+            else
+            {
+                valueOutcome = TryReadValue(text, ref position, depth: 0, out value);
+                // A reference can only enter as the named argument above, never as an arbitrary object.
+                if (name is "point" or "click" or "hover" or "ring"
+                    && value is Dictionary<string, object?> options && options.ContainsKey("ref"))
+                    return ProgramParseOutcome.Invalid;
+            }
             if (valueOutcome != ProgramParseOutcome.Complete) return valueOutcome;
             arguments.Add(value);
             SkipSpaces(text, ref position);
