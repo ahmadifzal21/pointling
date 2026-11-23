@@ -47,6 +47,15 @@ public sealed class ScreenTextReaderTests
     }
 
     [Fact]
+    public void FormatContextLine_CapNeverSplitsAnEmoji()
+    {
+        // "screen 1: " is 10 characters, so the emoji's high surrogate lands on the last kept character.
+        string line = ScreenTextReader.FormatContextLine([[new string('a', ScreenTextReader.MaximumScreenTextCharacters - 11) + "😀" + new string('b', 50)]])!;
+        Assert.EndsWith("a…", line);
+        Assert.DoesNotContain('\uD83D', line);
+    }
+
+    [Fact]
     public async Task ReadContextLineAsync_NoCapturesIsNull()
     {
         Assert.Null(await ScreenTextReader.ReadContextLineAsync([]));
