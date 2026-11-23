@@ -77,6 +77,9 @@ public sealed class ClickyConfiguration
     /// <summary>When a browser is in front, read the page's address and text for the answer (E11 T11.26). Sent to the model only.</summary>
     public bool ReadBrowserPage { get; set; } = true;
 
+    /// <summary>Read the text in each screenshot with Windows OCR and send it with the picture (SN-1). Sent to the model only.</summary>
+    public bool ReadScreenText { get; set; } = true;
+
     /// <summary>Keep every turn (screenshots, context, reply, timing) under %LOCALAPPDATA%\Clicky\turns for the bench (E11 T11.28).</summary>
     public bool SaveTurns { get; set; }
 

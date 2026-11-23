@@ -48,6 +48,9 @@ internal sealed class TypedScreenQuestionRunner(
     /// <summary>The browser page read at the press (E11 T11.26), for the voice turn that follows.</summary>
     private Task<string?>? pageFromPress;
 
+    /// <summary>The screen text read (OCR) from the press's capture (SN-1), for the voice turn that follows.</summary>
+    private Task<string?>? screenTextFromPress;
+
     /// <summary>
     /// The history version of the last turn that read untrusted text (a page, web results). Text from it stays in the history (and
     /// the session) for up to 10 more exchanges, so side effects stay gated that long, not just in that turn.
@@ -72,6 +75,9 @@ internal sealed class TypedScreenQuestionRunner(
     /// <summary>Whether to read the page when a browser is in front (config readBrowserPage).</summary>
     public Func<bool> ShouldReadBrowserPage { get; set; } = () => true;
 
+    /// <summary>Whether to read the text in the screenshots with OCR (config readScreenText, SN-1).</summary>
+    public Func<bool> ShouldReadScreenText { get; set; } = () => true;
+
     /// <summary>Whether the last question was spoken; a walkthrough's follow-ups carry it on.</summary>
     private bool lastQuestionWasVoice = true;
 
@@ -91,6 +97,14 @@ internal sealed class TypedScreenQuestionRunner(
             CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, CancellationToken.None));
         // A failure surfaces in the turn that uses it; one that is never used must not go unobserved.
         captureFromPress.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+        screenTextFromPress = ShouldReadScreenText() ? ReadScreenTextAsync(captureFromPress) : null;
+    }
+
+    /// <summary>OCR of the press's capture, while the user talks; null if the capture fails (the turn reports that, not this).</summary>
+    private static async Task<string?> ReadScreenTextAsync(Task<IReadOnlyList<CompanionScreenCapture>> capture)
+    {
+        try { return await ScreenTextReader.ReadContextLineAsync(await capture.ConfigureAwait(false)).ConfigureAwait(false); }
+        catch { return null; }
     }
 
     /// <summary>
@@ -216,6 +230,8 @@ internal sealed class TypedScreenQuestionRunner(
         Task<string?>? pageRead = screenCapturesTask is not null ? pageFromPress
             : ShouldReadBrowserPage() ? Automation.BrowserPageReader.ReadContextLineAsync(frontApp) : null;
         pageFromPress = null;
+        Task<string?>? screenTextRead = screenCapturesTask is not null ? screenTextFromPress : null;
+        screenTextFromPress = null;
         string? highlightLine = null;
         string userPrompt = CompanionScreenQuestion.BuildUserPrompt(userQuestion, trigger);
         string historyUserText = userQuestion.Length > 0 ? userQuestion : trigger.AppFact ?? "";
@@ -399,6 +415,7 @@ internal sealed class TypedScreenQuestionRunner(
                 ?? CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, cancellationToken))
                 .WaitAsync(cancellationToken);
             TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.CaptureDone);
+            screenTextRead ??= ShouldReadScreenText() ? ScreenTextReader.ReadContextLineAsync(screenCaptures) : null;
             if (highlight is not null)
             {
                 (screenCaptures, highlightLine) = await ApplyHighlightAsync(screenCaptures, highlight);
@@ -412,8 +429,10 @@ internal sealed class TypedScreenQuestionRunner(
             {
                 string? pageLine = pageRead is null ? null : await pageRead;
                 if (pageLine is not null) turnHasUntrustedText = turnReadUntrustedText = true;
+                string? screenTextLine = screenTextRead is null ? null : await screenTextRead.WaitAsync(cancellationToken);
                 string turnContext = CompanionTurnContext.Build(DateTime.Now, frontApp, isVoice, trigger.WalkthroughStep,
                     [.. appNotes, highlightLine ?? "", pageLine ?? "", conversationHistory.EarlierSummary ?? "", .. TurnContextSources.SelectMany(source => source())]);
+                if (screenTextLine is not null) turnContext += "\n" + screenTextLine;
                 CompanionChatRequest request = CompanionScreenQuestion.BuildChatRequest(userPrompt, screenCaptures, conversationHistory.GetExchanges())
                     with { TurnContext = turnContext, HistoryVersion = conversationHistory.Version, OnWebContent = () => turnHasUntrustedText = turnReadUntrustedText = true };
                 // Keyword routing (E12 T12.5): a question picks its backend; a walkthrough's follow-ups stay with the one it picked.
