@@ -48,6 +48,9 @@ internal sealed class TypedScreenQuestionRunner(
     /// <summary>The browser page read at the press (E11 T11.26), for the voice turn that follows.</summary>
     private Task<string?>? pageFromPress;
 
+    /// <summary>The foreground controls read at the press, consumed only by the turn that follows that press.</summary>
+    private Task<Automation.UiaOutlineSnapshot?>? outlineFromPress;
+
     /// <summary>
     /// The history version of the last turn that read untrusted text (a page, web results). Text from it stays in the history (and
     /// the session) for up to 10 more exchanges, so side effects stay gated that long, not just in that turn.
@@ -72,6 +75,9 @@ internal sealed class TypedScreenQuestionRunner(
     /// <summary>Whether to read the page when a browser is in front (config readBrowserPage).</summary>
     public Func<bool> ShouldReadBrowserPage { get; set; } = () => true;
 
+    /// <summary>Whether the foreground controls may be included when ready, without delaying a turn.</summary>
+    public Func<bool> ShouldReadControlOutline { get; set; } = () => true;
+
     /// <summary>Whether the last question was spoken; a walkthrough's follow-ups carry it on.</summary>
     private bool lastQuestionWasVoice = true;
 
@@ -87,6 +93,7 @@ internal sealed class TypedScreenQuestionRunner(
     {
         frontAppFromPress = ForegroundAppInfo.Read();
         pageFromPress = ShouldReadBrowserPage() ? Automation.BrowserPageReader.ReadContextLineAsync(frontAppFromPress) : null;
+        outlineFromPress = ShouldReadControlOutline() ? Automation.UiaOutlineReader.ReadAsync(frontAppFromPress) : null;
         captureFromPress = CaptureThenPrestartAnswerAsync(
             CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, CancellationToken.None));
         // A failure surfaces in the turn that uses it; one that is never used must not go unobserved.
@@ -216,6 +223,9 @@ internal sealed class TypedScreenQuestionRunner(
         Task<string?>? pageRead = screenCapturesTask is not null ? pageFromPress
             : ShouldReadBrowserPage() ? Automation.BrowserPageReader.ReadContextLineAsync(frontApp) : null;
         pageFromPress = null;
+        Task<Automation.UiaOutlineSnapshot?>? outlineRead = TakeControlOutlineRead(ref outlineFromPress, screenCapturesTask is not null,
+            () => ShouldReadControlOutline() ? Automation.UiaOutlineReader.ReadAsync(frontApp) : null);
+        Automation.UiaOutlineSnapshot? outlineForTurn = null;
         string? highlightLine = null;
         string userPrompt = CompanionScreenQuestion.BuildUserPrompt(userQuestion, trigger);
         string historyUserText = userQuestion.Length > 0 ? userQuestion : trigger.AppFact ?? "";
@@ -292,6 +302,39 @@ internal sealed class TypedScreenQuestionRunner(
 
         void PerformReplyCall(ProgramCall call, int lineIndex)
         {
+            if (call.Name is "point" or "click" or "hover" or "ring" && Automation.ControlReferenceResolver.HasReference(call))
+            {
+                if (cancellationToken.IsCancellationRequested) return;
+                if (!Automation.ControlReferenceResolver.TryResolve(call, outlineForTurn, out Rect controlBounds))
+                {
+                    Trace.WriteLine($"Reply control reference skipped (unknown or stale): {call}");
+                    return;
+                }
+                if (call.Name == "ring")
+                {
+                    if (ScreenMarkBuilder.FromCall(call, screenCaptures, outlineForTurn) is { } controlMark)
+                        cursorOverlayManager.Draw(controlMark);
+                    return;
+                }
+                Point controlCenter = new(controlBounds.Left + controlBounds.Width / 2, controlBounds.Top + controlBounds.Height / 2);
+                Trace.WriteLine($"Pointing at \"{call.Label}\" ({controlCenter.X}, {controlCenter.Y}) physical px from its control reference.");
+                cursorOverlayManager.PointAt(controlCenter.X, controlCenter.Y, call.Label);
+                TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.Pointed, call.Label ?? "");
+                if (call.Name is "click" or "hover")
+                {
+                    cursorOverlayManager.Draw(new ScreenMark(ScreenMarkKind.Box, [controlBounds.TopLeft, controlBounds.BottomRight]) { Text = call.Label });
+                    if (lineIndex >= replyPlayback.LineCount - 1 && Walkthrough is not null &&
+                        BuildReferencedControlTarget(call, controlBounds, replyPlayback.Step ?? Math.Max(1, trigger.WalkthroughStep ?? 1), screenCaptures)
+                        is { } controlTarget)
+                    {
+                        armedATargetThisTurn = true;
+                        armedTargetLine = lineIndex;
+                        Walkthrough.ArmTarget(controlTarget);
+                        PrestartTheNextStep();
+                    }
+                }
+                return;
+            }
             switch (call.Name)
             {
                 case "point" when call.LeadingNumbers() is [var x, var y, ..]:
@@ -412,6 +455,12 @@ internal sealed class TypedScreenQuestionRunner(
             {
                 string? pageLine = pageRead is null ? null : await pageRead;
                 if (pageLine is not null) turnHasUntrustedText = turnReadUntrustedText = true;
+                outlineForTurn = TakeReadyControlOutline(ref outlineRead);
+                if (outlineForTurn is not null)
+                {
+                    appNotes = [.. appNotes, outlineForTurn.ContextLine];
+                    turnHasUntrustedText = turnReadUntrustedText = true;
+                }
                 string turnContext = CompanionTurnContext.Build(DateTime.Now, frontApp, isVoice, trigger.WalkthroughStep,
                     [.. appNotes, highlightLine ?? "", pageLine ?? "", conversationHistory.EarlierSummary ?? "", .. TurnContextSources.SelectMany(source => source())]);
                 CompanionChatRequest request = CompanionScreenQuestion.BuildChatRequest(userPrompt, screenCaptures, conversationHistory.GetExchanges())
@@ -601,4 +650,42 @@ internal sealed class TypedScreenQuestionRunner(
             new CodexCliChatBackend(() => clickyConfigurationStore.CurrentConfiguration.CodexCli),
             new ApiEndpointChatBackend(() => clickyConfigurationStore.CurrentConfiguration.ApiEndpoint)
         ], RoutingEmbeddingClassifier.GetOrStartLoading);
+
+    /// <summary>A press read belongs to one voice turn; typed questions and follow-ups start their own read.</summary>
+    internal static Task<Automation.UiaOutlineSnapshot?>? TakeControlOutlineRead(ref Task<Automation.UiaOutlineSnapshot?>? pressRead,
+        bool usePressRead, Func<Task<Automation.UiaOutlineSnapshot?>?> startRead)
+    {
+        Task<Automation.UiaOutlineSnapshot?>? turnRead = usePressRead ? pressRead : startRead();
+        pressRead = null;
+        return turnRead;
+    }
+
+    /// <summary>Called after the existing capture/page waits: an unfinished outline is dropped, never awaited or reused.</summary>
+    internal static Automation.UiaOutlineSnapshot? TakeReadyControlOutline(ref Task<Automation.UiaOutlineSnapshot?>? turnRead)
+    {
+        Task<Automation.UiaOutlineSnapshot?>? readyRead = turnRead;
+        turnRead = null;
+        if (readyRead?.IsFaulted == true) _ = readyRead.Exception;
+        return readyRead?.IsCompletedSuccessfully == true ? readyRead.Result : null;
+    }
+
+    /// <summary>Reference bounds are already physical pixels: keep them exact and choose the monitor they overlap most.</summary>
+    internal static GuidedTarget? BuildReferencedControlTarget(ProgramCall call, Rect controlBounds, int step,
+        IReadOnlyList<CompanionScreenCapture> screenCaptures)
+    {
+        CompanionScreenCapture? targetCapture = null;
+        double largestIntersectionArea = 0;
+        foreach (CompanionScreenCapture capture in screenCaptures)
+        {
+            PixelRect monitorBounds = capture.CapturedMonitor.Bounds;
+            Rect intersection = Rect.Intersect(controlBounds, new Rect(monitorBounds.Left, monitorBounds.Top, monitorBounds.Width, monitorBounds.Height));
+            if (intersection.IsEmpty) continue;
+            double intersectionArea = intersection.Width * intersection.Height;
+            if (intersectionArea <= largestIntersectionArea) continue;
+            largestIntersectionArea = intersectionArea;
+            targetCapture = capture;
+        }
+        return targetCapture is null ? null : new GuidedTarget(controlBounds, call.Label ?? "the target", call.Name == "hover", step,
+            targetCapture.CapturedMonitor.Bounds, targetCapture.CapturedMonitor.DpiScaleX);
+    }
 }

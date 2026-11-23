@@ -91,6 +91,9 @@ public sealed class ClickyConfiguration
     /// %LOCALAPPDATA%\Clicky\models. Read at start-up, so a change takes effect after restarting Clicky; move the files yourself.
     /// </summary>
     public string? ModelsFolder { get; set; }
+
+    /// <summary>Read the foreground window's usable controls for this turn's exact pointing references.</summary>
+    public bool ReadControlOutline { get; set; } = true;
 }
 
 /// <summary>Which backend handles each job, plus the backend to try if that one fails.</summary>

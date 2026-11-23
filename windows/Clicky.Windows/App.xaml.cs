@@ -106,6 +106,7 @@ public partial class App : Application
         typedScreenQuestionRunner.Memory = new CompanionMemory(CompanionMemory.PathNextTo(clickyConfigurationStore.ConfigurationFilePath));
         ClickyConfigurationStore configurationStore = clickyConfigurationStore;
         typedScreenQuestionRunner.ShouldReadBrowserPage = () => configurationStore.CurrentConfiguration.ReadBrowserPage;
+        typedScreenQuestionRunner.ShouldReadControlOutline = () => configurationStore.CurrentConfiguration.ReadControlOutline;
         typedScreenQuestionRunner.ShouldSaveTurns = () => configurationStore.CurrentConfiguration.SaveTurns;
         typedScreenQuestionRunner.GetWaitingPhraseDelay = () =>
             configurationStore.CurrentConfiguration.Voice.WaitingPhraseDelaySeconds is > 0 and var seconds ? TimeSpan.FromSeconds(seconds) : null;
