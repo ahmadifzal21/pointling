@@ -296,6 +296,9 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | `history.hoverReveal` | Resting the pointer at the top centre of the main screen opens the conversation. Off: only the tray menu opens it. |
 | `history.revealSeconds` | How long the pointer must rest there first (0.3 to 5, default 0.5). |
 | `history.retentionDays` | Saved conversations older than this are deleted when Clicky starts (default 30; 0 keeps them all). |
+| `dictation.speechModel` | What hears the dictation notepad: `nemotron` (default: words appear as you speak), `parakeet` (more accurate and punctuates; about 670 MB downloaded the first time you pick it; words appear at each pause), or `api` (the API below: the audio leaves your PC and the words appear when you stop). The tray's **Dictation model** menu, the companion panel and the buttons at the bottom of the notepad all set it; a change made mid-note applies from the next note. If Parakeet is still loading or the API fails, Nemotron hears the note. |
+| `dictation.api.baseUrl` / `.model` / `.apiKey` | Any OpenAI-compatible transcription API, the kind OpenWhispr and VoiceInk call: OpenAI (`https://api.openai.com/v1`, `gpt-4o-mini-transcribe`), Groq (`https://api.groq.com/openai/v1`, `whisper-large-v3-turbo`), or a server on this PC such as speaches (`http://127.0.0.1:8000/v1`). It must be `https://` unless the server is on this PC; redirects aren't followed. Put the key in as plain text: Clicky encrypts it for your Windows account (`dpapi:...`) the next time it reads the file. Paid APIs charge per minute of audio. |
+| `dictation.api.language` / `.prompt` / `.timeoutSeconds` | The spoken language as an ISO code (`en`; empty lets the API detect it), words to expect such as names, and how long to wait for the API (default 60 s). |
 
 | Provider | `apiFormat` | `baseUrl` | Key | `model` |
 |---|---|---|---|---|

@@ -36,18 +36,21 @@ internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettin
         string.Equals(settings.ApiFormat?.Trim(), ApiEndpointSettings.AnthropicFormat, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Returns "{BaseUrl}/{route}", or throws an error the user can act on.</summary>
-    internal static Uri BuildUri(ApiEndpointSettings settings, string route)
+    internal static Uri BuildUri(ApiEndpointSettings settings, string route) => BuildUri(settings.BaseUrl, route, "apiEndpoint.baseUrl");
+
+    /// <summary>The same check for any base URL setting (<paramref name="settingName"/> names it in the errors).</summary>
+    internal static Uri BuildUri(string? baseUrl, string route, string settingName)
     {
-        if (string.IsNullOrWhiteSpace(settings.BaseUrl))
-            throw new InvalidOperationException("The API endpoint is not set up. Set apiEndpoint.baseUrl in clicky.config.json.");
-        if (!Uri.TryCreate(settings.BaseUrl.Trim().TrimEnd('/') + "/" + route, UriKind.Absolute, out Uri? uri) ||
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            throw new InvalidOperationException($"The API is not set up. Set {settingName} in clicky.config.json.");
+        if (!Uri.TryCreate(baseUrl.Trim().TrimEnd('/') + "/" + route, UriKind.Absolute, out Uri? uri) ||
             (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
             throw new InvalidOperationException(
-                $"apiEndpoint.baseUrl '{settings.BaseUrl}' is not an http(s) URL, e.g. http://127.0.0.1:8080/v1 or https://api.anthropic.com/v1.");
-        // Screenshots and the key would cross the network unencrypted; plain http is only for a server on this PC.
+                $"{settingName} '{baseUrl}' is not an http(s) URL, e.g. http://127.0.0.1:8080/v1 or https://api.openai.com/v1.");
+        // Screenshots, audio and the key would cross the network unencrypted; plain http is only for a server on this PC.
         if (uri.Scheme == Uri.UriSchemeHttp && !uri.IsLoopback)
             throw new InvalidOperationException(
-                $"apiEndpoint.baseUrl '{settings.BaseUrl}' must use https:// (http:// is only allowed for a server on this PC, like http://127.0.0.1:8080/v1).");
+                $"{settingName} '{baseUrl}' must use https:// (http:// is only allowed for a server on this PC, like http://127.0.0.1:8080/v1).");
         return uri;
     }
 

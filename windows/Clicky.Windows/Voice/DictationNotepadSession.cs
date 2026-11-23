@@ -105,7 +105,7 @@ internal sealed class DictationNotepadSession
         if (live is not null) live.TextChanged += heardText => dispatcher.BeginInvoke(() => HandleHeard(thisGeneration, heardText));
         liveTranscription = live;
         notepad.SetStatus(live is null
-            ? "Listening… The live speech model isn't ready, so your words appear when you stop. " + stopHint()
+            ? $"Listening… {speechToTextTranscriber.ListeningNotice ?? "The live speech model isn't ready, so your words appear when you stop."} " + stopHint()
             : "Listening… " + stopHint());
         maximumDurationTimer.Start();
         try

@@ -31,6 +31,13 @@ internal static class BackendRoutingPickerRows
     private static readonly BackendPickerOption[] AllBackends =
         [new("Claude", ChatBackendKind.ClaudeCodeCli), new("Codex", ChatBackendKind.CodexCli), new("API", ChatBackendKind.ApiEndpoint)];
 
+    /// <summary>What hears the dictation notepad (T14.2g); the notepad shows the same choice as segments.</summary>
+    public static BackendRoutingPickerRow DictationModel { get; } = new("Dictation", "Dictation model",
+        [new("Nemotron", DictationSettings.NemotronSpeechModel), new("Parakeet", DictationSettings.ParakeetSpeechModel), new("API", DictationSettings.ApiSpeechModel)],
+        configuration => configuration.Dictation.SpeechModel.Trim().ToLowerInvariant() is DictationSettings.ParakeetSpeechModel or DictationSettings.ApiSpeechModel
+            ? configuration.Dictation.SpeechModel.Trim().ToLowerInvariant() : DictationSettings.NemotronSpeechModel,
+        (configuration, value) => configuration.Dictation.SpeechModel = (string)value!);
+
     public static IReadOnlyList<BackendRoutingPickerRow> All { get; } =
     [
         new("Answer", "Answer with", AllBackends,
@@ -52,7 +59,8 @@ internal static class BackendRoutingPickerRows
         new("API format", "API format", [new("Claude", ApiEndpointSettings.AnthropicFormat), new("OpenAI", ApiEndpointSettings.OpenAiFormat)],
             configuration => AI.ApiEndpointChatBackend.IsAnthropicFormat(configuration.ApiEndpoint)
                 ? ApiEndpointSettings.AnthropicFormat : ApiEndpointSettings.OpenAiFormat,
-            (configuration, value) => configuration.ApiEndpoint.ApiFormat = (string)value!, ChatBackendKind.ApiEndpoint)
+            (configuration, value) => configuration.ApiEndpoint.ApiFormat = (string)value!, ChatBackendKind.ApiEndpoint),
+        DictationModel,
     ];
 
     /// <summary>Opens clicky.config.json in the user's .json editor, or Notepad if none is associated.</summary>

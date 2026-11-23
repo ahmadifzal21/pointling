@@ -8,7 +8,7 @@ public sealed class BackendRoutingPickerRowsTests
     [Fact]
     public void Rows_AreBackendsThenModels_OnlyFallbackOffersNone()
     {
-        Assert.Equal(["Answer", "Fallback", "Claude", "Codex", "API format"], BackendRoutingPickerRows.All.Select(pickerRow => pickerRow.Title));
+        Assert.Equal(["Answer", "Fallback", "Claude", "Codex", "API format", "Dictation"], BackendRoutingPickerRows.All.Select(pickerRow => pickerRow.Title));
         Assert.Equal(["Claude", "Codex", "API"], BackendRoutingPickerRows.All[0].Options.Select(option => option.Label)); // No Worker.
         Assert.Equal(["Claude", "Codex", "API", "None"], BackendRoutingPickerRows.All[1].Options.Select(option => option.Label));
         Assert.DoesNotContain(BackendRoutingPickerRows.All[0].Options, option => option.Value is null);
@@ -44,7 +44,7 @@ public sealed class BackendRoutingPickerRowsTests
         string[] shownTitles = BackendRoutingPickerRows.All.Where(pickerRow => pickerRow.IsShown(clickyConfiguration))
             .Select(pickerRow => pickerRow.Title).ToArray();
 
-        Assert.Equal(["Answer", "Fallback", ownRowTitle], shownTitles);
+        Assert.Equal(["Answer", "Fallback", ownRowTitle, "Dictation"], shownTitles); // Dictation always shows.
     }
 
     [Theory]
@@ -68,5 +68,20 @@ public sealed class BackendRoutingPickerRowsTests
             Assert.Single(pickerRow.Options, option => pickerRow.IsSelected(clickyConfiguration, option));
         Assert.Equal("Sonnet", BackendRoutingPickerRows.All[2].Options.Single(option => BackendRoutingPickerRows.All[2].IsSelected(clickyConfiguration, option)).Label);
         Assert.Equal("Luna", BackendRoutingPickerRows.All[3].Options.Single(option => BackendRoutingPickerRows.All[3].IsSelected(clickyConfiguration, option)).Label);
+    }
+
+    [Theory]
+    [InlineData("nemotron", "Nemotron")]
+    [InlineData("Parakeet ", "Parakeet")]
+    [InlineData("api", "API")]
+    [InlineData("typo", "Nemotron")] // Dictation uses Nemotron for anything else, and its choice shows checked.
+    public void DictationRow_ShowsAndWritesTheSpeechModel(string speechModel, string selectedLabel)
+    {
+        ClickyConfiguration clickyConfiguration = new() { Dictation = new DictationSettings { SpeechModel = speechModel } };
+        BackendRoutingPickerRow dictationRow = BackendRoutingPickerRows.DictationModel;
+
+        Assert.Equal(selectedLabel, dictationRow.Options.Single(option => dictationRow.IsSelected(clickyConfiguration, option)).Label);
+        dictationRow.SetSelectedValue(clickyConfiguration, "parakeet");
+        Assert.Equal("parakeet", clickyConfiguration.Dictation.SpeechModel);
     }
 }

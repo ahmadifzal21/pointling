@@ -4,6 +4,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Clicky.Windows.Configuration;
 
 namespace Clicky.Windows.Companion;
 
@@ -161,17 +162,16 @@ internal sealed class ConversationLog(string historyFolder, Func<DateTimeOffset>
     private static string Protect(ConversationTurn turn) => ProtectJson(JsonSerializer.SerializeToUtf8Bytes(turn, JsonOptions));
 
     /// <summary>One saved line: the JSON encrypted for the current Windows user, as base64.</summary>
-    internal static string ProtectJson(byte[] json) =>
-        Convert.ToBase64String(ProtectedData.Protect(json, Entropy, DataProtectionScope.CurrentUser));
+    internal static string ProtectJson(byte[] json) => UserSecret.Protect(json, Entropy);
 
     private static ConversationTurn? Unprotect(string line)
     {
+        if (UserSecret.Unprotect(line, Entropy) is not { } json) return null;
         try
         {
-            byte[] json = ProtectedData.Unprotect(Convert.FromBase64String(line), Entropy, DataProtectionScope.CurrentUser);
             return JsonSerializer.Deserialize<ConversationTurn>(json, JsonOptions) is { User: not null, Reply: not null } turn ? turn : null;
         }
-        catch (Exception exception) when (exception is FormatException or CryptographicException or JsonException)
+        catch (JsonException)
         {
             return null;
         }

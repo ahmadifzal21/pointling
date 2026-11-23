@@ -223,6 +223,116 @@ public sealed class ParakeetTranscriberTests(ITestOutputHelper output)
         output.WriteLine(report.ToString());
     }
 
+    /// <summary>
+    /// Opt-in experiment: is Parakeet usable word by word if the audio heard so far is decoded again every 0.5 s? A word is
+    /// typed once two passes in a row agree on it (it can't be taken back after that). Against Nemotron and the pause cuts, it
+    /// reports words on screen over time, ms per pass, CPU cores busy, words that changed after being typed, and word errors.
+    /// The passes run one after another on a simulated clock (a pass starts when the last ends, at least 0.5 s later), so the
+    /// times are what one decoder thread would give. Clips: .wav + .txt in CLICKY_DICTATION_AUDIO. Run with
+    /// <c>$env:CLICKY_LIVE_PARAKEET_REDECODE=1; $env:CLICKY_DICTATION_AUDIO="..."; dotnet test --filter FullyQualifiedName~RealParakeet_Redecoded --logger "console;verbosity=detailed"</c>.
+    /// </summary>
+    [Fact]
+    public async Task RealParakeet_RedecodedEveryHalfSecond()
+    {
+        if (Environment.GetEnvironmentVariable("CLICKY_LIVE_PARAKEET_REDECODE") != "1") return;
+        string audioFolder = Environment.GetEnvironmentVariable("CLICKY_DICTATION_AUDIO") ?? "";
+        string[] clips = Directory.Exists(audioFolder) ? Directory.GetFiles(audioFolder, "*.wav") : [];
+        Assert.NotEmpty(clips);
+
+        using ParakeetTranscriber parakeet = new();
+        await WaitUntilReadyAsync(parakeet, parakeet.Prepare);
+        using FoundryLocalTranscriber nemotron = new(() => { });
+        await WaitUntilReadyAsync(nemotron, nemotron.Prepare);
+        await parakeet.TranscribeAsync(ReadAs16KhzMono(clips[0])[..32000], CancellationToken.None); // Warm-up.
+
+        StringBuilder summary = new("| Clip | s | Errors: Nemotron / Parakeet pauses / re-decode | ms after end: same | Re-decode ms per pass (median / last) | Cores busy in a pass | Decoder busy while talking | Typed words changed later |\n|---|---|---|---|---|---|---|---|\n");
+        StringBuilder curves = new(), texts = new();
+        foreach (string clip in clips)
+        {
+            float[] samples = ReadAs16KhzMono(clip);
+            double seconds = samples.Length / 16000.0;
+            string reference = File.ReadAllText(Path.ChangeExtension(clip, ".txt")).Trim();
+            int referenceWords = NormalizedWords(reference).Length;
+            var nemotronRun = await FeedLiveTimedAsync(nemotron.BeginLiveTranscription()!, samples);
+            var pausesRun = await FeedLiveTimedAsync(parakeet.BeginLiveTranscription()!, samples);
+            var redecode = await RedecodeAsync(parakeet, samples);
+
+            long[] passMs = [.. redecode.PassMs.Order()];
+            summary.AppendLine($"| {Path.GetFileName(clip)} | {seconds:0.0} | {WordErrors(reference, nemotronRun.Text)} / {WordErrors(reference, pausesRun.Text)} / {WordErrors(reference, redecode.Text)} of {referenceWords} | " +
+                $"{nemotronRun.MsAfterEnd} / {pausesRun.MsAfterEnd} / {redecode.MsAfterEnd} | {passMs[passMs.Length / 2]} / {redecode.PassMs[^1]} | {redecode.CoresBusy:0.0} | {redecode.BusyWhileTalking:P0} | {redecode.ChangedAfterTyped} |");
+
+            curves.AppendLine($"\n**{Path.GetFileName(clip)}**: words on screen (re-decode: typed + not yet sure); ~ marks the words spoken by then, assuming an even pace\n\n| s | ~spoken | Nemotron | Parakeet pauses | Re-decode typed | Re-decode shown |\n|---|---|---|---|---|---|");
+            for (double at = 2; at < seconds + 2; at += 2)
+                curves.AppendLine($"| {at:0} | {Math.Min(referenceWords, (int)(referenceWords * at / seconds))} | {WordsAt(nemotronRun.Timeline, at)} | {WordsAt(pausesRun.Timeline, at)} | " +
+                    $"{WordsAt(redecode.Timeline.Select(point => (point.At, point.Typed)).ToList(), at)} | {WordsAt(redecode.Timeline.Select(point => (point.At, point.Shown)).ToList(), at)} |");
+            texts.AppendLine($"- **{Path.GetFileName(clip)}**\n  - reference: {reference}\n  - Nemotron: {nemotronRun.Text}\n  - Parakeet pauses: {pausesRun.Text}\n  - Parakeet re-decode: {redecode.Text}");
+        }
+
+        string report = $"# Parakeet decoded again every 0.5 s, {DateTime.Now:d MMM yyyy}\n\nCPU: {Environment.ProcessorCount} logical cores. Simulated clock, one decoder.\n\n{summary}{curves}\n\n{texts}";
+        string resultsFolder = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "bench", "results"));
+        File.WriteAllText(Path.Combine(resultsFolder, $"parakeet-redecode-{DateTime.Now:yyyyMMdd-HHmm}.md"), report);
+        output.WriteLine(report);
+    }
+
+    private sealed record RedecodeRun(string Text, long MsAfterEnd, List<long> PassMs, double CoresBusy, double BusyWhileTalking,
+        int ChangedAfterTyped, List<(double At, int Typed, int Shown)> Timeline);
+
+    private static async Task<RedecodeRun> RedecodeAsync(ParakeetTranscriber parakeet, float[] samples)
+    {
+        double seconds = samples.Length / 16000.0, start = 0.5, busyWhileTalking = 0;
+        List<long> passMs = [];
+        List<(double, int, int)> timeline = [];
+        List<string> typed = [];
+        HashSet<int> changed = [];
+        string[] previous = [];
+        TimeSpan cpu = TimeSpan.Zero, wall = TimeSpan.Zero;
+        int changedAfterTyped = 0;
+        while (true)
+        {
+            int end = Math.Min(samples.Length, (int)(start * 16000));
+            TimeSpan cpuBefore = Process.GetCurrentProcess().TotalProcessorTime;
+            Stopwatch clock = Stopwatch.StartNew();
+            string[] words = (await parakeet.TranscribeAsync(samples[..end], CancellationToken.None)).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            clock.Stop();
+            cpu += Process.GetCurrentProcess().TotalProcessorTime - cpuBefore;
+            wall += clock.Elapsed;
+            passMs.Add(clock.ElapsedMilliseconds);
+            double finish = start + clock.Elapsed.TotalSeconds;
+            if (start < seconds) busyWhileTalking += Math.Min(finish, seconds) - start;
+
+            for (int index = 0; index < Math.Min(typed.Count, words.Length); index++)
+                if (words[index] != typed[index] && changed.Add(index)) changedAfterTyped++; // Typed words stay, as in the notepad.
+            if (end == samples.Length)
+            {
+                typed.AddRange(words.Skip(typed.Count)); // At the stop, the last pass's words are all typed.
+                timeline.Add((finish, typed.Count, typed.Count));
+                return new RedecodeRun(string.Join(' ', typed), (long)((finish - seconds) * 1000), passMs, cpu / wall,
+                    busyWhileTalking / seconds, changedAfterTyped, timeline);
+            }
+            int agreed = 0;
+            while (agreed < Math.Min(words.Length, previous.Length) && words[agreed] == previous[agreed]) agreed++;
+            if (agreed > typed.Count) typed.AddRange(words[typed.Count..agreed]);
+            timeline.Add((finish, typed.Count, Math.Max(typed.Count, words.Length)));
+            previous = words;
+            start = Math.Max(start + 0.5, finish);
+            if (start > seconds) start = Math.Max(seconds, finish);
+        }
+    }
+
+    private static int WordsAt(List<(double At, int Words)> timeline, double at) =>
+        timeline.LastOrDefault(point => point.At <= at).Words;
+
+    /// <summary><see cref="FeedLiveAsync"/>, also noting how many words were on screen and when.</summary>
+    private static async Task<(string Text, long MsAfterEnd, List<(double At, int Words)> Timeline)> FeedLiveTimedAsync(ILiveTranscription liveTranscription, float[] samples)
+    {
+        List<(double, int)> timeline = [];
+        Stopwatch since = Stopwatch.StartNew();
+        liveTranscription.TextChanged += text => { lock (timeline) timeline.Add((since.Elapsed.TotalSeconds, text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length)); };
+        (string text, long msAfterEnd) = await FeedLiveAsync(liveTranscription, samples);
+        lock (timeline) timeline.Add((samples.Length / 16000.0 + msAfterEnd / 1000.0, text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length));
+        return (text, msAfterEnd, timeline);
+    }
+
     private static async Task WaitUntilReadyAsync(ISpeechToTextTranscriber transcriber, Action<VoiceSettings> prepare)
     {
         TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);

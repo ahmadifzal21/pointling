@@ -21,6 +21,9 @@ internal interface ISpeechToTextTranscriber : IDisposable
     /// transcriber only works on a finished clip (Whisper) or isn't ready; the clip then goes to <see cref="TranscribeAsync"/>.
     /// </summary>
     ILiveTranscription? BeginLiveTranscription() => null;
+
+    /// <summary>What the dictation notepad says while listening to a note without live text (null: the live model isn't ready).</summary>
+    string? ListeningNotice => null;
 }
 
 /// <summary>One push-to-talk recording being transcribed as it is spoken. Dispose drops it (a tap, silence, a new press).</summary>

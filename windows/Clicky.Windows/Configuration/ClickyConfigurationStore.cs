@@ -75,7 +75,9 @@ public sealed class ClickyConfigurationStore : IDisposable
         {
             configurationJson = File.ReadAllText(configurationFilePath);
             ClickyConfiguration loadedConfiguration = ParseConfigurationJson(configurationJson);
-            return new ClickyConfigurationStore(configurationFilePath, loadedConfiguration, configurationLoadErrorMessage: null, configurationJson);
+            ClickyConfigurationStore store = new(configurationFilePath, loadedConfiguration, configurationLoadErrorMessage: null, configurationJson);
+            store.EncryptPlainKeys();
+            return store;
         }
         catch (Exception configurationLoadException) when (configurationLoadException is JsonException or IOException)
         {
@@ -127,6 +129,7 @@ public sealed class ClickyConfigurationStore : IDisposable
         lastKnownConfigurationJson = configurationJson;
         ConfigurationLoadErrorMessage = null;
         CurrentConfiguration = reloadedConfiguration;
+        EncryptPlainKeys();
         Console.WriteLine("Clicky config reloaded after an edit.");
         ConfigurationChanged?.Invoke(CurrentConfiguration);
         return true;
@@ -165,6 +168,22 @@ public sealed class ClickyConfigurationStore : IDisposable
     public void Dispose()
     {
         configurationFileWatcher?.Dispose();
+    }
+
+    /// <summary>A key put in as plain text is rewritten encrypted for this Windows user, so it doesn't sit readable in the file.</summary>
+    private void EncryptPlainKeys()
+    {
+        DictationApiSettings dictationApi = CurrentConfiguration.Dictation.Api;
+        if (!UserSecret.IsPlainKey(dictationApi.ApiKey)) return;
+        dictationApi.ApiKey = UserSecret.ProtectKey(dictationApi.ApiKey);
+        try
+        {
+            lastKnownConfigurationJson = WriteConfigurationFile(ConfigurationFilePath, CurrentConfiguration);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine($"Couldn't encrypt dictation.api.apiKey in the config file ({exception.Message}); it stays plain text there.");
+        }
     }
 
     // A literal "null" falls back to defaults rather than failing (an empty file is a parse error, as before). Keys this build

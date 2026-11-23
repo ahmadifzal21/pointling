@@ -9,6 +9,9 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using System.Windows.Threading;
+using Clicky.Windows.Configuration;
+using Clicky.Windows.Tray;
 
 namespace Clicky.Windows.Overlay;
 
@@ -38,7 +41,10 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
         TextWrapping = TextWrapping.Wrap,
         Margin = new Thickness(0, 6, 0, 0),
     };
-    private readonly TextBlock statusText = new() { FontFamily = new FontFamily("Segoe UI"), FontSize = 12, Foreground = new SolidColorBrush(ChromeTextColor) };
+    private readonly TextBlock statusText = new() { FontFamily = new FontFamily("Segoe UI"), FontSize = 12, Foreground = new SolidColorBrush(ChromeTextColor), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+    private readonly List<(BackendPickerOption Option, RadioButton Segment)> modelSegments = [];
+    private readonly DispatcherTimer statusRestoreTimer;
+    private string sessionStatus = "";
     private readonly ScrollViewer noteScroller;
     private readonly Border card;
     private readonly IntPtr targetWindowHandle;
@@ -47,9 +53,16 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
     /// <summary>The user clicked the close button: stop without inserting.</summary>
     public event Action? CancelRequested;
 
-    public DictationNotepadWindow(IntPtr targetWindowHandle)
+    /// <param name="configurationStore">For the dictation model picker; null leaves it out.</param>
+    public DictationNotepadWindow(IntPtr targetWindowHandle, ClickyConfigurationStore? configurationStore = null)
     {
         this.targetWindowHandle = targetWindowHandle;
+        statusRestoreTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        statusRestoreTimer.Tick += (_, _) =>
+        {
+            statusRestoreTimer.Stop();
+            statusText.Text = sessionStatus;
+        };
         Title = "Clicky dictation notepad";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -68,11 +81,19 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         TextBlock heading = new() { Text = "Your Notes", FontFamily = HandwritingFont, FontSize = 28, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(SettledInkColor) };
+        DockPanel statusRow = new();
+        if (configurationStore is not null)
+        {
+            StackPanel modelPicker = ModelPicker(configurationStore);
+            DockPanel.SetDock(modelPicker, Dock.Right);
+            statusRow.Children.Add(modelPicker);
+        }
+        statusRow.Children.Add(statusText);
         Grid.SetRow(noteScroller, 1);
-        Grid.SetRow(statusText, 2);
+        Grid.SetRow(statusRow, 2);
         body.Children.Add(heading);
         body.Children.Add(noteScroller);
-        body.Children.Add(statusText);
+        body.Children.Add(statusRow);
 
         DockPanel layout = new() { LastChildFill = true };
         Border titleBar = TitleBar();
@@ -126,7 +147,94 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
         card.BeginAnimation(OpacityProperty, fade);
     }
 
-    public void SetStatus(string status) => statusText.Text = status;
+    public void SetStatus(string status)
+    {
+        sessionStatus = status;
+        statusRestoreTimer.Stop();
+        statusText.Text = status;
+    }
+
+    /// <summary>
+    /// "Nemotron · Parakeet · API": the same choice as the tray's Dictation model. Radio buttons that never take focus, so a click
+    /// doesn't pull focus from the app being dictated into; the note being heard keeps its model, the next note gets the new one.
+    /// </summary>
+    private StackPanel ModelPicker(ClickyConfigurationStore configurationStore)
+    {
+        BackendRoutingPickerRow row = BackendRoutingPickerRows.DictationModel;
+        StackPanel segments = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+        AutomationProperties.SetName(segments, "Dictation model");
+        bool isRefreshing = false;
+        foreach (BackendPickerOption option in row.Options)
+        {
+            RadioButton segment = new()
+            {
+                Content = option.Label,
+                GroupName = "DictationModel" + GetHashCode(),
+                Template = SegmentTemplate,
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 12,
+                Padding = new Thickness(10, 3, 10, 3),
+                Margin = new Thickness(2, 0, 0, 0),
+                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0xC4, 0xD3, 0xCB)),
+                Cursor = Cursors.Hand,
+                Focusable = false,
+                ToolTip = $"{option.Label} hears your next note",
+            };
+            AutomationProperties.SetName(segment, $"Dictation model: {option.Label}");
+            // Checked, not Click: Narrator and other UI Automation clients select a radio button without clicking it.
+            segment.Checked += (_, _) =>
+            {
+                if (isRefreshing) return;
+                configurationStore.UpdateAndSave(configuration => row.SetSelectedValue(configuration, option.Value));
+                statusText.Text = $"{option.Label} hears your next note.";
+                statusRestoreTimer.Stop();
+                statusRestoreTimer.Start();
+            };
+            modelSegments.Add((option, segment));
+            segments.Children.Add(segment);
+        }
+        void Refresh(ClickyConfiguration configuration)
+        {
+            isRefreshing = true;
+            foreach ((BackendPickerOption option, RadioButton segment) in modelSegments)
+            {
+                bool isSelected = row.IsSelected(configuration, option);
+                segment.IsChecked = isSelected;
+                segment.Background = isSelected ? new SolidColorBrush(Color.FromRgb(0x3A, 0x40, 0x3C)) : Brushes.Transparent;
+                segment.Foreground = isSelected ? Brushes.White : new SolidColorBrush(Color.FromRgb(0x5E, 0x6A, 0x63));
+            }
+            isRefreshing = false;
+        }
+        Refresh(configurationStore.CurrentConfiguration);
+        configurationStore.ConfigurationChanged += Refresh; // A tray or panel change shows here at once.
+        Closed += (_, _) =>
+        {
+            configurationStore.ConfigurationChanged -= Refresh;
+            statusRestoreTimer.Stop();
+        };
+        return segments;
+    }
+
+    /// <summary>A rounded pill: the radio circle would look out of place on the notepad.</summary>
+    private static readonly ControlTemplate SegmentTemplate = CreateSegmentTemplate();
+
+    private static ControlTemplate CreateSegmentTemplate()
+    {
+        FrameworkElementFactory content = new(typeof(ContentPresenter));
+        content.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        content.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        FrameworkElementFactory border = new(typeof(Border));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+        border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
+        border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(BorderBrushProperty));
+        border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(BorderThicknessProperty));
+        border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(PaddingProperty));
+        border.AppendChild(content);
+        ControlTemplate template = new(typeof(RadioButton)) { VisualTree = border };
+        template.Seal();
+        return template;
+    }
 
     /// <summary>
     /// Shows the note: <paramref name="settledText"/> has been corrected by the model, <paramref name="pendingText"/> follows it and

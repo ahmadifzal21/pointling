@@ -256,12 +256,46 @@ public sealed class DictationSettings
     /// </summary>
     public string PolishModel { get; set; } = "qwen2.5-1.5b-gguf";
 
+    public const string NemotronSpeechModel = "nemotron";
+    public const string ParakeetSpeechModel = "parakeet";
+    public const string ApiSpeechModel = "api";
+
     /// <summary>
-    /// What hears the dictation: "nemotron" (the default, the same live model as push-to-talk: words appear as you speak) or
+    /// What hears the dictation: "nemotron" (the default, the same live model as push-to-talk: words appear as you speak),
     /// "parakeet" (NVIDIA Parakeet TDT 0.6B v3, about 670 MB downloaded on first use: more accurate and it punctuates, but
-    /// words appear phrase by phrase, at each pause). Until Parakeet has loaded, dictation uses Nemotron.
+    /// words appear phrase by phrase, at each pause), or "api" (the transcription API in <see cref="Api"/>: the audio leaves
+    /// this PC and the words appear when you stop). Until Parakeet has loaded, or when the API fails, dictation uses Nemotron.
     /// </summary>
-    public string SpeechModel { get; set; } = "nemotron";
+    public string SpeechModel { get; set; } = NemotronSpeechModel;
+
+    public DictationApiSettings Api { get; set; } = new();
+}
+
+/// <summary>
+/// An OpenAI-compatible transcription API (<c>POST {BaseUrl}/audio/transcriptions</c>), the one OpenWhispr, VoiceInk and
+/// MacWhisper use for cloud and custom endpoints: OpenAI, Groq, Mistral, LocalAI, speaches and the like.
+/// </summary>
+public sealed class DictationApiSettings
+{
+    /// <summary>
+    /// E.g. https://api.openai.com/v1, https://api.groq.com/openai/v1, or http://127.0.0.1:8000/v1 for a server on this PC.
+    /// It must be https:// unless the server is on this PC.
+    /// </summary>
+    public string BaseUrl { get; set; } = "";
+
+    /// <summary>E.g. gpt-4o-mini-transcribe, whisper-1 or whisper-large-v3-turbo; empty for servers with one model.</summary>
+    public string Model { get; set; } = "";
+
+    /// <summary>Put it in as plain text: Clicky encrypts it for your Windows account ("dpapi:...") the next time it reads the file.</summary>
+    public string ApiKey { get; set; } = "";
+
+    /// <summary>The spoken language as an ISO code ("en"), or empty to let the API detect it.</summary>
+    public string Language { get; set; } = "";
+
+    /// <summary>Optional words to expect (names, jargon), sent as the API's prompt.</summary>
+    public string Prompt { get; set; } = "";
+
+    public int TimeoutSeconds { get; set; } = 60;
 }
 
 public sealed class VoiceSettings

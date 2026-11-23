@@ -225,7 +225,7 @@ public partial class App : Application
                 dictationCorrector?.Prepare(); // Retries a model that failed to load.
                 return dictationCorrector;
             },
-            targetWindow => new DictationNotepadWindow(targetWindow), TextInsertion.ForegroundWindow, TextInsertion.InsertAsync,
+            targetWindow => new DictationNotepadWindow(targetWindow, clickyConfigurationStore), TextInsertion.ForegroundWindow, TextInsertion.InsertAsync,
             () => $"Press {clickyConfigurationStore.CurrentConfiguration.Dictation.Shortcut} to type it in, Esc to cancel.", TextInsertion.CopyPrivately);
         DictationNotepadSession dictation = dictationNotepadSession;
         async void StartOrFinishDictation()
@@ -388,9 +388,9 @@ public partial class App : Application
         pushToTalkKeyboardHook?.ChangeDictationShortcut(isShortcutValid ? dictationShortcut : null);
 
         string speechModel = settings.SpeechModel.Trim().ToLowerInvariant();
-        if (speechModel is not ("nemotron" or "parakeet" or ""))
-            Console.WriteLine($"Dictation speechModel \"{settings.SpeechModel}\" isn't \"nemotron\" or \"parakeet\"; using nemotron.");
-        dictationSpeechToText?.UseParakeet(speechModel == "parakeet");
+        if (speechModel is not (DictationSettings.NemotronSpeechModel or DictationSettings.ParakeetSpeechModel or DictationSettings.ApiSpeechModel or ""))
+            Console.WriteLine($"Dictation speechModel \"{settings.SpeechModel}\" isn't \"nemotron\", \"parakeet\" or \"api\"; using nemotron.");
+        dictationSpeechToText?.Use(settings);
 
         string? wantedModel = settings.Polish && settings.PolishModel.Trim().Length > 0 ? settings.PolishModel.Trim() : null;
         if (wantedModel == dictationCorrector?.Name) return;
