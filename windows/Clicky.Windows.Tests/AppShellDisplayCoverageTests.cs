@@ -126,6 +126,18 @@ public sealed class AppShellDisplayCoverageTests
     });
 
     [Fact]
+    public void AChangedLayout_IsTakenUp_EvenWithNobodyListening() => StaTestThread.Run(() =>
+    {
+        Queue<IReadOnlyList<DisplayMonitor>> enumerations = new([[PrimaryMonitor], [PrimaryMonitor, SecondMonitor]]);
+        using DisplayMonitorCatalog catalog = new(enumerations.Dequeue);
+
+        catalog.RequestRefresh();
+        StaTestThread.DrainDispatcher();
+
+        Assert.Equal([PrimaryMonitor, SecondMonitor], catalog.Monitors);
+    });
+
+    [Fact]
     public void Dispose_DropsAPendingRefresh_AndIgnoresLaterRequests() => StaTestThread.Run(() =>
     {
         int enumerationCount = 0;

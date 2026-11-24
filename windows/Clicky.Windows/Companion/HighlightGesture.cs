@@ -207,7 +207,7 @@ internal sealed class HighlightGesture
 
     /// <summary>The name or value of the control under the stroke's center, through UI Automation (300 ms at most), or null.</summary>
     [ExcludeFromCodeCoverage(Justification = "Asks UI Automation about the real control on screen, which a test can't fake; the overload below holds the rest.")]
-    public static Task<string?> ReadTextUnderAsync(HighlightStroke stroke) => ReadTextUnderAsync(stroke, center =>
+    public static Task<string?> ReadTextUnderAsync(HighlightStroke stroke) => ReadTextUnderAsync(stroke, [ExcludeFromCodeCoverage] (center) =>
     {
         AutomationElement? element = AutomationElement.FromPoint(center);
         // Never Clicky's own windows, and never a password box: its value must not reach the model or the log.

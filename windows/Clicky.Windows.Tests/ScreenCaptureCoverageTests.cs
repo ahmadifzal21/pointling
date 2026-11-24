@@ -13,7 +13,7 @@ namespace Clicky.Windows.Tests;
 public sealed class ScreenCaptureCoverageTests
 {
     /// <summary>A clock that only moves when a timer is started: each Task.Delay jumps it forward by its own length.</summary>
-    private sealed class SteppingTimeProvider : TimeProvider
+    internal sealed class SteppingTimeProvider : TimeProvider
     {
         private long elapsedTicks;
 

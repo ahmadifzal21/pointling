@@ -175,4 +175,35 @@ public sealed class VoiceMicrophoneRecorderCoverageTests
         Assert.True(soundCard.Opened[0].IsDisposed);
         Assert.Empty(secondRelease.Result);
     });
+
+    [Fact]
+    public void DelayedClose_SkipsADeviceAPressReachedFirst_AndClosesAnIdleOne()
+    {
+        // The press can land after the close delay ends but before the close takes the lock; these are the two ways it shows.
+        MicrophoneRecorder recorder = new FakeSoundCard().CreateRecorder();
+        (MicrophoneRecorder.OpenMicrophone Microphone, List<string> Stops) Device()
+        {
+            FakeWaveIn waveIn = new();
+            List<string> stops = [];
+            waveIn.RecordingStopped += (_, _) => stops.Add("stopped");
+            return (new MicrophoneRecorder.OpenMicrophone(waveIn, inputDeviceCount: 1), stops);
+        }
+
+        using CancellationTokenSource cancelledByAPress = new();
+        cancelledByAPress.Cancel();
+        var cancelled = Device();
+        recorder.CloseIfStillIdle(cancelled.Microphone, cancelledByAPress);
+
+        var recording = Device();
+        recording.Microphone.Recording = new MicrophoneRecorder.Recording([]);
+        using CancellationTokenSource stillDue = new();
+        recorder.CloseIfStillIdle(recording.Microphone, stillDue);
+
+        var idle = Device();
+        recorder.CloseIfStillIdle(idle.Microphone, stillDue);
+
+        Assert.Empty(cancelled.Stops);
+        Assert.Empty(recording.Stops);
+        Assert.Equal(["stopped"], idle.Stops);
+    }
 }

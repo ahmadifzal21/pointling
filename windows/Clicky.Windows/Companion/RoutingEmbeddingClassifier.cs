@@ -25,7 +25,7 @@ internal static class RoutingEmbeddingClassifier
     [ExcludeFromCodeCoverage(Justification = "Starts the real MiniLM download and load; CompletedClassifierOrNull and LoadAsync hold the logic.")]
     public static QuestionEmbeddingClassifier? GetOrStartLoading() => CompletedClassifierOrNull(
         // Racing first calls may each make a Lazy, but only the one kept is ever started.
-        LazyInitializer.EnsureInitialized(ref loading, () => new(() => Task.Run(() => LoadAsync(DownloadAndLoadMiniLmAsync)))).Value);
+        LazyInitializer.EnsureInitialized(ref loading, [ExcludeFromCodeCoverage] () => new([ExcludeFromCodeCoverage] () => Task.Run([ExcludeFromCodeCoverage] () => LoadAsync(DownloadAndLoadMiniLmAsync)))).Value);
 
     internal static QuestionEmbeddingClassifier? CompletedClassifierOrNull(Task<QuestionEmbeddingClassifier?> loading) =>
         loading.IsCompletedSuccessfully ? loading.Result : null;

@@ -89,6 +89,26 @@ public sealed class OverlayDictationNotepadCoverageTests : IDisposable
     });
 
     [Fact]
+    public void TheCloseButton_AsksToStopWithoutTyping() => StaTestThread.Run(() =>
+    {
+        DictationNotepadWindow notepad = ShowOffScreen(new DictationNotepadWindow(IntPtr.Zero));
+        int cancelCount = 0;
+        try
+        {
+            Button close = Descendants<Button>(notepad).Single(button => AutomationProperties.GetName(button) == "Stop without typing");
+            Click(close); // Nobody listening yet: nothing happens.
+            notepad.CancelRequested += () => cancelCount++;
+            Click(close);
+
+            Assert.Equal(1, cancelCount);
+        }
+        finally
+        {
+            notepad.Close();
+        }
+    });
+
+    [Fact]
     public void TheNotepad_SitsAtTheBottomCentreOfTheTargetWindowsMonitor() => StaTestThread.Run(() =>
     {
         IntPtr previousDpiContext = SetThreadDpiAwarenessContext(new IntPtr(-4)); // Physical pixels, as the app sees them.

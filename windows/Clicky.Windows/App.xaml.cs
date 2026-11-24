@@ -136,8 +136,9 @@ public partial class App : Application
             job => Dispatcher.BeginInvoke(() => parts.AnnounceFinishedJob(job)));
         parts.AgentJobManager = agentJobManager;
         typedScreenQuestionRunner.AgentJobs = agentJobManager;
-        agentJobManager.JobsChanged += () => Dispatcher.BeginInvoke(() => companionPanelWindow.SetJobs(agentJobManager.Jobs));
-        companionPanelWindow.StopJobsRequested += () => { foreach (var job in agentJobManager.Jobs) agentJobManager.Stop(job.Id); };
+        // Lambdas in excluded methods carry the attribute too: coverlet still counts their branches otherwise.
+        agentJobManager.JobsChanged += [ExcludeFromCodeCoverage] () => Dispatcher.BeginInvoke([ExcludeFromCodeCoverage] () => companionPanelWindow.SetJobs(agentJobManager.Jobs));
+        companionPanelWindow.StopJobsRequested += [ExcludeFromCodeCoverage] () => { foreach (var job in agentJobManager.Jobs) agentJobManager.Stop(job.Id); };
         companionPanelWindow.JobsFolder = agentJobManager.JobsRootFolder;
         HighlightGesture highlighter = new(globalMouseHook, overlayManager.ShowHighlightTrail, overlayManager.HideHighlightTrail);
         parts.HighlightGesture = highlighter;

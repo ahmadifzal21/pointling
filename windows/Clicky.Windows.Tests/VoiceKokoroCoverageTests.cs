@@ -308,6 +308,21 @@ public sealed class VoiceKokoroCoverageTests : IDisposable
     }
 
     [Fact]
+    public async Task Prepend_ForwardsTheLaterLines_AfterTheFirst()
+    {
+        Channel<SpokenLine> laterLines = Channel.CreateUnbounded<SpokenLine>();
+        laterLines.Writer.TryWrite(new SpokenLine("second"));
+        laterLines.Writer.TryWrite(new SpokenLine("third"));
+        laterLines.Writer.TryComplete();
+
+        ChannelReader<SpokenLine> lines = SpokenLines.Prepend(new SpokenLine("first"), laterLines.Reader, CancellationToken.None);
+        List<string> read = [];
+        await foreach (SpokenLine line in lines.ReadAllAsync().WithCancellation(new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token)) read.Add(line.Text);
+
+        Assert.Equal(["first", "second", "third"], read);
+    }
+
+    [Fact]
     public async Task Prepend_StopsForwardingWhenCancelled()
     {
         Channel<SpokenLine> laterLines = Channel.CreateUnbounded<SpokenLine>();

@@ -171,7 +171,7 @@ internal sealed record GgufInference(Func<string, CancellationToken, IAsyncEnume
         QuietNativeLogs();
         ModelParams modelParameters = new(modelFilePath) { ContextSize = 1024, GpuLayerCount = 99 };
         LLamaWeights weights = await LLamaWeights.LoadFromFileAsync(modelParameters, cancellationToken);
-        return new GgufInference((prompt, inferenceCancellationToken) =>
+        return new GgufInference([ExcludeFromCodeCoverage] (prompt, inferenceCancellationToken) =>
         {
             // A fresh executor per phrase: reusing one let earlier phrases leak in, and Quill drifted into chatting (bench, 13 Nov).
             StatelessExecutor executor = new(weights, modelParameters);
@@ -182,7 +182,7 @@ internal sealed record GgufInference(Func<string, CancellationToken, IAsyncEnume
                 SamplingPipeline = new DefaultSamplingPipeline { Temperature = 0 },
             };
             return executor.InferAsync(prompt, inferenceParams, inferenceCancellationToken);
-        }, messages =>
+        }, [ExcludeFromCodeCoverage] (messages) =>
         {
             LLamaTemplate template = new(weights, strict: false) { AddAssistant = true };
             foreach ((string role, string text) in messages) template.Add(role, text);

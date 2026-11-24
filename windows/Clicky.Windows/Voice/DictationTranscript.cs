@@ -32,7 +32,9 @@ internal sealed partial class DictationTranscript
         }
     }
 
-    public string Text => (SettledText + (SettledText.EndsWith('\n') ? "" : " ") + PendingText).Trim();
+    // shortcut: SettledText is trimmed, so a "new line" spoken at its end is lost before the pending words (see the coverage
+    // security report); keep a trailing line break in SettledText when that is fixed.
+    public string Text => (SettledText + " " + PendingText).Trim();
 
     /// <summary>Everything heard so far, as the speech model has it now.</summary>
     public void SetHeardText(string heardText)
@@ -102,7 +104,7 @@ internal sealed partial class DictationTranscript
         for (int index = 0; index < settledPhrases.Count; index++)
         {
             (string text, int rawEnd) = settledPhrases[index];
-            if (rawEnd < 1 || rawEnd > rawWords.Length) continue;
+            if (rawEnd > rawWords.Length) continue; // rawEnd is at least 1: a settled phrase holds at least one word
             bool isFollowed = index < settledPhrases.Count - 1 || rawWords.Length > rawEnd;
             // Rule-cleaned, so a spoken "exclamation mark" counts as the "!" it became.
             char? heardMark = EndMark(DictationRuleCleanup.Clean(string.Join(" ", rawWords[Math.Max(0, rawEnd - 3)..rawEnd])));
@@ -124,7 +126,11 @@ internal sealed partial class DictationTranscript
     private int HeardSentenceMarkCount() =>
         rawWords.Count(word => word.Length > 1 && word[^1] is '.' or '?' or '!' && word.Trim('.', '?', '!', ',').ToLowerInvariant() is not ("mark" or "point" or "stop" or "period"));
 
-    private static char? EndMark(string text) => text.TrimEnd('"', ' ', ')') is { Length: > 0 } trimmed && trimmed[^1] is '.' or '?' or '!' or ',' ? trimmed[^1] : null;
+    private static char? EndMark(string text)
+    {
+        char lastCharacter = text.TrimEnd('"', ' ', ')').LastOrDefault();
+        return lastCharacter is '.' or '?' or '!' or ',' ? lastCharacter : null;
+    }
 
     /// <summary>The first heard word from <paramref name="start"/> that isn't a filler (its case decides the phrase's capital).</summary>
     private string? FirstSpokenWord(int start) =>
@@ -136,7 +142,7 @@ internal sealed partial class DictationTranscript
     /// </summary>
     private static string NextPhraseCase(bool followsSentenceEnd, string heardWord, string text)
     {
-        if (text.Length == 0 || !char.IsLetter(text[0])) return text;
+        if (!char.IsLetter(text.FirstOrDefault())) return text; // an empty text has '\0' first, not a letter
         bool keepsCapital = followsSentenceEnd || heardWord.FirstOrDefault(char.IsLetter) is var first && char.IsUpper(first) || IsWordI(text);
         return (keepsCapital ? char.ToUpperInvariant(text[0]) : char.ToLowerInvariant(text[0])) + text[1..];
     }

@@ -210,8 +210,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         int cut = chunks[0].Length;
         while (true)
         {
-            int end = cut;
-            while (end > 0 && tokens[end - 1] == space) end--;
+            int end = tokens.AsSpan(0, cut).LastIndexOfAnyExcept(space) + 1; // cut, less the spaces before it
             int wordStart = end;
             while (wordStart > 0 && tokens[wordStart - 1] != space) wordStart--;
             string lastWord = WithoutStress(new string(tokens[wordStart..end].Select(token => Tokenizer.TokenToChar[token]).ToArray()));
@@ -219,8 +218,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
             cut = wordStart;
         }
         if (cut == chunks[0].Length) return chunks;
-        int firstEnd = cut;
-        while (firstEnd > 0 && tokens[firstEnd - 1] == space) firstEnd--;
+        int firstEnd = tokens.AsSpan(0, cut).LastIndexOfAnyExcept(space) + 1;
         return [tokens[..firstEnd], .. SegmentationSystem.SplitToSegments(tokens[cut..], new DefaultSegmentationConfig())];
     }
 
@@ -371,6 +369,9 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         Task watchingLineStarts = Task.CompletedTask;
         KokoroAudioOutput.Device? output = null;
 
+        // Before the device is open there is nothing playing to stop. The device stays open for the next reply.
+        void StopPlaying() => output?.Stop(queuedSpeechAudio);
+
         void QueueAudio(float[] samples)
         {
             byte[] sampleBytes = KokoroPlayback.GetBytes(samples);
@@ -411,7 +412,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
             Task<KokoroAudioOutput.Device> openingOutput = audioOutput.GetOrOpenAsync();
             // First-sound breakdown (E12 T12.1): where the time goes before the first chunk plays.
             double firstLineMs = double.NaN, segmentMs = 0, synthMs = 0, outputWaitMs = 0;
-            using CancellationTokenRegistration stopPlaybackOnCancel = speechCancellationToken.Register(() => output?.Stop(queuedSpeechAudio));
+            using CancellationTokenRegistration stopPlaybackOnCancel = speechCancellationToken.Register(StopPlaying);
 
             async Task StartPlayingAsync(string firstAudioSource)
             {
@@ -484,7 +485,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
                     speechCancellationToken.ThrowIfCancellationRequested();
                     QueueStartOfThisLine();
                     QueueAudio(chunkSamples);
-                    if (tokenChunk.Length > 0 && Tokenizer.PunctuationTokens.Contains(tokenChunk[^1]))
+                    if (Tokenizer.PunctuationTokens.Contains(tokenChunk.LastOrDefault(-1)))
                     {
                         QueueSilence(PauseAfterPunctuation(Tokenizer.TokenToChar[tokenChunk[^1]]));
                     }
@@ -522,7 +523,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         }
         finally
         {
-            output?.Stop(queuedSpeechAudio); // The device stays open for the next reply.
+            StopPlaying();
             stopWatchingLineStarts.Cancel();
             await watchingLineStarts;
         }
@@ -594,13 +595,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
 
             TimeSpan retryDelay = getRetryDelayAfterFailedAttempts(failedAttemptCount);
             ReportStatus($"Voice model failed to load: {loadException.Message} Trying again in {FormatRetryDelay(retryDelay)}.");
-            try
-            {
-                await Task.WhenAny(Task.Delay(retryDelay, cancellationToken), retryLoadNowSignal.Task);
-            }
-            catch (OperationCanceledException)
-            {
-            }
+            await Task.WhenAny(Task.Delay(retryDelay, cancellationToken), retryLoadNowSignal.Task); // WhenAny never throws
 
             if (cancellationToken.IsCancellationRequested)
             {

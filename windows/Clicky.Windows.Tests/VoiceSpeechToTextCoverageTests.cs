@@ -270,4 +270,33 @@ public sealed class VoiceSpeechToTextCoverageTests
         Assert.True(parakeet.IsDisposed);
         note.Dispose();
     }
+
+    [Fact]
+    public void Dictation_PassesOnParakeetsStatus_ToWhoeverListens()
+    {
+        ScriptedSpeechModel parakeet = new("parakeet");
+        using DictationSpeechToText dictation = new(new ScriptedSpeechModel("nemotron"), () => parakeet);
+        List<string> statuses = [];
+        dictation.StatusChanged += statuses.Add;
+
+        dictation.Use(Picked("parakeet"));
+
+        Assert.Equal(["parakeet prepared"], statuses);
+    }
+
+    [Fact]
+    public void Fallback_LoadsWithNobodyListening()
+    {
+        ScriptedSpeechModel fallback = new("whisper");
+        Action? reportPrimaryUnavailable = null;
+        using FallbackSpeechToTextTranscriber transcriber = new(onUnavailable =>
+        {
+            reportPrimaryUnavailable = onUnavailable;
+            return new ScriptedSpeechModel("foundry");
+        }, () => fallback);
+
+        reportPrimaryUnavailable!(); // The fallback's "prepared" status has no listener to go to.
+
+        Assert.Single(fallback.PreparedWith);
+    }
 }
