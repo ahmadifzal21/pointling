@@ -24,4 +24,5 @@ internal sealed record CompanionScreenCapture(
     int ScreenshotWidthPixels,
     int ScreenshotHeightPixels,
     ScreenCaptureMethod CaptureMethod,
-    TimeSpan CaptureDuration);
+    TimeSpan CaptureDuration,
+    Task<IReadOnlyList<string>>? TextLines = null); // OCR of the full-resolution pixels (SN-1), started at capture; null when off

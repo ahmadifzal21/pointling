@@ -199,7 +199,7 @@ A C# / .NET 8 WPF port of the Mac app, published as a self-contained single-file
 | `windows/Clicky.Windows/ScreenCapture/CompanionScreenCaptureLayout.cs` | ~50 | Pure Mac screenshot sizing, cursor-first ordering and verbatim screen labels (also used by `PointingTestTour`) |
 | `windows/Clicky.Windows/ScreenCapture/CompanionScreenCapture.cs` | ~30 | Capture record: JPEG, label, captured monitor bounds, screenshot size, method and duration |
 | `windows/Clicky.Windows/ScreenCapture/DebugScreenshotWriter.cs` | ~45 | Tray "Save debug screenshots": JPEGs + `capture-log.txt` in `%TEMP%\Clicky\debug-screenshots\<time>`, opened in Explorer |
-| `windows/Clicky.Windows/ScreenCapture/ScreenTextReader.cs` | ~95 | SN-1: built-in Windows OCR on each turn's screenshots → one `[screen text]` context line (per screen, reading order, 4,000-character cap, 1.5 s budget, null when OCR is missing); config `readScreenText` |
+| `windows/Clicky.Windows/ScreenCapture/ScreenTextReader.cs` | ~75 | SN-1: built-in Windows OCR on each monitor's full-resolution pixels, started at capture → one `[screen text]` context line (per screen, reading order, 4,000-character cap, 1.5 s budget, empty when OCR is missing); config `readScreenText` |
 | `windows/Clicky.Windows/Companion/CompanionVoiceState.cs` | ~20 | Idle / Listening / Processing / Responding |
 | `windows/Clicky.Windows/Companion/CompanionSystemPrompts.cs` | ~75 | System prompts copied verbatim from `CompanionManager.swift` |
 | `windows/Clicky.Windows/Companion/PointTagParser.cs` | ~80 | Port of `parsePointingCoordinates`, with the same regex |

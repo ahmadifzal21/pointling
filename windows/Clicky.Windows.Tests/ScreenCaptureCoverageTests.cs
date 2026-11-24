@@ -1,8 +1,11 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Clicky.Windows.Display;
 using Clicky.Windows.ScreenCapture;
+using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
 using Windows.Security.Authorization.AppCapabilityAccess;
+using Windows.Storage.Streams;
 
 namespace Clicky.Windows.Tests;
 
@@ -287,9 +290,6 @@ public sealed class ScreenCaptureCoverageTests
 
     // ---- ScreenTextReader -------------------------------------------------------------------------------------------------
 
-    private static CompanionScreenCapture CaptureOf(byte[] jpegImageBytes) =>
-        new(jpegImageBytes, "screen", true, SmallMonitorAtTheTopLeft(), 64, 48, ScreenCaptureMethod.GdiBitBlt, TimeSpan.Zero);
-
     private static byte[] JpegWithText(string text)
     {
         using System.Drawing.Bitmap bitmap = new(1200, 240);
@@ -307,55 +307,47 @@ public sealed class ScreenCaptureCoverageTests
 
     private static readonly TimeSpan GenerousBudget = TimeSpan.FromSeconds(30);
 
-    [Fact]
-    public async Task ScreenText_IsReadFromEachScreen()
+    /// <summary>The full-resolution pixels OCR gets at capture (SN-1), here decoded from a JPEG with the text drawn on it.</summary>
+    private static async Task<SoftwareBitmap> BitmapWithTextAsync(string text)
     {
-        string? line = await ScreenTextReader.ReadContextLineAsync([CaptureOf(JpegWithText("OPEN THE FILE MENU"))], GenerousBudget,
-            OcrEngine.TryCreateFromUserProfileLanguages);
+        using InMemoryRandomAccessStream stream = new();
+        await stream.WriteAsync(JpegWithText(text).AsBuffer());
+        stream.Seek(0);
+        BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream);
+        return await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+    }
 
-        if (OcrEngine.TryCreateFromUserProfileLanguages() is null) Assert.Null(line); // No OCR language on this PC.
-        else Assert.Equal("[screen text] screen 1: OPEN THE FILE MENU", line);
+    [Fact]
+    public async Task ScreenText_IsReadFromTheFullResolutionPixels_AndTheBitmapIsFreed()
+    {
+        SoftwareBitmap bitmap = await BitmapWithTextAsync("OPEN THE FILE MENU");
+
+        IReadOnlyList<string> lines = await ScreenTextReader.StartReadingLines(bitmap, GenerousBudget, OcrEngine.TryCreateFromUserProfileLanguages);
+
+        if (OcrEngine.TryCreateFromUserProfileLanguages() is null) Assert.Empty(lines); // No OCR language on this PC.
+        else Assert.Equal(["OPEN THE FILE MENU"], lines);
+        Assert.ThrowsAny<Exception>(() => bitmap.LockBuffer(BitmapBufferAccessMode.Read)); // the read owned the bitmap and closed it
     }
 
     [Fact]
     public async Task ScreenText_IsNothing_WithoutAnOcrLanguage()
     {
-        Assert.Null(await ScreenTextReader.ReadContextLineAsync([CaptureOf(JpegWithText("Hello"))], GenerousBudget, () => null));
+        Assert.Empty(await ScreenTextReader.StartReadingLines(await BitmapWithTextAsync("Hello"), GenerousBudget, () => null));
     }
 
     [Fact]
     public async Task ScreenText_IsNothing_WhenOcrThrows()
     {
-        Assert.Null(await ScreenTextReader.ReadContextLineAsync([CaptureOf(JpegWithText("Hello"))], GenerousBudget,
+        Assert.Empty(await ScreenTextReader.StartReadingLines(await BitmapWithTextAsync("Hello"), GenerousBudget,
             () => throw new COMException("OCR broke")));
-    }
-
-    [Fact]
-    public async Task ScreenText_AnEmptyOrUnreadableScreen_CountsAsNoText()
-    {
-        int engineRequests = 0;
-        // The first engine says OCR is there; the per-screen one is gone (the language was removed in between).
-        Func<OcrEngine?> engineOnlyOnce = () => Interlocked.Increment(ref engineRequests) == 1 ? OcrEngine.TryCreateFromUserProfileLanguages() : null;
-
-        Assert.Null(await ScreenTextReader.ReadContextLineAsync([CaptureOf([]), CaptureOf(JpegWithText("Hello"))], GenerousBudget, engineOnlyOnce));
     }
 
     [Fact]
     public async Task ScreenText_OverBudget_IsSkipped()
     {
-        using ManualResetEventSlim ocrMayStart = new();
-        try
-        {
-            Assert.Null(await ScreenTextReader.ReadContextLineAsync([CaptureOf(JpegWithText("Hello"))], TimeSpan.Zero, () =>
-            {
-                ocrMayStart.Wait(TimeSpan.FromSeconds(10));
-                return null;
-            }));
-        }
-        finally
-        {
-            ocrMayStart.Set();
-        }
+        // The budget is spent before the recognise step finishes (with no OCR language it ends at the missing engine instead).
+        Assert.Empty(await ScreenTextReader.StartReadingLines(await BitmapWithTextAsync("Hello"), TimeSpan.Zero,
+            OcrEngine.TryCreateFromUserProfileLanguages));
     }
 
     // ---- DebugScreenshotWriter --------------------------------------------------------------------------------------------

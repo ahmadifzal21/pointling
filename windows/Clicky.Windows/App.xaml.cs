@@ -118,6 +118,7 @@ public partial class App : Application
         typedScreenQuestionRunner.ShouldReadBrowserPage = () => configurationStore.CurrentConfiguration.ReadBrowserPage;
         typedScreenQuestionRunner.ShouldReadControlOutline = () => configurationStore.CurrentConfiguration.ReadControlOutline;
         typedScreenQuestionRunner.ShouldReadScreenText = () => configurationStore.CurrentConfiguration.ReadScreenText;
+        ScreenTextReader.ShouldRead = () => configurationStore.CurrentConfiguration.ReadScreenText;
         typedScreenQuestionRunner.ShouldSaveTurns = () => configurationStore.CurrentConfiguration.SaveTurns;
         typedScreenQuestionRunner.GetWaitingPhraseDelay = () => ClickyAppParts.GetWaitingPhraseDelay(configurationStore.CurrentConfiguration.Voice);
         // The history peek at the top of the screen: every answered turn is saved (encrypted, text only) and shown there.

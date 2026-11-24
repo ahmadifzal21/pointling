@@ -89,14 +89,20 @@ internal static class CompanionScreenCaptureUtility
         {
             (SoftwareBitmap monitorBitmap, ScreenCaptureMethod captureMethod) =
                 await CaptureMonitorBitmapAsync(windowsGraphicsMonitorCapture, monitor, cancellationToken);
-            using (monitorBitmap)
+            Task<IReadOnlyList<string>>? textLines = null;
+            try
             {
                 (int screenshotWidth, int screenshotHeight) =
                     CompanionScreenCaptureLayout.ComputeScreenshotSize(monitor.Bounds.Width, monitor.Bounds.Height);
                 byte[] jpegImageBytes = await EncodeDownscaledJpegAsync(monitorBitmap, screenshotWidth, screenshotHeight);
+                textLines = ScreenTextReader.StartReadingLines(monitorBitmap); // after the encode: OCR then owns the bitmap
                 return new CompanionScreenCapture(jpegImageBytes,
                     CompanionScreenCaptureLayout.BuildScreenLabel(screenIndex, screenCount, isCursorScreen), isCursorScreen,
-                    monitor, screenshotWidth, screenshotHeight, captureMethod, captureStopwatch.Elapsed);
+                    monitor, screenshotWidth, screenshotHeight, captureMethod, captureStopwatch.Elapsed, textLines);
+            }
+            finally
+            {
+                if (textLines is null) monitorBitmap.Dispose();
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
