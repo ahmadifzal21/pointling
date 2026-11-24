@@ -14,6 +14,9 @@ internal sealed class CursorOverlayManager : IDisposable
     private readonly DisplayMonitorCatalog displayMonitorCatalog;
     private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
     private readonly WinEventCallback foregroundChangedCallback;
+    private readonly Func<IReadOnlyList<DisplayMonitor>> readMonitors;
+    private readonly Func<DisplayMonitor, Action, CursorOverlayWindow> createOverlayWindow;
+    private readonly Func<IntPtr, bool> stopWatchingForegroundChanges;
     private List<CursorOverlayWindow> cursorOverlayWindows = [];
     private IntPtr foregroundEventHook;
     private TimeSpan lastRenderingTime;
@@ -34,12 +37,27 @@ internal sealed class CursorOverlayManager : IDisposable
     /// first-appearance fade-in; otherwise they stay hidden until <see cref="ShowTransiently"/>.
     /// </summary>
     public CursorOverlayManager(DisplayMonitorCatalog displayMonitorCatalog, bool isCursorAlwaysVisible)
+        : this(displayMonitorCatalog, isCursorAlwaysVisible, () => displayMonitorCatalog.Monitors,
+            (displayMonitor, requestMonitorRefresh) => new CursorOverlayWindow(displayMonitor, requestMonitorRefresh),
+            WatchForegroundChanges, UnhookWinEvent)
+    {
+    }
+
+    /// <param name="readMonitors">The monitors to cover; tests pass small off-screen ones.</param>
+    /// <param name="createOverlayWindow">Makes one monitor's overlay; tests make ones that fail to show.</param>
+    /// <param name="watchForegroundChanges">Installs the foreground hook and returns it (zero when it failed).</param>
+    /// <param name="stopWatchingForegroundChanges">Removes that hook; false when Windows refused.</param>
+    internal CursorOverlayManager(DisplayMonitorCatalog displayMonitorCatalog, bool isCursorAlwaysVisible,
+        Func<IReadOnlyList<DisplayMonitor>> readMonitors, Func<DisplayMonitor, Action, CursorOverlayWindow> createOverlayWindow,
+        Func<WinEventCallback, IntPtr> watchForegroundChanges, Func<IntPtr, bool> stopWatchingForegroundChanges)
     {
         this.displayMonitorCatalog = displayMonitorCatalog;
         this.isCursorAlwaysVisible = isCursorAlwaysVisible;
+        this.readMonitors = readMonitors;
+        this.createOverlayWindow = createOverlayWindow;
+        this.stopWatchingForegroundChanges = stopWatchingForegroundChanges;
         foregroundChangedCallback = HandleForegroundChanged;
-        foregroundEventHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero,
-            foregroundChangedCallback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        foregroundEventHook = watchForegroundChanges(foregroundChangedCallback);
         if (foregroundEventHook == IntPtr.Zero)
             Trace.TraceWarning("Could not watch foreground changes; Clicky overlays may be covered by another topmost window.");
         displayMonitorCatalog.MonitorsChanged += RebuildOverlayWindows;
@@ -367,16 +385,17 @@ internal sealed class CursorOverlayManager : IDisposable
         foreach (CursorOverlayWindow cursorOverlayWindow in cursorOverlayWindows) applyToView(cursorOverlayWindow.BlueCursorView);
     }
 
-    private void RebuildOverlayWindows()
+    /// <summary>The monitors changed: one new overlay per monitor. Internal so tests can stand in for a display change.</summary>
+    internal void RebuildOverlayWindows()
     {
         dispatcher.VerifyAccess();
         if (isDisposed) return;
         List<CursorOverlayWindow> replacementWindows = [];
         try
         {
-            foreach (DisplayMonitor displayMonitor in displayMonitorCatalog.Monitors)
+            foreach (DisplayMonitor displayMonitor in readMonitors())
             {
-                CursorOverlayWindow cursorOverlayWindow = new(displayMonitor, displayMonitorCatalog.RequestRefresh);
+                CursorOverlayWindow cursorOverlayWindow = createOverlayWindow(displayMonitor, displayMonitorCatalog.RequestRefresh);
                 cursorOverlayWindow.BlueCursorView.SetVoiceState(currentVoiceState);
                 if (currentResponseText is not null) cursorOverlayWindow.BlueCursorView.ShowResponseText(currentResponseText);
                 replacementWindows.Add(cursorOverlayWindow);
@@ -429,7 +448,7 @@ internal sealed class CursorOverlayManager : IDisposable
         displayMonitorCatalog.MonitorsChanged -= RebuildOverlayWindows;
         if (foregroundEventHook != IntPtr.Zero)
         {
-            if (!UnhookWinEvent(foregroundEventHook))
+            if (!stopWatchingForegroundChanges(foregroundEventHook))
                 Trace.TraceWarning("Could not remove the Clicky foreground event hook.");
             foregroundEventHook = IntPtr.Zero;
         }
@@ -448,8 +467,12 @@ internal sealed class CursorOverlayManager : IDisposable
         public int Y;
     }
 
-    private delegate void WinEventCallback(IntPtr eventHook, uint eventType, IntPtr windowHandle,
+    internal delegate void WinEventCallback(IntPtr eventHook, uint eventType, IntPtr windowHandle,
         int objectId, int childId, uint eventThreadId, uint eventTime);
+
+    private static IntPtr WatchForegroundChanges(WinEventCallback callback) =>
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero,
+            callback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr eventHookModule,
