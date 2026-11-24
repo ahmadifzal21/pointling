@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using Microsoft.Win32;
 
@@ -13,31 +14,40 @@ internal static class WindowsStartupRegistration
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     internal const string RunValueName = "Clicky";
 
+    private static string? CurrentExecutablePath => GetRegistrableExecutablePath(Environment.ProcessPath);
+
     /// <summary>The exe this process runs from; a `dotnet Clicky.dll` run has none worth registering.</summary>
-    private static string? CurrentExecutablePath =>
-        Environment.ProcessPath is { } processPath && processPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+    internal static string? GetRegistrableExecutablePath(string? processPath) =>
+        processPath is { } && processPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
         && !Path.GetFileNameWithoutExtension(processPath).Equals("dotnet", StringComparison.OrdinalIgnoreCase) ? processPath : null;
 
     /// <summary>True when the Run value starts this exe (a value left by a copy elsewhere doesn't count).</summary>
-    public static bool IsEnabled()
+    public static bool IsEnabled() => IsEnabled(Registry.CurrentUser, CurrentExecutablePath);
+
+    /// <param name="userKey">HKCU, or a private hive in tests.</param>
+    internal static bool IsEnabled(RegistryKey userKey, string? executablePath)
     {
-        using RegistryKey? runKey = Registry.CurrentUser.OpenSubKey(RunKeyPath);
-        return CurrentExecutablePath is { } executablePath && IsRunCommandFor(runKey?.GetValue(RunValueName) as string, executablePath);
+        using RegistryKey? runKey = userKey.OpenSubKey(RunKeyPath);
+        return executablePath is { } && IsRunCommandFor(runKey?.GetValue(RunValueName) as string, executablePath);
     }
 
     /// <summary>Writes or deletes the Run value; throws if the registry refuses (policy, permissions).</summary>
-    public static void SetEnabled(bool isEnabled)
+    [ExcludeFromCodeCoverage(Justification = "Writes the real HKCU Run key; tests run the overload below against a private hive.")]
+    public static void SetEnabled(bool isEnabled) => SetEnabled(Registry.CurrentUser, isEnabled, CurrentExecutablePath);
+
+    /// <param name="userKey">HKCU, or a private hive in tests.</param>
+    internal static void SetEnabled(RegistryKey userKey, bool isEnabled, string? executablePath)
     {
-        using RegistryKey runKey = Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true);
+        using RegistryKey runKey = userKey.CreateSubKey(RunKeyPath, writable: true);
         if (!isEnabled)
         {
             runKey.DeleteValue(RunValueName, throwOnMissingValue: false);
             return;
         }
 
-        string executablePath = CurrentExecutablePath
+        string registeredExecutablePath = executablePath
             ?? throw new InvalidOperationException("Clicky isn't running from its own .exe, so there is nothing to start with Windows.");
-        runKey.SetValue(RunValueName, BuildRunCommand(executablePath), RegistryValueKind.String);
+        runKey.SetValue(RunValueName, BuildRunCommand(registeredExecutablePath), RegistryValueKind.String);
     }
 
     /// <summary>Quoted, so a path with spaces isn't split into a program and arguments.</summary>

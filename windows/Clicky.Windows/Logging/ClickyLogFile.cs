@@ -12,7 +12,8 @@ internal static class ClickyLogFile
 {
     internal const int KeptLogFileCount = 7;
 
-    public static string LogsFolderPath { get; } =
+    /// <summary>Settable so tests log into a temporary folder instead of the user's.</summary>
+    public static string LogsFolderPath { get; internal set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Clicky", "logs");
 
     /// <summary>
