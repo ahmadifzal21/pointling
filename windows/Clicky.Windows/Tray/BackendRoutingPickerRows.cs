@@ -63,16 +63,19 @@ internal static class BackendRoutingPickerRows
         DictationModel,
     ];
 
+    /// <summary>Starts the editors and folders the tray opens. A test seam: tests record the starts instead of opening windows.</summary>
+    internal static Func<ProcessStartInfo, Process?> StartProcess = Process.Start;
+
     /// <summary>Opens clicky.config.json in the user's .json editor, or Notepad if none is associated.</summary>
     public static void OpenConfigurationFileInEditor(string configurationFilePath)
     {
         try
         {
-            Process.Start(new ProcessStartInfo(configurationFilePath) { UseShellExecute = true });
+            StartProcess(new ProcessStartInfo(configurationFilePath) { UseShellExecute = true });
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            Process.Start(new ProcessStartInfo("notepad.exe", $"\"{configurationFilePath}\"") { UseShellExecute = true });
+            StartProcess(new ProcessStartInfo("notepad.exe", $"\"{configurationFilePath}\"") { UseShellExecute = true });
         }
     }
 }
