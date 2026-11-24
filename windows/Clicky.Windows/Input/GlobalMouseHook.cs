@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
 namespace Clicky.Windows.Input;
@@ -27,7 +28,9 @@ internal readonly record struct LowLevelMouseEvent(LowLevelMouseEventKind Kind, 
 /// </summary>
 internal sealed class GlobalMouseHook : IDisposable, Companion.IMouseEventSource
 {
-    private static readonly TimeSpan HookReinstallInterval = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan DefaultHookReinstallInterval = TimeSpan.FromSeconds(10);
+    private readonly IMouseHookNativeMethods nativeMethods;
+    private readonly TimeSpan hookReinstallInterval;
     private readonly object leaseGate = new();
     private int leaseCount;
     private Thread? hookThread;
@@ -35,6 +38,18 @@ internal sealed class GlobalMouseHook : IDisposable, Companion.IMouseEventSource
     private IntPtr mouseHookHandle;
     private LowLevelMouseProc? mouseHookCallback; // kept in a field so the GC can't collect it while hooked
     private bool isDisposed;
+
+    public GlobalMouseHook()
+        : this(new Win32MouseHookNativeMethods(), DefaultHookReinstallInterval)
+    {
+    }
+
+    /// <summary>Tests pass fake hook calls (so no real system-wide hook is installed) and a short reinstall interval.</summary>
+    internal GlobalMouseHook(IMouseHookNativeMethods nativeMethods, TimeSpan hookReinstallInterval)
+    {
+        this.nativeMethods = nativeMethods;
+        this.hookReinstallInterval = hookReinstallInterval;
+    }
 
     /// <summary>
     /// Raised on the hook thread for every event while installed. Handlers must return at once and marshal real work to
@@ -95,19 +110,19 @@ internal sealed class GlobalMouseHook : IDisposable, Companion.IMouseEventSource
     {
         hookThreadId = GetCurrentThreadId();
         mouseHookCallback = HandleLowLevelMouseEvent;
-        mouseHookHandle = SetWindowsHookEx(WH_MOUSE_LL, mouseHookCallback, GetModuleHandle(null), 0);
+        mouseHookHandle = nativeMethods.InstallMouseHook(mouseHookCallback);
         PeekMessage(out _, IntPtr.Zero, 0, 0, PM_NOREMOVE); // The queue exists before Acquire returns, so WM_QUIT isn't lost.
         hookInstallAttempted.Set();
         if (mouseHookHandle == IntPtr.Zero) return;
 
-        UIntPtr reinstallTimerId = SetTimer(IntPtr.Zero, UIntPtr.Zero, (uint)HookReinstallInterval.TotalMilliseconds, IntPtr.Zero);
+        UIntPtr reinstallTimerId = SetTimer(IntPtr.Zero, UIntPtr.Zero, (uint)hookReinstallInterval.TotalMilliseconds, IntPtr.Zero);
         while (GetMessage(out NativeMessage message, IntPtr.Zero, 0, 0) > 0)
         {
             if (message.Message == WM_TIMER && message.WParam == (IntPtr)(nuint)reinstallTimerId)
             {
-                IntPtr replacementHook = SetWindowsHookEx(WH_MOUSE_LL, mouseHookCallback, GetModuleHandle(null), 0);
+                IntPtr replacementHook = nativeMethods.InstallMouseHook(mouseHookCallback);
                 if (replacementHook == IntPtr.Zero) continue; // Keep the old one rather than none.
-                UnhookWindowsHookEx(mouseHookHandle);
+                nativeMethods.RemoveMouseHook(mouseHookHandle);
                 mouseHookHandle = replacementHook;
                 continue;
             }
@@ -115,7 +130,7 @@ internal sealed class GlobalMouseHook : IDisposable, Companion.IMouseEventSource
             DispatchMessage(ref message);
         }
         KillTimer(IntPtr.Zero, reinstallTimerId);
-        UnhookWindowsHookEx(mouseHookHandle);
+        nativeMethods.RemoveMouseHook(mouseHookHandle);
         mouseHookHandle = IntPtr.Zero;
     }
 
@@ -147,7 +162,7 @@ internal sealed class GlobalMouseHook : IDisposable, Companion.IMouseEventSource
                 }
             }
         }
-        return CallNextHookEx(mouseHookHandle, hookCode, mouseMessage, mouseHookStructPointer);
+        return nativeMethods.CallNextHook(mouseHookHandle, hookCode, mouseMessage, mouseHookStructPointer);
     }
 
     public void Dispose()
@@ -173,7 +188,26 @@ internal sealed class GlobalMouseHook : IDisposable, Companion.IMouseEventSource
     private const uint WM_TIMER = 0x0113;
     private const uint PM_NOREMOVE = 0x0000;
 
-    private delegate IntPtr LowLevelMouseProc(int hookCode, IntPtr mouseMessage, IntPtr mouseHookStructPointer);
+    internal delegate IntPtr LowLevelMouseProc(int hookCode, IntPtr mouseMessage, IntPtr mouseHookStructPointer);
+
+    /// <summary>The Win32 calls that install, remove and chain the hook; tests pass fakes.</summary>
+    internal interface IMouseHookNativeMethods
+    {
+        IntPtr InstallMouseHook(LowLevelMouseProc callback);
+        bool RemoveMouseHook(IntPtr hookHandle);
+        IntPtr CallNextHook(IntPtr hookHandle, int hookCode, IntPtr mouseMessage, IntPtr mouseHookStructPointer);
+    }
+
+    internal sealed class Win32MouseHookNativeMethods : IMouseHookNativeMethods
+    {
+        [ExcludeFromCodeCoverage(Justification = "Installs a real system-wide WH_MOUSE_LL hook; tests must never do that.")]
+        public IntPtr InstallMouseHook(LowLevelMouseProc callback) => SetWindowsHookEx(WH_MOUSE_LL, callback, GetModuleHandle(null), 0);
+
+        public bool RemoveMouseHook(IntPtr hookHandle) => UnhookWindowsHookEx(hookHandle);
+
+        public IntPtr CallNextHook(IntPtr hookHandle, int hookCode, IntPtr mouseMessage, IntPtr mouseHookStructPointer) =>
+            CallNextHookEx(hookHandle, hookCode, mouseMessage, mouseHookStructPointer);
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint
