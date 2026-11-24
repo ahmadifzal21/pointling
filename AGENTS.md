@@ -250,11 +250,14 @@ A C# / .NET 8 WPF port of the Mac app, published as a self-contained single-file
 cd windows
 dotnet build                                   # debug build
 dotnet test                                    # unit tests
+dotnet test Clicky.Windows.Tests -p:CollectCoverage=true -- xUnit.ParallelizeTestCollections=false   # coverage gate: fails below 100% line + branch
 dotnet run --project Clicky.Windows            # run (tray icon appears)
 dotnet publish Clicky.Windows -c Release -o publish   # → publish/Clicky.exe (single file) + publish/runtimes/ (Whisper natives) + publish/voices/ (Kokoro voices); ship all three
 ```
 
 `windows/nuget.config` pins restore to nuget.org, so builds don't depend on the user-level NuGet config.
+
+**Coverage requirement: 100% line and branch on the `Clicky` assembly.** The gate (coverlet.msbuild, set in `Clicky.Windows.Tests.csproj`) fails the coverage run below 100% and writes `Clicky.Windows.Tests/TestResults/coverage.cobertura.xml`; generated code under `obj/` isn't counted. New and changed code ships with tests that cover every line and branch. The coverage run is serial because the timing-based tests (walkthrough settle, history peek, CLI timeouts) flake under parallel, instrumented load, and coverlet reports nothing when a test fails. Baseline when the gate started (2026-11-24): 72.2% line, 69.1% branch, 814 tests.
 
 ### C# Conventions
 
