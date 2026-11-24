@@ -17,11 +17,11 @@ public class SpokenFillerTests
         Assert.Equal(0, speechStartingCount); // The filler isn't the reply: "responding" and "first line" wait for the real line.
         playback.AddText("```clicky\nsay(\"over there.\")\nseen(\"x\")\n```");
         playback.Finish("");
-        await WaitUntil(() => speaker.SpokenTexts.Count == 2);
+        // The speaker records a line's text just before it raises the line's start, so wait for both.
+        await WaitUntil(() => speaker.SpokenTexts.Count == 2 && Volatile.Read(ref firstLineStarted));
 
         Assert.Equal(["mm, let me look.", "over there."], speaker.SpokenTexts);
         Assert.Equal(1, speechStartingCount);
-        Assert.True(firstLineStarted);
         Assert.Equal("over there.", playback.VisibleText); // Not shown, not in history.
     }
 
