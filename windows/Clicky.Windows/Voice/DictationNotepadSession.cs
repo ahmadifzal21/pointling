@@ -75,6 +75,9 @@ internal sealed class DictationNotepadSession
         microphoneRecorder.SamplesRecorded += samples => liveTranscription?.Append(samples);
     }
 
+    /// <summary><see cref="FinishPolishBudget"/>; tests shorten it so a correction that never returns needn't hold them 2 s.</summary>
+    internal TimeSpan FinishPolishTimeLimit { get; init; } = FinishPolishBudget;
+
     /// <summary>From the start until the notepad has closed (or been left open showing why the note couldn't be typed in).</summary>
     public bool IsListening => isListening;
 
@@ -261,7 +264,7 @@ internal sealed class DictationNotepadSession
         Stopwatch budget = Stopwatch.StartNew();
         while (sessionGeneration == generation)
         {
-            TimeSpan left = FinishPolishBudget - budget.Elapsed;
+            TimeSpan left = FinishPolishTimeLimit - budget.Elapsed;
             if (left <= TimeSpan.Zero) return;
             if (!polishTask.IsCompleted)
             {

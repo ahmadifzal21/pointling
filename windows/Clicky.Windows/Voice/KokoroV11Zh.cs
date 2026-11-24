@@ -1,4 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Net.Http;
 using KokoroSharp.Core;
 using KokoroSharp.Processing;
 using Microsoft.ML.OnnxRuntime;
@@ -33,23 +35,33 @@ internal static class KokoroV11Zh
     public static bool IsModelFile(string modelFilePath) =>
         string.Equals(Path.GetDirectoryName(Path.GetFullPath(modelFilePath)), Path.GetFullPath(FolderPath), StringComparison.OrdinalIgnoreCase);
 
-    public static string VoiceFilePath(string voiceName) => Path.Combine(FolderPath, $"{voiceName.ToLowerInvariant()}.bin");
+    public static string VoiceFilePath(string voiceName) => VoiceFilePath(FolderPath, voiceName);
+
+    private static string VoiceFilePath(string folderPath, string voiceName) => Path.Combine(folderPath, $"{voiceName.ToLowerInvariant()}.bin");
 
     /// <summary>Downloads the model and <paramref name="voiceName"/> if missing (each checked against its hash); returns the model's path.</summary>
-    public static async Task<string> EnsureDownloadedAsync(string voiceName, Action<int> reportDownloadPercent, CancellationToken cancellationToken)
+    [ExcludeFromCodeCoverage(Justification = "Downloads into the real models folder; the overload it calls is tested with a fake server and a temp folder.")]
+    public static Task<string> EnsureDownloadedAsync(string voiceName, Action<int> reportDownloadPercent, CancellationToken cancellationToken) =>
+        EnsureDownloadedAsync(voiceName, reportDownloadPercent, FolderPath, ModelFileDownload.SharedModelDownloadHttpClient, ModelSha256,
+            EnglishVoiceSha256, cancellationToken);
+
+    /// <summary>Takes the folder, download client and hashes so tests run without the network or the real files.</summary>
+    internal static async Task<string> EnsureDownloadedAsync(string voiceName, Action<int> reportDownloadPercent, string folderPath,
+        HttpClient modelDownloadHttpClient, string modelSha256, IReadOnlyDictionary<string, string> voiceSha256, CancellationToken cancellationToken)
     {
-        string modelFilePath = Path.Combine(FolderPath, "model.onnx");
-        await EnsureFileAsync("onnx/model.onnx", modelFilePath, ModelSha256, reportDownloadPercent, cancellationToken);
-        await EnsureFileAsync($"voices/{voiceName.ToLowerInvariant()}.bin", VoiceFilePath(voiceName), EnglishVoiceSha256[voiceName], _ => { }, cancellationToken);
+        string modelFilePath = Path.Combine(folderPath, "model.onnx");
+        await EnsureFileAsync("onnx/model.onnx", modelFilePath, modelSha256, reportDownloadPercent, modelDownloadHttpClient, cancellationToken);
+        await EnsureFileAsync($"voices/{voiceName.ToLowerInvariant()}.bin", VoiceFilePath(folderPath, voiceName), voiceSha256[voiceName], _ => { },
+            modelDownloadHttpClient, cancellationToken);
         return modelFilePath;
     }
 
     private static async Task EnsureFileAsync(string remotePath, string filePath, string sha256, Action<int> reportDownloadPercent,
-        CancellationToken cancellationToken)
+        HttpClient modelDownloadHttpClient, CancellationToken cancellationToken)
     {
         if (!File.Exists(filePath))
             await ModelFileDownload.DownloadAsync(DownloadBaseUrl + remotePath, filePath, $"the Kokoro v1.1 file {Path.GetFileName(filePath)}",
-                reportDownloadPercent, ModelFileDownload.SharedModelDownloadHttpClient, cancellationToken);
+                reportDownloadPercent, modelDownloadHttpClient, cancellationToken);
         string actualSha256;
         await using (FileStream file = File.OpenRead(filePath))
             actualSha256 = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(file, cancellationToken)).ToLowerInvariant();
@@ -78,32 +90,40 @@ internal static class KokoroV11Zh
     /// A Kokoro ONNX export run as KokoroModel.Infer runs one (pad, tokens, pad; the style row for the token count; up to 510
     /// tokens; app threads), but with the token input found by type rather than by name.
     /// </summary>
+    [ExcludeFromCodeCoverage(Justification = "Opens and runs a real ONNX model; Synthesize, which builds its inputs, is tested with a fake run.")]
     private static KokoroInference LoadByInputNames(string modelFilePath, Func<int, bool> dropToken)
     {
         InferenceSession session = new(modelFilePath, new SessionOptions { InterOpNumThreads = 1 });
         string tokensInput = session.InputMetadata.First(input => input.Value.ElementType == typeof(long)).Key;
 
-        float[] Synthesize(int[] tokens, float[,,] voiceStyle, float speed)
+        float[] Run(IReadOnlyCollection<NamedOnnxValue> inputs)
         {
-            tokens = [.. tokens.Where(token => !dropToken(token)).Take(KokoroModel.maxTokens)];
-            if (tokens.Length == 0) return [];
-            int styleSize = voiceStyle.GetLength(2);
-            DenseTensor<long> tokenTensor = new([1, tokens.Length + 2]); // <pad>{tokens}<pad>
-            for (int index = 0; index < tokens.Length; index++) tokenTensor[0, index + 1] = tokens[index] >= 0 ? tokens[index] : 4;
-            DenseTensor<float> style = new([1, styleSize]);
-            for (int feature = 0; feature < styleSize; feature++) style[0, feature] = voiceStyle[tokens.Length - 1, 0, feature];
             lock (session)
             {
-                using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results = session.Run(
-                [
-                    NamedOnnxValue.CreateFromTensor(tokensInput, tokenTensor),
-                    NamedOnnxValue.CreateFromTensor("style", style),
-                    NamedOnnxValue.CreateFromTensor("speed", new DenseTensor<float>(new[] { speed }, [1]))
-                ]);
+                using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results = session.Run(inputs);
                 return [.. results[0].AsTensor<float>()];
             }
         }
 
-        return new KokoroInference(Synthesize, session.Dispose);
+        return new KokoroInference((tokens, voiceStyle, speed) => Synthesize(tokens, voiceStyle, speed, tokensInput, dropToken, Run), session.Dispose);
+    }
+
+    /// <summary>The inputs of one run (<paramref name="tokensInput"/>, "style", "speed") handed to <paramref name="run"/>; no tokens, no run.</summary>
+    internal static float[] Synthesize(int[] tokens, float[,,] voiceStyle, float speed, string tokensInput, Func<int, bool> dropToken,
+        Func<IReadOnlyCollection<NamedOnnxValue>, float[]> run)
+    {
+        tokens = [.. tokens.Where(token => !dropToken(token)).Take(KokoroModel.maxTokens)];
+        if (tokens.Length == 0) return [];
+        int styleSize = voiceStyle.GetLength(2);
+        DenseTensor<long> tokenTensor = new([1, tokens.Length + 2]); // <pad>{tokens}<pad>
+        for (int index = 0; index < tokens.Length; index++) tokenTensor[0, index + 1] = tokens[index] >= 0 ? tokens[index] : 4;
+        DenseTensor<float> style = new([1, styleSize]);
+        for (int feature = 0; feature < styleSize; feature++) style[0, feature] = voiceStyle[tokens.Length - 1, 0, feature];
+        return run(
+        [
+            NamedOnnxValue.CreateFromTensor(tokensInput, tokenTensor),
+            NamedOnnxValue.CreateFromTensor("style", style),
+            NamedOnnxValue.CreateFromTensor("speed", new DenseTensor<float>(new[] { speed }, [1]))
+        ]);
     }
 }

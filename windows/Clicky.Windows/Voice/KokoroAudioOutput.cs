@@ -107,13 +107,19 @@ internal sealed class KokoroAudioOutput(Func<IWavePlayer> createWavePlayer, Wave
     }
 
     /// <summary>The default playback device's id, or null when there is none (opening then fails and the Windows voice speaks).</summary>
-    internal static string? GetDefaultOutputDeviceId()
+    internal static string? GetDefaultOutputDeviceId() => GetDefaultOutputDeviceId(() =>
+    {
+        using MMDeviceEnumerator deviceEnumerator = new();
+        using MMDevice defaultDevice = deviceEnumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        return defaultDevice.ID;
+    });
+
+    /// <summary>Takes the device lookup so tests can make it fail.</summary>
+    internal static string? GetDefaultOutputDeviceId(Func<string> readDefaultOutputDeviceId)
     {
         try
         {
-            using MMDeviceEnumerator deviceEnumerator = new();
-            using MMDevice defaultDevice = deviceEnumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-            return defaultDevice.ID;
+            return readDefaultOutputDeviceId();
         }
         catch (Exception)
         {
