@@ -24,7 +24,7 @@ public class PushToTalkDictationTests
 
         public DictationHarness(Func<float[], Task<string>> transcribe, int inputDeviceCount = 1, bool raisesStoppedWhenStopped = true,
             Func<string, int, CancellationToken, Task>? answerTranscriptAsync = null, Func<ILiveTranscription?>? beginLiveTranscription = null,
-            ManualResetEventSlim? startGate = null)
+            ManualResetEventSlim? startGate = null, NAudio.MmResult? startFailure = null, bool hasReleaseCallback = true)
         {
             CompanionTurnEventLog turnEventLog = new();
             CursorOverlayManager = new CursorOverlayManager(displayMonitorCatalog, isCursorAlwaysVisible: false);
@@ -35,14 +35,14 @@ public class PushToTalkDictationTests
             };
             MicrophoneRecorder microphoneRecorder = new(() =>
             {
-                FakeWaveIn fakeWaveIn = new() { RaisesStoppedWhenStopped = raisesStoppedWhenStopped, StartGate = startGate };
+                FakeWaveIn fakeWaveIn = new() { RaisesStoppedWhenStopped = raisesStoppedWhenStopped, StartGate = startGate, StartFailure = startFailure };
                 CreatedWaveIns.Add(fakeWaveIn);
                 return fakeWaveIn;
             }, () => inputDeviceCount);
             PushToTalkDictation = new PushToTalkDictation(CursorOverlayManager,
                 new FakeSpeechToTextTranscriber(transcribe) { BeginLive = beginLiveTranscription },
                 VoiceNotes.Add, Dispatcher.CurrentDispatcher, microphoneRecorder, answerTranscriptAsync: answerTranscriptAsync,
-                turnEventLog: turnEventLog, onReleaseWithoutQuestion: () => ReleasesWithoutQuestion++);
+                turnEventLog: turnEventLog, onReleaseWithoutQuestion: hasReleaseCallback ? () => ReleasesWithoutQuestion++ : null);
         }
 
         /// <summary>How often the press's prestarted answer would have been thrown away.</summary>
@@ -333,5 +333,73 @@ public class PushToTalkDictationTests
         Assert.Empty(harness.VoiceNotes);
         Assert.Equal(CompanionVoiceState.Listening, harness.VoiceStates[^1]);
         Assert.Equal(2, harness.CreatedWaveIns.Count);
+    });
+
+    [Fact]
+    public void SecondPressWithoutARelease_DropsTheFirstLiveTranscription() => StaTestThread.Run(() =>
+    {
+        List<FakeLiveTranscription> liveTranscriptions = [];
+        using DictationHarness harness = new(_ => Task.FromResult("x"), beginLiveTranscription: () =>
+        {
+            FakeLiveTranscription live = new(() => Task.FromResult("second press"));
+            liveTranscriptions.Add(live);
+            return live;
+        });
+
+        harness.Press();
+        harness.Press(); // A release the hook missed: the new press starts over.
+        harness.CreatedWaveIns[0].Feed(VoiceTestAudio.Tone(1, 0.3f));
+        StaTestThread.WaitFor(harness.Release());
+        StaTestThread.DrainDispatcher();
+
+        Assert.Equal(2, liveTranscriptions.Count);
+        Assert.True(liveTranscriptions[0].IsDisposed);
+        Assert.False(liveTranscriptions[0].IsFinished);
+        Assert.True(liveTranscriptions[1].IsFinished);
+        Assert.Equal(["Heard: \"second press\""], harness.VoiceNotes);
+    });
+
+    [Fact]
+    public void MissingMicrophone_DropsTheLiveTranscriptionStartedForThePress() => StaTestThread.Run(() =>
+    {
+        FakeLiveTranscription live = new(() => Task.FromResult("never"));
+        using DictationHarness harness = new(_ => Task.FromResult("x"), inputDeviceCount: 0, beginLiveTranscription: () => live);
+
+        harness.Press();
+        StaTestThread.DrainDispatcher();
+
+        Assert.True(live.IsDisposed);
+        Assert.False(live.IsFinished);
+        Assert.Contains("can't find a microphone", Assert.Single(harness.VoiceNotes));
+        Assert.Equal(CompanionVoiceState.Idle, harness.VoiceStates[^1]);
+    });
+
+    [Fact]
+    public void MicrophoneThatFailsToOpen_IsReportedOnce_ByTheNewestPress() => StaTestThread.Run(() =>
+    {
+        using ManualResetEventSlim openGate = new(false);
+        using DictationHarness harness = new(_ => Task.FromResult("x"), startGate: openGate, startFailure: NAudio.MmResult.AlreadyAllocated);
+
+        Task firstPress = harness.PushToTalkDictation.HandleShortcutTransition(PushToTalkShortcutTransition.Pressed);
+        Task secondPress = harness.PushToTalkDictation.HandleShortcutTransition(PushToTalkShortcutTransition.Pressed);
+        openGate.Set();
+        StaTestThread.WaitFor(firstPress);
+        StaTestThread.WaitFor(secondPress);
+        StaTestThread.DrainDispatcher();
+
+        Assert.Single(harness.VoiceNotes); // The older press leaves the state to the newer one.
+        Assert.Equal(CompanionVoiceState.Idle, harness.VoiceStates[^1]);
+    });
+
+    [Fact]
+    public void ReleaseWithoutQuestion_NeedsNoCallback() => StaTestThread.Run(() =>
+    {
+        using DictationHarness harness = new(_ => Task.FromResult(""), hasReleaseCallback: false);
+
+        harness.SpeakAndRelease(VoiceTestAudio.Tone(1, 0.3f));
+
+        Assert.Equal(["Didn't catch any words."], harness.VoiceNotes);
+        Assert.Equal(CompanionVoiceState.Idle, harness.VoiceStates[^1]);
+        Assert.Equal(0, harness.ReleasesWithoutQuestion);
     });
 }
