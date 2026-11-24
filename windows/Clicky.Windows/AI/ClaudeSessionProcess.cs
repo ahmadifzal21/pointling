@@ -18,11 +18,14 @@ internal sealed class ClaudeSessionProcess : IDisposable
     private readonly Process process;
     private readonly Channel<string> outputLines = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
     private readonly StringBuilder recentErrorOutput = new();
-    private readonly Stopwatch idleClock = Stopwatch.StartNew();
+    private readonly TimeProvider timeProvider;
+    private long idleSinceTimestamp;
     private int isInTurn;
 
-    private ClaudeSessionProcess(ProcessStartInfo startInfo, object matchKey, string promptFilePath)
+    private ClaudeSessionProcess(ProcessStartInfo startInfo, object matchKey, string promptFilePath, TimeProvider timeProvider)
     {
+        this.timeProvider = timeProvider;
+        idleSinceTimestamp = timeProvider.GetTimestamp();
         MatchKey = matchKey;
         PromptFilePath = promptFilePath;
         startInfo.FileName = CliChatProcess.ResolveExecutablePath(startInfo.FileName, Environment.GetEnvironmentVariable("PATH"));
@@ -33,7 +36,11 @@ internal sealed class ClaudeSessionProcess : IDisposable
     }
 
     public static ClaudeSessionProcess Start(ProcessStartInfo startInfo, object matchKey, string promptFilePath) =>
-        new(startInfo, matchKey, promptFilePath);
+        new(startInfo, matchKey, promptFilePath, TimeProvider.System);
+
+    /// <summary>The same on a supplied clock, so a test can make the session idle for minutes.</summary>
+    internal static ClaudeSessionProcess Start(ProcessStartInfo startInfo, object matchKey, string promptFilePath, TimeProvider timeProvider) =>
+        new(startInfo, matchKey, promptFilePath, timeProvider);
 
     /// <summary>The system prompt, executable, model and effort it was started with.</summary>
     public object MatchKey { get; }
@@ -54,7 +61,7 @@ internal sealed class ClaudeSessionProcess : IDisposable
     /// <summary>Input tokens of the last turn, cached ones included: how big the conversation has grown.</summary>
     public int LastInputTokens { get; private set; }
 
-    public TimeSpan IdleTime => idleClock.Elapsed;
+    public TimeSpan IdleTime => timeProvider.GetElapsedTime(Interlocked.Read(ref idleSinceTimestamp));
 
     public bool IsInTurn => Volatile.Read(ref isInTurn) == 1;
 
@@ -86,7 +93,7 @@ internal sealed class ClaudeSessionProcess : IDisposable
                     if (IsResultLine(outputLine, out int inputTokens))
                     {
                         LastInputTokens = inputTokens;
-                        idleClock.Restart();
+                        Interlocked.Exchange(ref idleSinceTimestamp, timeProvider.GetTimestamp());
                         return turnOutput.ToString();
                     }
                 }

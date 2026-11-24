@@ -171,11 +171,11 @@ internal sealed class ClaudeCodeCliChatBackend(Func<ClaudeCodeCliBackendSettings
     }
 
     /// <summary>Too old or too big to keep going: the next turn starts a fresh session from the text history (compaction).</summary>
-    private static bool IsWornOut(ClaudeSessionProcess candidate) =>
+    internal static bool IsWornOut(ClaudeSessionProcess candidate) =>
         candidate.HasConversation && (candidate.IdleTime >= SessionIdleLimit || candidate.ScreenshotCount >= SessionScreenshotLimit
             || candidate.LastInputTokens >= SessionInputTokenLimit);
 
-    private static string DescribeWhy(ClaudeSessionProcess old, object requestMatchKey, long historyVersion) =>
+    internal static string DescribeWhy(ClaudeSessionProcess old, object requestMatchKey, long historyVersion) =>
         !old.IsAlive ? "it had exited" :
         old.IsInTurn ? "it was still answering" :
         !old.MatchKey.Equals(requestMatchKey) ? "the prompt or settings changed" :
@@ -213,7 +213,7 @@ internal sealed class ClaudeCodeCliChatBackend(Func<ClaudeCodeCliBackendSettings
 
     private static string NewSystemPromptFilePath() => Path.Combine(Path.GetTempPath(), $"clicky-claude-{Guid.NewGuid():N}.txt");
 
-    private static void DeleteSystemPromptFile(string systemPromptFilePath)
+    internal static void DeleteSystemPromptFile(string systemPromptFilePath)
     {
         try { File.Delete(systemPromptFilePath); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }

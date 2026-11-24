@@ -17,7 +17,12 @@ internal static class ScreenTextReader
     private static readonly TimeSpan Budget = TimeSpan.FromMilliseconds(1500);
 
     /// <summary>The [screen text] context line for these captures, or null. Never throws.</summary>
-    public static async Task<string?> ReadContextLineAsync(IReadOnlyList<CompanionScreenCapture> screenCaptures)
+    public static Task<string?> ReadContextLineAsync(IReadOnlyList<CompanionScreenCapture> screenCaptures) =>
+        ReadContextLineAsync(screenCaptures, Budget, OcrEngine.TryCreateFromUserProfileLanguages);
+
+    /// <summary>The same with the time budget and the OCR engine supplied, so a test can make OCR slow, missing or failing.</summary>
+    internal static async Task<string?> ReadContextLineAsync(IReadOnlyList<CompanionScreenCapture> screenCaptures, TimeSpan budget,
+        Func<OcrEngine?> createOcrEngine)
     {
         if (screenCaptures.Count == 0) return null;
         Stopwatch stopwatch = Stopwatch.StartNew();
@@ -27,8 +32,9 @@ internal static class ScreenTextReader
         {
             try
             {
-                if (OcrEngine.TryCreateFromUserProfileLanguages() is null) return null; // no OCR language installed
-                IReadOnlyList<string>[] linesPerScreen = await Task.WhenAll(screenCaptures.Select(capture => ReadLinesAsync(capture.JpegImageBytes, overBudget.Token)));
+                if (createOcrEngine() is null) return null; // no OCR language installed
+                IReadOnlyList<string>[] linesPerScreen = await Task.WhenAll(screenCaptures.Select(capture =>
+                    ReadLinesAsync(capture.JpegImageBytes, createOcrEngine, overBudget.Token)));
                 return FormatContextLine(linesPerScreen);
             }
             catch (Exception exception)
@@ -37,7 +43,7 @@ internal static class ScreenTextReader
                 return null;
             }
         });
-        if (await Task.WhenAny(read, Task.Delay(Budget)) != read)
+        if (await Task.WhenAny(read, Task.Delay(budget)) != read)
         {
             Trace.WriteLine("Screen text read took longer than 1.5 s; skipped.");
             overBudget.Cancel(); // stops the OCR still running, so slow reads don't pile up press after press
@@ -48,11 +54,12 @@ internal static class ScreenTextReader
         return line;
     }
 
-    private static async Task<IReadOnlyList<string>> ReadLinesAsync(byte[] jpegImageBytes, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<string>> ReadLinesAsync(byte[] jpegImageBytes, Func<OcrEngine?> createOcrEngine,
+        CancellationToken cancellationToken)
     {
         // One bad screen (empty or undecodable JPEG) counts as no text, so the other screens are still read.
         if (jpegImageBytes.Length == 0) return [];
-        try { return await RecognizeLinesAsync(jpegImageBytes, cancellationToken); }
+        try { return await RecognizeLinesAsync(jpegImageBytes, createOcrEngine, cancellationToken); }
         catch (Exception exception)
         {
             Trace.WriteLine($"Screen text not read for one screen: {exception.Message}");
@@ -60,7 +67,8 @@ internal static class ScreenTextReader
         }
     }
 
-    private static async Task<IReadOnlyList<string>> RecognizeLinesAsync(byte[] jpegImageBytes, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<string>> RecognizeLinesAsync(byte[] jpegImageBytes, Func<OcrEngine?> createOcrEngine,
+        CancellationToken cancellationToken)
     {
         using InMemoryRandomAccessStream stream = new();
         await stream.WriteAsync(jpegImageBytes.AsBuffer());
@@ -68,7 +76,7 @@ internal static class ScreenTextReader
         BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream);
         using SoftwareBitmap bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
         // One engine per screen: screens are read in parallel and the engine isn't documented as safe to share.
-        OcrEngine engine = OcrEngine.TryCreateFromUserProfileLanguages() ?? throw new InvalidOperationException("OCR is unavailable.");
+        OcrEngine engine = createOcrEngine() ?? throw new InvalidOperationException("OCR is unavailable.");
         OcrResult result = await engine.RecognizeAsync(bitmap).AsTask(cancellationToken);
         return result.Lines.Select(ocrLine => ocrLine.Text).ToList();
     }

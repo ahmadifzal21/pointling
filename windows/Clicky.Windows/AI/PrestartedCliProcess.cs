@@ -62,7 +62,7 @@ internal sealed class PrestartedCliProcessSlot(TimeSpan? idleTimeout = null) : I
 
     public void Dispose() => Discard();
 
-    private void DiscardIfStillHeld(PrestartedCliProcess prestartedProcess)
+    internal void DiscardIfStillHeld(PrestartedCliProcess prestartedProcess)
     {
         lock (gate)
         {

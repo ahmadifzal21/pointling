@@ -85,11 +85,7 @@ internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettin
                     throw new InvalidOperationException(DescribeHttpError((int)httpResponse.StatusCode, errorBody));
                 }
 
-                await using Stream eventStream = await httpResponse.Content.ReadAsStreamAsync(timeoutSource.Token).ConfigureAwait(false);
-                using var eventStreamReader = new StreamReader(eventStream, Encoding.UTF8);
-                return isAnthropicFormat
-                    ? await AnthropicMessagesProtocol.ReadResponseTextAsync(eventStreamReader, "The API endpoint", timeoutSource.Token, onTextDelta).ConfigureAwait(false)
-                    : await OpenAiChatProtocol.ReadResponseTextAsync(eventStreamReader, timeoutSource.Token, onTextDelta).ConfigureAwait(false);
+                return await ReadAnswerAsync(httpResponse, isAnthropicFormat, timeoutSource.Token, onTextDelta).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
@@ -101,6 +97,16 @@ internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettin
             throw new InvalidOperationException(
                 $"Could not reach the API endpoint at {requestUri.GetLeftPart(UriPartial.Authority)}. Is it running? {exception.Message}", exception);
         }
+    }
+
+    private static async Task<string> ReadAnswerAsync(HttpResponseMessage httpResponse, bool isAnthropicFormat, CancellationToken cancellationToken,
+        Action<string>? onTextDelta)
+    {
+        await using Stream eventStream = await httpResponse.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var eventStreamReader = new StreamReader(eventStream, Encoding.UTF8);
+        return isAnthropicFormat
+            ? await AnthropicMessagesProtocol.ReadResponseTextAsync(eventStreamReader, "The API endpoint", cancellationToken, onTextDelta).ConfigureAwait(false)
+            : await OpenAiChatProtocol.ReadResponseTextAsync(eventStreamReader, cancellationToken, onTextDelta).ConfigureAwait(false);
     }
 
     private static HttpRequestMessage BuildRequest(CompanionChatRequest companionChatRequest, ApiEndpointSettings requestSettings, Uri requestUri,
