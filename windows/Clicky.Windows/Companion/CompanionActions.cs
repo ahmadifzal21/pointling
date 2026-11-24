@@ -11,6 +11,10 @@ namespace Clicky.Windows.Companion;
 /// </summary>
 internal static class CompanionActions
 {
+    // Test seams: the defaults are the real clipboard and the shell.
+    internal static Action<string> SetClipboardText { get; set; } = Clipboard.SetText;
+    internal static Func<ProcessStartInfo, Process?> StartProcess { get; set; } = Process.Start;
+
     /// <summary>Puts <paramref name="text"/> on the clipboard (UI thread); the clipboard can be briefly locked by another app.</summary>
     public static bool Copy(string text)
     {
@@ -18,7 +22,7 @@ internal static class CompanionActions
         {
             try
             {
-                Clipboard.SetText(text);
+                SetClipboardText(text);
                 Trace.WriteLine($"Copied {text.Length} characters to the clipboard.");
                 return true;
             }
@@ -50,7 +54,7 @@ internal static class CompanionActions
         }
         try
         {
-            Process.Start(new ProcessStartInfo(uri!.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+            StartProcess(new ProcessStartInfo(uri!.AbsoluteUri) { UseShellExecute = true })?.Dispose();
             Trace.WriteLine($"Opened {uri.AbsoluteUri}.");
             return true;
         }

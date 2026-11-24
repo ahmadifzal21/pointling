@@ -84,6 +84,22 @@ internal sealed class TypedScreenQuestionRunner(
     /// <summary>More app lines for each turn's context (memory, the browser page, a highlight, jobs); added by later features.</summary>
     public List<Func<IEnumerable<string>>> TurnContextSources { get; } = [];
 
+    // Test seams: the defaults read the real screen, browser, clipboard and UI, and open real windows and links.
+    internal Func<string> AskTypedQuestion { get; set; } = () => Microsoft.VisualBasic.Interaction.InputBox("Ask Clicky about your screen:", "Clicky");
+    internal Func<CancellationToken, Task<IReadOnlyList<CompanionScreenCapture>>> CaptureScreens { get; set; } =
+        cancellationToken => CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, cancellationToken);
+    internal Func<ForegroundAppInfo?> ReadFrontApp { get; set; } = ForegroundAppInfo.Read;
+    internal Func<ForegroundAppInfo?, Task<string?>> ReadBrowserPage { get; set; } = Automation.BrowserPageReader.ReadContextLineAsync;
+    internal Func<IReadOnlyList<CompanionScreenCapture>, Task<string?>> ReadScreenText { get; set; } = ScreenTextReader.ReadContextLineAsync;
+    internal Func<HighlightStroke, Task<string?>> ReadTextUnderHighlight { get; set; } = HighlightGesture.ReadTextUnderAsync;
+    internal Func<Rect, Rect, Task<Rect?>> SnapToControl { get; set; } = Automation.UiaControlSnapper.SnapAsync;
+    internal Func<string, bool> CopyText { get; set; } = CompanionActions.Copy;
+    internal Func<string, bool> OpenLink { get; set; } = CompanionActions.Open;
+    internal Action<string, string, string?, Action?> ShowResultCard { get; set; } =
+        (title, body, actionLabel, action) => ResultCardWindow.Show(title, body, actionLabel, action);
+    internal Action<int, CompanionChatRequest, string, string, string> SaveTurn { get; set; } = TurnRecorder.Save;
+    internal Func<TimeSpan, CancellationToken, Task> WaitBeforeFiller { get; set; } = Task.Delay;
+
     /// <summary>
     /// Push-to-talk press: capture now, while the user talks, so the turn doesn't wait for it after the release. The screen at
     /// the press is what the question is about (HeyClicky captures at release). A tap or an empty transcript leaves it unused;
@@ -91,19 +107,18 @@ internal sealed class TypedScreenQuestionRunner(
     /// </summary>
     public void CaptureOnPress()
     {
-        frontAppFromPress = ForegroundAppInfo.Read();
-        pageFromPress = ShouldReadBrowserPage() ? Automation.BrowserPageReader.ReadContextLineAsync(frontAppFromPress) : null;
-        captureFromPress = CaptureThenPrestartAnswerAsync(
-            CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, CancellationToken.None));
+        frontAppFromPress = ReadFrontApp();
+        pageFromPress = ShouldReadBrowserPage() ? ReadBrowserPage(frontAppFromPress) : null;
+        captureFromPress = CaptureThenPrestartAnswerAsync(CaptureScreens(CancellationToken.None));
         // A failure surfaces in the turn that uses it; one that is never used must not go unobserved.
         captureFromPress.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
         screenTextFromPress = ShouldReadScreenText() ? ReadScreenTextAsync(captureFromPress) : null;
     }
 
     /// <summary>OCR of the press's capture, while the user talks; null if the capture fails (the turn reports that, not this).</summary>
-    private static async Task<string?> ReadScreenTextAsync(Task<IReadOnlyList<CompanionScreenCapture>> capture)
+    private async Task<string?> ReadScreenTextAsync(Task<IReadOnlyList<CompanionScreenCapture>> capture)
     {
-        try { return await ScreenTextReader.ReadContextLineAsync(await capture.ConfigureAwait(false)).ConfigureAwait(false); }
+        try { return await ReadScreenText(await capture.ConfigureAwait(false)).ConfigureAwait(false); }
         catch { return null; }
     }
 
@@ -198,7 +213,7 @@ internal sealed class TypedScreenQuestionRunner(
     {
         if (isRunning) return;
         // shortcut: a modal VB InputBox is enough for a debug entry point; build a styled box if this ever ships to users.
-        string userQuestion = Microsoft.VisualBasic.Interaction.InputBox("Ask Clicky about your screen:", "Clicky").Trim();
+        string userQuestion = AskTypedQuestion().Trim();
         if (userQuestion.Length == 0) return;
         // A voice turn that started while the box was open keeps the overlay; the typed question waits for another click.
         if (interactionStateMachine.CurrentState is CompanionVoiceState.Listening or CompanionVoiceState.Processing) return;
@@ -224,11 +239,11 @@ internal sealed class TypedScreenQuestionRunner(
         IReadOnlyList<string> appNotes = Walkthrough?.TakeNotes() ?? [];
         bool isVoice = trigger.IsWalkthrough ? lastQuestionWasVoice : screenCapturesTask is not null || turnId is not null;
         if (!trigger.IsWalkthrough) lastQuestionWasVoice = isVoice;
-        ForegroundAppInfo? frontApp = screenCapturesTask is not null ? frontAppFromPress : ForegroundAppInfo.Read();
+        ForegroundAppInfo? frontApp = screenCapturesTask is not null ? frontAppFromPress : ReadFrontApp();
         HighlightStroke? highlight = screenCapturesTask is not null ? highlightFromPress : null;
         highlightFromPress = null;
         Task<string?>? pageRead = screenCapturesTask is not null ? pageFromPress
-            : ShouldReadBrowserPage() ? Automation.BrowserPageReader.ReadContextLineAsync(frontApp) : null;
+            : ShouldReadBrowserPage() ? ReadBrowserPage(frontApp) : null;
         pageFromPress = null;
         Task<string?>? screenTextRead = screenCapturesTask is not null ? screenTextFromPress : null;
         screenTextFromPress = null;
@@ -293,7 +308,7 @@ internal sealed class TypedScreenQuestionRunner(
             try
             {
                 TimeSpan remaining = waitingPhraseDelay - TurnEventLog.SinceTurnStarted(thisTurnId);
-                if (remaining > TimeSpan.Zero) await Task.Delay(remaining, cancellationToken);
+                if (remaining > TimeSpan.Zero) await WaitBeforeFiller(remaining, cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -343,19 +358,19 @@ internal sealed class TypedScreenQuestionRunner(
                     Memory?.Forget(words);
                     break;
                 case "copy" when call.Text(0) is { } textToCopy:
-                    if (turnHasUntrustedText) ResultCardWindow.Show("Copy this?", textToCopy); // The user's click copies it.
-                    else CompanionActions.Copy(textToCopy);
+                    if (turnHasUntrustedText) ShowResultCard("Copy this?", textToCopy, null, null); // The user's click copies it.
+                    else CopyText(textToCopy);
                     break;
                 case "open" when call.Text(0) is { } link:
                     // Settings pages open at once; a web link waits for the user's click: text on the screen, a page or the web
                     // could have asked for it, and a link can carry data out.
                     if (link.TrimStart().StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (CompanionActions.Open(link)) openedPage = $"The Settings page you opened ({(link.Trim() is { Length: > 60 } longLink ? longLink[..60] : link.Trim())})";
+                        if (OpenLink(link)) openedPage = $"The Settings page you opened ({(link.Trim() is { Length: > 60 } longLink ? longLink[..60] : link.Trim())})";
                     }
-                    else if (CompanionActions.IsAllowedLink(link, out Uri? webUri)) ResultCardWindow.Show("Open this link?", link, "Open", () =>
+                    else if (CompanionActions.IsAllowedLink(link, out Uri? webUri)) ShowResultCard("Open this link?", link, "Open", () =>
                     {
-                        if (!CompanionActions.Open(link)) return;
+                        if (!OpenLink(link)) return;
                         // Only the host: the rest of a link the model wrote could carry text from the page into an [App] line.
                         string page = $"The web page they opened from your card ({webUri!.Host})";
                         // Opened while the reply still plays: it carries on once played. Later: now, unless another turn started.
@@ -366,12 +381,12 @@ internal sealed class TypedScreenQuestionRunner(
                 case "agent" when call.Arguments.OfType<string>().ToArray() is [var jobTitle, var jobTask, ..]:
                     // A job writes files and runs for minutes: it starts only from the user's own click on its card.
                     if (AgentJobs is null) Trace.WriteLine("agent() skipped: background jobs aren't set up.");
-                    else ResultCardWindow.Show($"Start a background job: {jobTitle}?", jobTask, "Start", () => AgentJobs.Start(jobTitle, jobTask));
+                    else ShowResultCard($"Start a background job: {jobTitle}?", jobTask, "Start", () => AgentJobs.Start(jobTitle, jobTask));
                     break;
                 case "agent_send" when call.Arguments.OfType<string>().ToArray() is [var sendJobId, var jobMessage, ..]:
                     // Like starting one: a message to a running job goes only from the user's own click.
                     if (AgentJobs is null) Trace.WriteLine("agent_send() skipped: background jobs aren't set up.");
-                    else ResultCardWindow.Show($"Send this to job {sendJobId}?", jobMessage, "Send", () =>
+                    else ShowResultCard($"Send this to job {sendJobId}?", jobMessage, "Send", () =>
                     {
                         if (!AgentJobs.Send(sendJobId, jobMessage)) Trace.WriteLine($"agent_send() found no job {sendJobId}.");
                     });
@@ -382,7 +397,7 @@ internal sealed class TypedScreenQuestionRunner(
                 case "result":
                     string[] resultTexts = call.Arguments.OfType<string>().ToArray();
                     if (resultTexts.Length > 0)
-                        ResultCardWindow.Show(resultTexts.Length >= 2 ? resultTexts[0] : "", resultTexts.Length >= 2 ? resultTexts[1] : resultTexts[0]);
+                        ShowResultCard(resultTexts.Length >= 2 ? resultTexts[0] : "", resultTexts.Length >= 2 ? resultTexts[1] : resultTexts[0], null, null);
                     break;
                 case var name when ScreenMarkBuilder.DrawingCallNames.Contains(name):
                     if (ScreenMarkBuilder.FromCall(call, screenCaptures) is { } mark) cursorOverlayManager.Draw(mark);
@@ -412,10 +427,10 @@ internal sealed class TypedScreenQuestionRunner(
         {
             if (delayBeforeCapture > TimeSpan.Zero) await Task.Delay(delayBeforeCapture, cancellationToken);
             screenCaptures = await (screenCapturesTask
-                ?? CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, cancellationToken))
+                ?? CaptureScreens(cancellationToken))
                 .WaitAsync(cancellationToken);
             TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.CaptureDone);
-            screenTextRead ??= ShouldReadScreenText() ? ScreenTextReader.ReadContextLineAsync(screenCaptures) : null;
+            screenTextRead ??= ShouldReadScreenText() ? ReadScreenText(screenCaptures) : null;
             if (highlight is not null)
             {
                 (screenCaptures, highlightLine) = await ApplyHighlightAsync(screenCaptures, highlight);
@@ -498,7 +513,7 @@ internal sealed class TypedScreenQuestionRunner(
         string timingLine = CompanionTurnTiming.Describe(TurnEventLog.ReadTurn(thisTurnId));
         Trace.WriteLine(timingLine);
         if (turnToSave is { } saved && ShouldSaveTurns())
-            TurnRecorder.Save(thisTurnId, saved.Request, saved.Response.ResponseText, saved.Response.AnsweringBackendKind.ToString(), timingLine);
+            SaveTurn(thisTurnId, saved.Request, saved.Response.ResponseText, saved.Response.AnsweringBackendKind.ToString(), timingLine);
         if (currentAnswerCancellation == answerCancellation)
         {
             currentAnswerCancellation = null;
@@ -511,7 +526,7 @@ internal sealed class TypedScreenQuestionRunner(
     }
 
     /// <summary>The highlighter stroke painted into its screen's capture, and the [highlight] line describing it.</summary>
-    private static async Task<(IReadOnlyList<CompanionScreenCapture> Captures, string? Line)> ApplyHighlightAsync(
+    private async Task<(IReadOnlyList<CompanionScreenCapture> Captures, string? Line)> ApplyHighlightAsync(
         IReadOnlyList<CompanionScreenCapture> screenCaptures, HighlightStroke stroke)
     {
         int captureIndex = -1;
@@ -530,7 +545,7 @@ internal sealed class TypedScreenQuestionRunner(
             Trace.TraceWarning($"Couldn't paint the highlight into the screenshot: {exception.Message}");
         }
         string described = HighlightGesture.Describe(stroke, capture.CapturedMonitor.Bounds);
-        string? text = await HighlightGesture.ReadTextUnderAsync(stroke);
+        string? text = await ReadTextUnderHighlight(stroke);
         string screen = screenCaptures.Count > 1 ? $" on screen {captureIndex + 1}" : "";
         string line = $"[highlight] while asking, they {described}{screen} (it's drawn in the screenshot)" + (text is null ? "" : $"; text there: \"{text}\"");
         Trace.WriteLine($"Highlight: they {described}{screen}{(text is null ? "" : " (text under it read)")}."); // Not the text itself: the log is a file.
@@ -545,14 +560,14 @@ internal sealed class TypedScreenQuestionRunner(
         IReadOnlyList<CompanionScreenCapture> screenCaptures, CancellationToken cancellationToken)
     {
         if (Walkthrough is null || CompanionScreenQuestion.CaptureForScreen(call.ScreenNumber, screenCaptures) is not { } capture) return;
-        Point? topLeft = CompanionScreenQuestion.ResolveScreenshotPoint(
-            new ScreenshotPixelCoordinate(Math.Min(left, right), Math.Min(top, bottom)), call.ScreenNumber, screenCaptures);
-        Point? bottomRight = CompanionScreenQuestion.ResolveScreenshotPoint(
-            new ScreenshotPixelCoordinate(Math.Max(left, right), Math.Max(top, bottom)), call.ScreenNumber, screenCaptures);
-        if (topLeft is null || bottomRight is null) return;
-        Rect box = new(topLeft.Value, bottomRight.Value);
+        // Both resolve: they use the same screen rule as the capture found above.
+        Point topLeft = CompanionScreenQuestion.ResolveScreenshotPoint(
+            new ScreenshotPixelCoordinate(Math.Min(left, right), Math.Min(top, bottom)), call.ScreenNumber, screenCaptures)!.Value;
+        Point bottomRight = CompanionScreenQuestion.ResolveScreenshotPoint(
+            new ScreenshotPixelCoordinate(Math.Max(left, right), Math.Max(top, bottom)), call.ScreenNumber, screenCaptures)!.Value;
+        Rect box = new(topLeft, bottomRight);
         PixelRect monitorBounds = capture.CapturedMonitor.Bounds;
-        Rect? snapped = await Automation.UiaControlSnapper.SnapAsync(box,
+        Rect? snapped = await SnapToControl(box,
             new Rect(monitorBounds.Left, monitorBounds.Top, monitorBounds.Width, monitorBounds.Height));
         if (cancellationToken.IsCancellationRequested) return;
         Walkthrough.ArmTarget(new GuidedTarget(snapped ?? box, call.Label ?? "the target", call.Name == "hover", step, monitorBounds,
