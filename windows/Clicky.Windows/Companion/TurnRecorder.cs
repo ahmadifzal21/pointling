@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Text;
 using Clicky.Windows.AI;
@@ -14,11 +15,16 @@ internal static class TurnRecorder
 {
     public static string TurnsFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Clicky", "turns");
 
-    public static void Save(int turnId, CompanionChatRequest request, string replyText, string backend, string timingLine)
+    [ExcludeFromCodeCoverage(Justification = "Writes into the user's real %LOCALAPPDATA%\\Clicky\\turns; tests save through the overload below.")]
+    public static void Save(int turnId, CompanionChatRequest request, string replyText, string backend, string timingLine) =>
+        Save(TurnsFolder, turnId, request, replyText, backend, timingLine);
+
+    /// <summary>Tests save into a temporary folder instead of %LOCALAPPDATA%.</summary>
+    internal static void Save(string turnsFolder, int turnId, CompanionChatRequest request, string replyText, string backend, string timingLine)
     {
         try
         {
-            string folder = Path.Combine(TurnsFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}-{turnId}");
+            string folder = Path.Combine(turnsFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}-{turnId}");
             Directory.CreateDirectory(folder);
             StringBuilder requestText = new();
             requestText.AppendLine(request.TurnContext ?? "");
