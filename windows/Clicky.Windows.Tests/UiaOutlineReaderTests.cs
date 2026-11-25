@@ -1,11 +1,126 @@
 using System.Text.RegularExpressions;
 using System.Windows;
 using Clicky.Windows.Automation;
+using Clicky.Windows.Companion;
 
 namespace Clicky.Windows.Tests;
 
 public sealed class UiaOutlineReaderTests
 {
+    [Fact]
+    public async Task ForegroundEligibilityDoesNotReadNativeStateForMissingOrOwnApp()
+    {
+        Assert.Null(await UiaOutlineReader.ReadAsync(null));
+        Assert.Null(await UiaOutlineReader.ReadAsync(new(Environment.ProcessId, "Clicky", "Panel")));
+    }
+
+    [Fact]
+    public async Task ForegroundWindowSeamRejectsMissingAndChangedWindows()
+    {
+        ForegroundAppInfo frontApp = new(Environment.ProcessId + 100, "editor", "Editor");
+        Assert.Null(await UiaOutlineReader.ReadAsync(frontApp, () => IntPtr.Zero,
+            _ => throw new InvalidOperationException("No window to inspect"),
+            (_, _) => throw new InvalidOperationException("No window to read")));
+        Assert.Null(await UiaOutlineReader.ReadAsync(frontApp, () => new IntPtr(7),
+            _ => frontApp.ProcessId + 1,
+            (_, _) => throw new InvalidOperationException("Foreground process changed")));
+        UiaOutlineSnapshot expected = new("outline", new Dictionary<string, Rect>());
+        UiaOutlineSnapshot? actual = await UiaOutlineReader.ReadAsync(frontApp, () => new IntPtr(7),
+            _ => frontApp.ProcessId, (windowHandle, actualFrontApp) =>
+            {
+                Assert.Equal(new IntPtr(7), windowHandle);
+                Assert.Same(frontApp, actualFrontApp);
+                return expected;
+            });
+        Assert.Same(expected, actual);
+    }
+
+    [Fact]
+    public void WindowSnapshotSeamRejectsChangedAndOwnProcessesAndEmptyTrees()
+    {
+        ForegroundAppInfo frontApp = new(Environment.ProcessId + 100, "editor", "Editor");
+        UiaOutlineControl[] controls = [new("button", "Save", new Rect(1, 2, 3, 4))];
+        Assert.Null(UiaOutlineReader.BuildWindowSnapshot(frontApp.ProcessId + 1, frontApp, controls, () => false));
+        ForegroundAppInfo ownApp = new(Environment.ProcessId, "Clicky", "Panel");
+        Assert.Null(UiaOutlineReader.BuildWindowSnapshot(ownApp.ProcessId, ownApp, controls, () => false));
+        Assert.Null(UiaOutlineReader.BuildWindowSnapshot(frontApp.ProcessId, frontApp, [], () => false));
+        Assert.NotNull(UiaOutlineReader.BuildWindowSnapshot(frontApp.ProcessId, frontApp, controls, () => false));
+    }
+
+    [Fact]
+    public void TraversalSeamWalksDepthFirstAndSkipsHiddenDisabledPasswordAndOwnSubtrees()
+    {
+        OutlineNode root = new("root");
+        OutlineNode container = new("container", HasUsableSemantics: false);
+        container.Children.Add(new("nested"));
+        root.Children.Add(container);
+        root.Children.Add(new("sibling"));
+        root.Children.Add(new("hidden", IsOffscreen: true));
+        root.Children.Add(new("disabled", IsEnabled: false));
+        root.Children.Add(new("password", IsPassword: true));
+        root.Children.Add(new("own", ProcessId: Environment.ProcessId));
+        foreach (OutlineNode skipped in root.Children.Skip(2)) skipped.Children.Add(new("must not read"));
+        foreach (OutlineNode parent in root.Children.Prepend(root))
+            for (int index = 0; index + 1 < parent.Children.Count; index++)
+                parent.Children[index].NextSibling = parent.Children[index + 1];
+
+        UiaOutlineControl[] controls = UiaOutlineReader.ReadControls(root,
+            node => node.Control, node => node.Children.FirstOrDefault(), node => node.NextSibling).ToArray();
+
+        Assert.Equal(new[] { "container", "nested", "sibling", "hidden", "disabled", "password", "own" },
+            controls.Select(control => control.Name));
+        Assert.Equal(new[] { 0, 1, 0, 0, 0, 0, 0 }, controls.Select(control => control.Depth));
+        Assert.Empty(UiaOutlineReader.ReadControls(new OutlineNode("empty"),
+            node => node.Control, node => node.Children.FirstOrDefault(), node => node.NextSibling));
+    }
+
+    [Theory]
+    [InlineData(50000, false, true)]
+    [InlineData(-1, true, true)]
+    [InlineData(-1, false, false)]
+    public void UsableSemanticsRecognizeKnownRolesAndCustomInvokeControls(int controlTypeId, bool hasInvokePattern, bool expected)
+    {
+        Assert.Equal(expected, UiaOutlineReader.HasUsableSemantics(controlTypeId, hasInvokePattern));
+    }
+
+    [Fact]
+    public void InvalidCapsAreRejectedAndExactNodeCountDoesNotClaimTruncation()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => Build([], maximumNodes: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Build([], maximumCharacters: 255));
+        UiaOutlineControl[] controls = [new("button", "Save", new Rect(1, 2, 3, 4))];
+        Assert.DoesNotContain("[cut:", Build(controls, maximumNodes: 1).ContextLine);
+        IEnumerable<UiaOutlineControl> UnknownLength()
+        {
+            yield return controls[0];
+            throw new InvalidOperationException("Traversal must stop at the node cap");
+        }
+        Assert.Contains("[cut: 0 more]", Build(UnknownLength(), maximumNodes: 1).ContextLine);
+    }
+
+    [Fact]
+    public void EscapesBackslashAndTabsAndNeutralizesControlAndFormatCharacters()
+    {
+        UiaOutlineSnapshot snapshot = Build([new("button", "Save\\as\tname\u0002\u202e", new Rect(1, 2, 3, 4))]);
+        Assert.Contains("Save\\\\as\\tname  ", snapshot.ContextLine);
+        Assert.DoesNotContain('\u0002', snapshot.ContextLine);
+        Assert.DoesNotContain('\u202e', snapshot.ContextLine);
+    }
+
+    [Fact]
+    public async Task WorkerAndThreadStartupFailuresReleaseTheReadSlot()
+    {
+        UiaOutlineReadOperation operation = new();
+        Assert.Null(await operation.ReadAsync(() => throw new InvalidOperationException("Provider disappeared"),
+            TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => operation.ReadAsync(
+            () => throw new InvalidOperationException("Must not run"), TimeSpan.FromSeconds(10),
+            _ => throw new InvalidOperationException("Thread startup failed")));
+        UiaOutlineSnapshot? snapshot = await operation.ReadAsync(
+            () => new("reused", new Dictionary<string, Rect>()), TimeSpan.FromSeconds(10));
+        Assert.Equal("reused", snapshot?.ContextLine);
+    }
+
     [Fact]
     public void FormatsHierarchyWithOnlyUsableControlsAndExactPhysicalBounds()
     {
@@ -223,5 +338,15 @@ public sealed class UiaOutlineReaderTests
         int nextReference = 0;
         return UiaOutlineReader.BuildSnapshot(title, controls, maximumNodes, maximumCharacters, budgetExpired,
             () => $"e{++nextReference}");
+    }
+
+    private sealed class OutlineNode(string name, bool HasUsableSemantics = true, bool IsEnabled = true,
+        bool IsOffscreen = false, bool IsPassword = false, int ProcessId = 0)
+    {
+        internal UiaOutlineControl Control { get; } = new("button", name, new Rect(1, 2, 3, 4),
+            HasUsableSemantics: HasUsableSemantics, IsEnabled: IsEnabled, IsOffscreen: IsOffscreen,
+            IsPassword: IsPassword, ProcessId: ProcessId);
+        internal List<OutlineNode> Children { get; } = [];
+        internal OutlineNode? NextSibling { get; set; }
     }
 }

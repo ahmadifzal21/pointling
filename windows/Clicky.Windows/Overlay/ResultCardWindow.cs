@@ -17,7 +17,7 @@ internal sealed class ResultCardWindow : Window
 {
     private static ResultCardWindow? shownCard;
 
-    private ResultCardWindow(string title, string body, string? actionLabel, Action? action)
+    private ResultCardWindow(string title, string body, string? actionLabel, Action? action, Func<string, bool> copyText)
     {
         Title = "Clicky result";
         WindowStyle = WindowStyle.None;
@@ -30,7 +30,7 @@ internal sealed class ResultCardWindow : Window
         SizeToContent = SizeToContent.WidthAndHeight;
 
         Button copyButton = CardButton("Copy");
-        copyButton.Click += (_, _) => { if (CompanionActions.Copy(body)) copyButton.Content = "Copied"; };
+        copyButton.Click += (_, _) => { if (copyText(body)) copyButton.Content = "Copied"; };
         Button closeButton = CardButton("Close");
         closeButton.Click += (_, _) => Close();
         StackPanel buttons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
@@ -76,10 +76,14 @@ internal sealed class ResultCardWindow : Window
     };
 
     /// <summary>Shows the card in the bottom-right corner of the primary work area, replacing any card already shown.</summary>
-    public static ResultCardWindow Show(string title, string body, string? actionLabel = null, Action? action = null)
+    public static ResultCardWindow Show(string title, string body, string? actionLabel = null, Action? action = null) =>
+        Show(title, body, actionLabel, action, CompanionActions.Copy);
+
+    /// <param name="copyText">What Copy does; tests pass a fake so the user's clipboard is left alone.</param>
+    internal static ResultCardWindow Show(string title, string body, string? actionLabel, Action? action, Func<string, bool> copyText)
     {
         shownCard?.Close();
-        ResultCardWindow card = new(title, body, actionLabel, action);
+        ResultCardWindow card = new(title, body, actionLabel, action, copyText);
         card.Loaded += (_, _) =>
         {
             Rect workArea = SystemParameters.WorkArea;

@@ -20,9 +20,16 @@ internal sealed class WindowsGraphicsMonitorCapture : IDisposable
     private static readonly TimeSpan FirstFrameTimeout = TimeSpan.FromSeconds(2);
     private readonly IDirect3DDevice direct3DDevice;
 
-    public WindowsGraphicsMonitorCapture()
+    public WindowsGraphicsMonitorCapture() : this(CreateDeviceWithDriver)
     {
-        direct3DDevice = CreateDirect3DDevice();
+    }
+
+    /// <summary>D3D11CreateDevice for one driver type; a test can make the hardware one fail.</summary>
+    internal delegate int Direct3DDeviceFactory(int driverType, out IntPtr device, out IntPtr immediateContext);
+
+    internal WindowsGraphicsMonitorCapture(Direct3DDeviceFactory createDevice)
+    {
+        direct3DDevice = CreateDirect3DDevice(createDevice);
     }
 
     public static bool IsSupportedOnThisMachine => GraphicsCaptureSession.IsSupported();
@@ -46,24 +53,28 @@ internal sealed class WindowsGraphicsMonitorCapture : IDisposable
         captureSession.StartCapture();
         await firstFrameArrived.Task.WaitAsync(FirstFrameTimeout, cancellationToken);
 
-        using Direct3D11CaptureFrame capturedFrame = framePool.TryGetNextFrame()
-            ?? throw new InvalidOperationException("Windows Graphics Capture signalled a frame but returned none.");
+        using Direct3D11CaptureFrame capturedFrame = RequireFrame(framePool.TryGetNextFrame());
         // Copies the GPU texture into CPU memory before the frame (and its texture) goes back to the pool.
         return await SoftwareBitmap.CreateCopyFromSurfaceAsync(capturedFrame.Surface, BitmapAlphaMode.Premultiplied);
     }
+
+    internal static Direct3D11CaptureFrame RequireFrame(Direct3D11CaptureFrame? capturedFrame) =>
+        capturedFrame ?? throw new InvalidOperationException("Windows Graphics Capture signalled a frame but returned none.");
 
     /// <summary>False on Windows 10 (before build 20348), where WGC always draws the yellow border, or when access was denied.</summary>
     public static Task<bool> CanHideCaptureBorderAsync() => BorderlessAccess.Value;
 
     /// <summary>Asked once per run, shared by the parallel per-monitor captures.</summary>
-    private static readonly Lazy<Task<bool>> BorderlessAccess = new(RequestBorderlessAccessAsync);
+    private static readonly Lazy<Task<bool>> BorderlessAccess = new(() => RequestBorderlessAccessAsync(
+        OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348),
+        () => GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless).AsTask()));
 
-    private static async Task<bool> RequestBorderlessAccessAsync()
+    internal static async Task<bool> RequestBorderlessAccessAsync(bool windowsCanHideTheBorder, Func<Task<AppCapabilityAccessStatus>> requestAccessAsync)
     {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348)) return false;
+        if (!windowsCanHideTheBorder) return false;
         try
         {
-            AppCapabilityAccessStatus status = await GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless);
+            AppCapabilityAccessStatus status = await requestAccessAsync();
             Trace.WriteLine($"Borderless screen capture: {status}.");
             return status == AppCapabilityAccessStatus.Allowed;
         }
@@ -91,17 +102,17 @@ internal sealed class WindowsGraphicsMonitorCapture : IDisposable
         }
     }
 
-    private static IDirect3DDevice CreateDirect3DDevice()
+    internal static int CreateDeviceWithDriver(int driverType, out IntPtr device, out IntPtr immediateContext) =>
+        D3D11CreateDevice(IntPtr.Zero, driverType, IntPtr.Zero, D3D11_CREATE_DEVICE_BGRA_SUPPORT, IntPtr.Zero, 0, D3D11_SDK_VERSION,
+            out device, out _, out immediateContext);
+
+    private static IDirect3DDevice CreateDirect3DDevice(Direct3DDeviceFactory createDevice)
     {
         // Hardware first; WARP (software rasterizer) keeps capture working on machines without a usable GPU driver.
-        int createDeviceResult = D3D11CreateDevice(IntPtr.Zero, D3D_DRIVER_TYPE_HARDWARE, IntPtr.Zero,
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT, IntPtr.Zero, 0, D3D11_SDK_VERSION,
-            out IntPtr d3d11DevicePointer, out _, out IntPtr immediateContextPointer);
+        int createDeviceResult = createDevice(D3D_DRIVER_TYPE_HARDWARE, out IntPtr d3d11DevicePointer, out IntPtr immediateContextPointer);
         if (createDeviceResult < 0)
         {
-            createDeviceResult = D3D11CreateDevice(IntPtr.Zero, D3D_DRIVER_TYPE_WARP, IntPtr.Zero,
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT, IntPtr.Zero, 0, D3D11_SDK_VERSION,
-                out d3d11DevicePointer, out _, out immediateContextPointer);
+            createDeviceResult = createDevice(D3D_DRIVER_TYPE_WARP, out d3d11DevicePointer, out immediateContextPointer);
         }
 
         Marshal.ThrowExceptionForHR(createDeviceResult);

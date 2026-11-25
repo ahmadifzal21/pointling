@@ -11,43 +11,45 @@ namespace Clicky.Windows.Companion;
 internal sealed record ForegroundAppInfo(int ProcessId, string ProcessName, string WindowTitle)
 {
     /// <summary>The foreground window's app, or null when there is none or it is Clicky's own.</summary>
-    public static ForegroundAppInfo? Read()
+    public static ForegroundAppInfo? Read() => Read(GetForegroundWindow());
+
+    /// <summary>The app that owns <paramref name="windowHandle"/>, or null for no window or one of Clicky's own.</summary>
+    internal static ForegroundAppInfo? Read(IntPtr windowHandle)
     {
-        IntPtr windowHandle = GetForegroundWindow();
-        if (windowHandle == IntPtr.Zero) return null;
-        GetWindowThreadProcessId(windowHandle, out uint processId);
+        int processId = ProcessIdOf(windowHandle);
         if (processId == 0 || processId == Environment.ProcessId) return null;
         StringBuilder title = new(512);
         GetWindowText(windowHandle, title, title.Capacity);
-        string processName;
+        return new ForegroundAppInfo(processId, ProcessNameOf(processId), title.ToString());
+    }
+
+    /// <summary>The process's name, or "unknown" once it has gone or can't be read.</summary>
+    internal static string ProcessNameOf(int processId)
+    {
         try
         {
-            using Process process = Process.GetProcessById((int)processId);
-            processName = process.ProcessName;
+            using Process process = Process.GetProcessById(processId);
+            return process.ProcessName;
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            processName = "unknown";
+            return "unknown";
         }
-        return new ForegroundAppInfo((int)processId, processName, title.ToString());
     }
 
     /// <summary>The foreground window's process id (cheap; for polling), or 0.</summary>
-    public static int ReadProcessId()
+    public static int ReadProcessId() => ProcessIdOf(GetForegroundWindow());
+
+    /// <summary>True when the window under a physical-pixel point is one of Clicky's (the panel, a result card).</summary>
+    public static bool IsClickyWindowAt(int physicalX, int physicalY) =>
+        ProcessIdOf(WindowFromPoint(new NativePoint { X = physicalX, Y = physicalY })) == Environment.ProcessId;
+
+    /// <summary>The process that owns <paramref name="windowHandle"/>, or 0 for no window.</summary>
+    internal static int ProcessIdOf(IntPtr windowHandle)
     {
-        IntPtr windowHandle = GetForegroundWindow();
         if (windowHandle == IntPtr.Zero) return 0;
         GetWindowThreadProcessId(windowHandle, out uint processId);
         return (int)processId;
-    }
-
-    /// <summary>True when the window under a physical-pixel point is one of Clicky's (the panel, a result card).</summary>
-    public static bool IsClickyWindowAt(int physicalX, int physicalY)
-    {
-        IntPtr windowHandle = WindowFromPoint(new NativePoint { X = physicalX, Y = physicalY });
-        if (windowHandle == IntPtr.Zero) return false;
-        GetWindowThreadProcessId(windowHandle, out uint processId);
-        return processId == Environment.ProcessId;
     }
 
     [StructLayout(LayoutKind.Sequential)]

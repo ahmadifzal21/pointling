@@ -36,6 +36,15 @@ public partial class CompanionPanelWindow : Window
 
     private readonly ClickyConfigurationStore clickyConfigurationStore;
 
+    // Test seams: the clock and the system-wide calls (outside-click mouse hook, Escape hotkey, capture exclusion, monitor
+    // lookup), so tests never hook the real mouse or keyboard.
+    internal TimeProvider TimeProvider = TimeProvider.System;
+    internal Func<int, LowLevelMouseProc, IntPtr, uint, IntPtr> InstallMouseHook = SetWindowsHookEx;
+    internal Func<IntPtr, bool> RemoveMouseHook = UnhookWindowsHookEx;
+    internal Func<IntPtr, int, uint, uint, bool> RegisterEscapeHotKey = RegisterHotKey;
+    internal Func<IntPtr, uint, bool> ExcludeFromCapture = SetWindowDisplayAffinity;
+    internal Func<NativePoint, uint, IntPtr> FindMonitor = MonitorFromPoint;
+
     /// <summary>Raised when the user clicks Quit Clicky; the app owns shutdown.</summary>
     public event Action? QuitRequested;
 
@@ -186,7 +195,7 @@ public partial class CompanionPanelWindow : Window
         if (JobsFolder is null) return;
         HidePanel();
         System.IO.Directory.CreateDirectory(JobsFolder);
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(JobsFolder) { UseShellExecute = true })?.Dispose();
+        BackendRoutingPickerRows.StartProcess(new System.Diagnostics.ProcessStartInfo(JobsFolder) { UseShellExecute = true })?.Dispose();
     }
 
     private void HandleStopJobsButtonClick(object sender, RoutedEventArgs routedEventArgs) => StopJobsRequested?.Invoke();
@@ -262,7 +271,7 @@ public partial class CompanionPanelWindow : Window
             return;
         }
 
-        if (DateTime.UtcNow - lastOutsideClickHideTimeUtc < TrayClickIgnoreWindowAfterOutsideClickHide)
+        if (TimeProvider.GetUtcNow().UtcDateTime - lastOutsideClickHideTimeUtc < TrayClickIgnoreWindowAfterOutsideClickHide)
         {
             return;
         }
@@ -298,7 +307,7 @@ public partial class CompanionPanelWindow : Window
         SetWindowLong(panelWindowHandle, GWL_EXSTYLE, extendedWindowStyle | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
 
         // Like the Mac's SCContentFilter, keep Clicky's own panel out of the screenshots the model sees.
-        if (!SetWindowDisplayAffinity(panelWindowHandle, WDA_EXCLUDEFROMCAPTURE))
+        if (!ExcludeFromCapture(panelWindowHandle, WDA_EXCLUDEFROMCAPTURE))
         {
             System.Diagnostics.Trace.TraceWarning("Could not exclude the Clicky panel from screen capture.");
         }
@@ -314,16 +323,14 @@ public partial class CompanionPanelWindow : Window
     /// </summary>
     private void PositionNextToTaskbar(System.Drawing.Point trayClickPhysicalPoint)
     {
-        IntPtr monitorHandle = MonitorFromPoint(new NativePoint { X = trayClickPhysicalPoint.X, Y = trayClickPhysicalPoint.Y }, MONITOR_DEFAULTTONEAREST);
+        IntPtr monitorHandle = FindMonitor(new NativePoint { X = trayClickPhysicalPoint.X, Y = trayClickPhysicalPoint.Y }, MONITOR_DEFAULTTONEAREST);
         MonitorInfo monitorInfo = new() { Size = Marshal.SizeOf<MonitorInfo>() };
         if (!GetMonitorInfo(monitorHandle, ref monitorInfo))
         {
             return;
         }
 
-        double monitorDpiScale = GetDpiForMonitor(monitorHandle, MDT_EFFECTIVE_DPI, out uint monitorDpiX, out _) == 0
-            ? monitorDpiX / 96.0
-            : 1.0;
+        double monitorDpiScale = ToMonitorDpiScale(GetDpiForMonitor(monitorHandle, MDT_EFFECTIVE_DPI, out uint monitorDpiX, out _), monitorDpiX);
 
         PixelRect monitorBounds = monitorInfo.MonitorRect.ToPixelRect();
         PixelRect workArea = monitorInfo.WorkRect.ToPixelRect();
@@ -339,23 +346,27 @@ public partial class CompanionPanelWindow : Window
         SetWindowPos(panelWindowHandle, HWND_TOPMOST, panelLeft, panelTop, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
+    /// <summary>The monitor's scale from GetDpiForMonitor's result, or 1 (96 DPI) when that call failed.</summary>
+    internal static double ToMonitorDpiScale(int getDpiForMonitorResult, uint monitorDpiX) =>
+        getDpiForMonitorResult == 0 ? monitorDpiX / 96.0 : 1.0;
+
     private void StartWatchingForDismissal()
     {
         if (mouseHookHandle == IntPtr.Zero)
         {
             mouseHookCallback = HandleLowLevelMouseEvent;
-            mouseHookHandle = SetWindowsHookEx(WH_MOUSE_LL, mouseHookCallback, GetModuleHandle(null), 0);
+            mouseHookHandle = InstallMouseHook(WH_MOUSE_LL, mouseHookCallback, GetModuleHandle(null), 0);
         }
 
         // Registered only while the panel is open, so Escape behaves normally the rest of the time.
-        RegisterHotKey(panelWindowHandle, EscapeHotKeyId, MOD_NOREPEAT, VK_ESCAPE);
+        RegisterEscapeHotKey(panelWindowHandle, EscapeHotKeyId, MOD_NOREPEAT, VK_ESCAPE);
     }
 
     private void StopWatchingForDismissal()
     {
         if (mouseHookHandle != IntPtr.Zero)
         {
-            UnhookWindowsHookEx(mouseHookHandle);
+            RemoveMouseHook(mouseHookHandle);
             mouseHookHandle = IntPtr.Zero;
             mouseHookCallback = null;
         }
@@ -375,7 +386,7 @@ public partial class CompanionPanelWindow : Window
                 // Never do real work inside a low-level hook (Windows drops slow hooks); hide on the dispatcher.
                 Dispatcher.BeginInvoke(() =>
                 {
-                    lastOutsideClickHideTimeUtc = DateTime.UtcNow;
+                    lastOutsideClickHideTimeUtc = TimeProvider.GetUtcNow().UtcDateTime;
                     HidePanel();
                 });
             }
@@ -423,10 +434,10 @@ public partial class CompanionPanelWindow : Window
     private const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
     private static readonly IntPtr HWND_TOPMOST = new(-1);
 
-    private delegate IntPtr LowLevelMouseProc(int hookCode, IntPtr mouseMessage, IntPtr mouseHookStructPointer);
+    internal delegate IntPtr LowLevelMouseProc(int hookCode, IntPtr mouseMessage, IntPtr mouseHookStructPointer);
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativePoint
+    internal struct NativePoint
     {
         public int X;
         public int Y;

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -47,49 +48,57 @@ internal static class UiaOutlineReader
         ControlType.DataItem.Id, ControlType.Spinner.Id, ControlType.ScrollBar.Id
     ];
 
-    public static Task<UiaOutlineSnapshot?> ReadAsync(ForegroundAppInfo? frontApp)
+    public static Task<UiaOutlineSnapshot?> ReadAsync(ForegroundAppInfo? frontApp) =>
+        ReadAsync(frontApp, GetForegroundWindow, GetWindowProcessId, ReadWindow);
+
+    internal static Task<UiaOutlineSnapshot?> ReadAsync(ForegroundAppInfo? frontApp,
+        Func<IntPtr> getForegroundWindow, Func<IntPtr, int> getWindowProcessId,
+        Func<IntPtr, ForegroundAppInfo, UiaOutlineSnapshot?> readWindow)
     {
         if (frontApp is null || frontApp.ProcessId == Environment.ProcessId)
             return Task.FromResult<UiaOutlineSnapshot?>(null);
-        IntPtr windowHandle = GetForegroundWindow();
+        IntPtr windowHandle = getForegroundWindow();
         if (windowHandle == IntPtr.Zero) return Task.FromResult<UiaOutlineSnapshot?>(null);
-        GetWindowThreadProcessId(windowHandle, out uint processId);
+        int processId = getWindowProcessId(windowHandle);
         if (processId != frontApp.ProcessId) return Task.FromResult<UiaOutlineSnapshot?>(null);
-        return ReadOperation.ReadAsync(() => ReadWindow(windowHandle, frontApp), CallerBudget);
+        return ReadOperation.ReadAsync(() => readWindow(windowHandle, frontApp), CallerBudget);
     }
 
+    [ExcludeFromCodeCoverage(Justification = "Opens the real foreground UIA provider; eligibility and snapshot decisions are tested through BuildWindowSnapshot.")]
     private static UiaOutlineSnapshot? ReadWindow(IntPtr windowHandle, ForegroundAppInfo frontApp)
     {
         Stopwatch stopwatch = Stopwatch.StartNew();
         AutomationElement window = AutomationElement.FromHandle(windowHandle);
-        if (window.Current.ProcessId != frontApp.ProcessId || frontApp.ProcessId == Environment.ProcessId) return null;
-        UiaOutlineSnapshot snapshot = BuildSnapshot(frontApp.WindowTitle, ReadControls(window),
-            budgetExpired: () => stopwatch.Elapsed >= TraversalBudget);
+        return BuildWindowSnapshot(window.Current.ProcessId, frontApp, ReadControls(window),
+            [ExcludeFromCodeCoverage(Justification = "Real provider traversal clock; deterministic traversal budgets are tested through BuildSnapshot.")]
+            () => stopwatch.Elapsed >= TraversalBudget);
+    }
+
+    internal static UiaOutlineSnapshot? BuildWindowSnapshot(int windowProcessId, ForegroundAppInfo frontApp,
+        IEnumerable<UiaOutlineControl> controls, Func<bool> budgetExpired)
+    {
+        if (windowProcessId != frontApp.ProcessId || frontApp.ProcessId == Environment.ProcessId) return null;
+        UiaOutlineSnapshot snapshot = BuildSnapshot(frontApp.WindowTitle, controls, budgetExpired: budgetExpired);
         return snapshot.BoundsByRef.Count == 0 ? null : snapshot;
     }
 
-    // UIA objects stay in this iterator and are consumed entirely on the owning MTA thread.
-    private static IEnumerable<UiaOutlineControl> ReadControls(AutomationElement window)
+    [ExcludeFromCodeCoverage(Justification = "Binds real UIA provider operations to the deterministic tree traversal seam.")]
+    private static IEnumerable<UiaOutlineControl> ReadControls(AutomationElement window) =>
+        ReadControls(window, ReadControl, GetFirstChild, GetNextSibling);
+
+    // The live adapter consumes this traversal entirely on its owning MTA thread; only copied controls reach the snapshot.
+    internal static IEnumerable<UiaOutlineControl> ReadControls<TNode>(TNode window,
+        Func<TNode, UiaOutlineControl> readControl, Func<TNode, TNode?> getFirstChild,
+        Func<TNode, TNode?> getNextSibling) where TNode : class
     {
-        TreeWalker walker = TreeWalker.ControlViewWalker;
-        Stack<AutomationElement> ancestors = new();
-        AutomationElement? element = walker.GetFirstChild(window);
+        Stack<TNode> ancestors = new();
+        TNode? element = getFirstChild(window);
         while (element is not null)
         {
-            AutomationElement.AutomationElementInformation current = element.Current;
-            bool isOwnProcess = current.ProcessId == Environment.ProcessId;
-            bool isPassword = current.IsPassword;
-            bool isOffscreen = current.IsOffscreen;
-            bool isEnabled = current.IsEnabled;
-            bool skipSubtree = isOwnProcess || isPassword || isOffscreen || !isEnabled;
-            int controlTypeId = current.ControlType.Id;
-            bool hasUsableSemantics = !skipSubtree && (UsableControlTypeIds.Contains(controlTypeId)
-                || (bool)element.GetCurrentPropertyValue(AutomationElement.IsInvokePatternAvailableProperty));
-            yield return new UiaOutlineControl(current.ControlType.ProgrammaticName.Replace("ControlType.", "").ToLowerInvariant(),
-                hasUsableSemantics ? current.Name : "", skipSubtree ? Rect.Empty : current.BoundingRectangle,
-                ancestors.Count, isEnabled, isOffscreen, isPassword, current.ProcessId, hasUsableSemantics);
+            UiaOutlineControl control = readControl(element);
+            yield return control with { Depth = ancestors.Count };
 
-            AutomationElement? child = skipSubtree ? null : walker.GetFirstChild(element);
+            TNode? child = ShouldSkipSubtree(control) ? null : getFirstChild(element);
             if (child is not null)
             {
                 ancestors.Push(element);
@@ -98,7 +107,7 @@ internal static class UiaOutlineReader
             }
             while (true)
             {
-                AutomationElement? sibling = walker.GetNextSibling(element);
+                TNode? sibling = getNextSibling(element);
                 if (sibling is not null)
                 {
                     element = sibling;
@@ -109,6 +118,38 @@ internal static class UiaOutlineReader
             }
         }
     }
+
+    private static bool ShouldSkipSubtree(UiaOutlineControl control) =>
+        control.ProcessId == Environment.ProcessId || control.IsPassword || control.IsOffscreen || !control.IsEnabled;
+
+    internal static bool HasUsableSemantics(int controlTypeId, bool hasInvokePattern) =>
+        UsableControlTypeIds.Contains(controlTypeId) || hasInvokePattern;
+
+    [ExcludeFromCodeCoverage(Justification = "Reads native UIA metadata only; subtree policy, semantic eligibility and output filtering have deterministic tests.")]
+    private static UiaOutlineControl ReadControl(AutomationElement element)
+    {
+        AutomationElement.AutomationElementInformation current = element.Current;
+        UiaOutlineControl control = new(current.ControlType.ProgrammaticName.Replace("ControlType.", "").ToLowerInvariant(),
+            "", Rect.Empty, IsEnabled: current.IsEnabled, IsOffscreen: current.IsOffscreen,
+            IsPassword: current.IsPassword, ProcessId: current.ProcessId, HasUsableSemantics: false);
+        if (ShouldSkipSubtree(control)) return control;
+        bool hasUsableSemantics = HasUsableSemantics(current.ControlType.Id, false);
+        if (!hasUsableSemantics)
+            hasUsableSemantics = HasUsableSemantics(current.ControlType.Id,
+                (bool)element.GetCurrentPropertyValue(AutomationElement.IsInvokePatternAvailableProperty));
+        return control with
+        {
+            Name = hasUsableSemantics ? current.Name : "",
+            Bounds = current.BoundingRectangle,
+            HasUsableSemantics = hasUsableSemantics
+        };
+    }
+
+    [ExcludeFromCodeCoverage(Justification = "Calls the real UIA provider; tree ordering and termination are tested with fake nodes.")]
+    private static AutomationElement? GetFirstChild(AutomationElement element) => TreeWalker.ControlViewWalker.GetFirstChild(element);
+
+    [ExcludeFromCodeCoverage(Justification = "Calls the real UIA provider; sibling and ancestor transitions are tested with fake nodes.")]
+    private static AutomationElement? GetNextSibling(AutomationElement element) => TreeWalker.ControlViewWalker.GetNextSibling(element);
 
     internal static UiaOutlineSnapshot BuildSnapshot(string windowTitle, IEnumerable<UiaOutlineControl> controls,
         int maximumNodes = MaximumNodes, int maximumCharacters = MaximumOutlineCharacters,
@@ -199,7 +240,16 @@ internal static class UiaOutlineReader
         return sanitized.ToString();
     }
 
+    [ExcludeFromCodeCoverage(Justification = "Reads a real HWND's native process id; process matching is tested through the foreground seam.")]
+    private static int GetWindowProcessId(IntPtr windowHandle)
+    {
+        GetWindowThreadProcessId(windowHandle, out uint processId);
+        return (int)processId;
+    }
+
+    [ExcludeFromCodeCoverage(Justification = "Native foreground HWND lookup; missing and changed windows are tested through injected lookups.")]
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [ExcludeFromCodeCoverage(Justification = "Native HWND process lookup; process matching is tested through injected lookups.")]
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr windowHandle, out uint processId);
 }
 
@@ -208,8 +258,10 @@ internal sealed class UiaOutlineReadOperation
 {
     private int isReading;
 
-    internal async Task<UiaOutlineSnapshot?> ReadAsync(Func<UiaOutlineSnapshot?> read, TimeSpan budget)
+    internal async Task<UiaOutlineSnapshot?> ReadAsync(Func<UiaOutlineSnapshot?> read, TimeSpan budget,
+        Action<Thread>? startReader = null)
     {
+        startReader ??= StartReader;
         if (Interlocked.CompareExchange(ref isReading, 1, 0) != 0) return null;
         TaskCompletionSource<UiaOutlineSnapshot?> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Thread reader = new(() =>
@@ -225,8 +277,7 @@ internal sealed class UiaOutlineReadOperation
         }) { IsBackground = true, Name = "Clicky control outline" };
         try
         {
-            reader.SetApartmentState(ApartmentState.MTA);
-            reader.Start();
+            startReader(reader);
         }
         catch
         {
@@ -239,5 +290,12 @@ internal sealed class UiaOutlineReadOperation
             return null;
         }
         return await result.Task.ConfigureAwait(false);
+    }
+
+    [ExcludeFromCodeCoverage(Justification = "Starts the native MTA thread; startup-failure cleanup uses an injected starter and MTA behavior has its own test.")]
+    private static void StartReader(Thread reader)
+    {
+        reader.SetApartmentState(ApartmentState.MTA);
+        reader.Start();
     }
 }

@@ -13,15 +13,22 @@ namespace Clicky.Windows.Display;
 internal sealed class DisplayMonitorCatalog : IDisposable
 {
     private readonly HwndSource notificationWindow;
+    private readonly Func<IReadOnlyList<DisplayMonitor>> enumerateMonitors;
     private DispatcherOperation? pendingRefresh;
     private bool isDisposed;
 
     public IReadOnlyList<DisplayMonitor> Monitors { get; private set; }
     public event Action? MonitorsChanged;
 
-    public DisplayMonitorCatalog()
+    public DisplayMonitorCatalog() : this(EnumerateMonitors)
     {
-        Monitors = EnumerateMonitors();
+    }
+
+    /// <param name="enumerateMonitors">Reads the monitors now; tests pass a fake display topology.</param>
+    internal DisplayMonitorCatalog(Func<IReadOnlyList<DisplayMonitor>> enumerateMonitors)
+    {
+        this.enumerateMonitors = enumerateMonitors;
+        Monitors = enumerateMonitors();
         notificationWindow = new HwndSource(new HwndSourceParameters("Clicky display notifications")
         {
             Width = 0,
@@ -43,7 +50,7 @@ internal sealed class DisplayMonitorCatalog : IDisposable
             IReadOnlyList<DisplayMonitor> currentMonitors;
             try
             {
-                currentMonitors = EnumerateMonitors();
+                currentMonitors = enumerateMonitors();
             }
             catch (Win32Exception exception)
             {
@@ -58,27 +65,32 @@ internal sealed class DisplayMonitorCatalog : IDisposable
         });
     }
 
-    private IntPtr HandleWindowMessage(IntPtr windowHandle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    internal IntPtr HandleWindowMessage(IntPtr windowHandle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (message is 0x007E or 0x001A or 0x02E0) RequestRefresh(); // display, settings, DPI
         return IntPtr.Zero;
     }
 
-    private static IReadOnlyList<DisplayMonitor> EnumerateMonitors()
+    private static IReadOnlyList<DisplayMonitor> EnumerateMonitors() => EnumerateMonitors(EnumDisplayMonitors, GetMonitorInfo, GetDpiForMonitor);
+
+    /// <summary>The Win32 calls are passed in so tests can make each of them fail.</summary>
+    internal static IReadOnlyList<DisplayMonitor> EnumerateMonitors(
+        Func<IntPtr, IntPtr, MonitorEnumerationCallback, IntPtr, bool> enumDisplayMonitors,
+        GetMonitorInfoFunction getMonitorInfo, GetDpiForMonitorFunction getDpiForMonitor)
     {
         List<DisplayMonitor> monitors = [];
         Win32Exception? enumerationError = null;
-        bool succeeded = EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero,
+        bool succeeded = enumDisplayMonitors(IntPtr.Zero, IntPtr.Zero,
             (IntPtr monitorHandle, IntPtr deviceContext, ref NativeRect monitorRect, IntPtr callbackData) =>
             {
                 NativeMonitorInfo monitorInfo = new() { Size = Marshal.SizeOf<NativeMonitorInfo>(), DeviceName = string.Empty };
-                if (!GetMonitorInfo(monitorHandle, ref monitorInfo))
+                if (!getMonitorInfo(monitorHandle, ref monitorInfo))
                 {
                     enumerationError = new Win32Exception(Marshal.GetLastWin32Error());
                     return false;
                 }
 
-                int dpiResult = GetDpiForMonitor(monitorHandle, 0, out uint dpiX, out uint dpiY);
+                int dpiResult = getDpiForMonitor(monitorHandle, 0, out uint dpiX, out uint dpiY);
                 if (dpiResult < 0 || dpiX == 0 || dpiY == 0)
                 {
                     enumerationError = new Win32Exception($"Could not read DPI for {monitorInfo.DeviceName} (0x{dpiResult:X8}).");
@@ -106,10 +118,14 @@ internal sealed class DisplayMonitorCatalog : IDisposable
         notificationWindow.Dispose();
     }
 
-    private delegate bool MonitorEnumerationCallback(IntPtr monitorHandle, IntPtr deviceContext, ref NativeRect monitorRect, IntPtr callbackData);
+    internal delegate bool MonitorEnumerationCallback(IntPtr monitorHandle, IntPtr deviceContext, ref NativeRect monitorRect, IntPtr callbackData);
+
+    internal delegate bool GetMonitorInfoFunction(IntPtr monitorHandle, ref NativeMonitorInfo monitorInfo);
+
+    internal delegate int GetDpiForMonitorFunction(IntPtr monitorHandle, int dpiType, out uint dpiX, out uint dpiY);
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeRect
+    internal struct NativeRect
     {
         public int Left;
         public int Top;
@@ -119,7 +135,7 @@ internal sealed class DisplayMonitorCatalog : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct NativeMonitorInfo
+    internal struct NativeMonitorInfo
     {
         public int Size;
         public NativeRect MonitorRect;

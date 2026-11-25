@@ -10,7 +10,11 @@ namespace Clicky.Windows.Tray;
 /// </summary>
 internal sealed class TrayIconManager : IDisposable
 {
-    private readonly System.Windows.Forms.NotifyIcon notifyIcon;
+    internal readonly System.Windows.Forms.NotifyIcon notifyIcon;
+
+    /// <summary>Test seam: tests build the icon without adding it to the real taskbar.</summary>
+    internal static bool IsShownInTray = true;
+
     private readonly System.Drawing.Icon clickyTrayIcon;
     private readonly IntPtr clickyTrayIconHandle;
 
@@ -30,12 +34,12 @@ internal sealed class TrayIconManager : IDisposable
             Text = "Clicky",
             // NotifyIcon shows this on right-click by itself; left-click is ours.
             ContextMenuStrip = trayContextMenu,
-            Visible = true
+            Visible = IsShownInTray
         };
         notifyIcon.MouseClick += HandleNotifyIconMouseClick;
     }
 
-    private void HandleNotifyIconMouseClick(object? sender, System.Windows.Forms.MouseEventArgs mouseEventArgs)
+    internal void HandleNotifyIconMouseClick(object? sender, System.Windows.Forms.MouseEventArgs mouseEventArgs)
     {
         if (mouseEventArgs.Button != System.Windows.Forms.MouseButtons.Left)
         {
@@ -64,7 +68,7 @@ internal sealed class TrayIconManager : IDisposable
     /// so it reads on both light and dark taskbars. Drawn in code at the system small-icon size
     /// (which already reflects the display scale) rather than shipping an .ico file.
     /// </summary>
-    private static (System.Drawing.Icon Icon, IntPtr IconHandle) CreateClickyTrayIcon(int iconSizePixels)
+    internal static (System.Drawing.Icon Icon, IntPtr IconHandle) CreateClickyTrayIcon(int iconSizePixels)
     {
         using System.Drawing.Bitmap iconBitmap = new(iconSizePixels, iconSizePixels, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         using (System.Drawing.Graphics iconGraphics = System.Drawing.Graphics.FromImage(iconBitmap))

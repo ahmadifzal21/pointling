@@ -35,6 +35,12 @@ public sealed class ControlRefTests
     public void NamedReference_RemainsIncompleteWhileStreaming(string text) =>
         Assert.Equal(ProgramParseOutcome.Incomplete, ProgramCallParser.TryParse(text, 0, out _, out _));
 
+    [Theory]
+    [InlineData("trace([12")]
+    [InlineData("trace([tru")]
+    public void NamedArgumentLookahead_PreservesIncompleteNestedValues(string text) =>
+        Assert.Equal(ProgramParseOutcome.Incomplete, ProgramCallParser.TryParse(text, 0, out _, out _));
+
     [Fact]
     public void StreamingReference_EmitsExactlyOnceWhenTheCallCompletes()
     {
@@ -62,6 +68,7 @@ public sealed class ControlRefTests
     [InlineData("point(target=\"e7\", 100, 200)")]
     [InlineData("point(ref:\"e7\", 100, 200)")]
     [InlineData("point({ref: \"e7\"}, 100, 200)")]
+    [InlineData("say(ref=\"e7\")")]
     public void InvalidNamedReferences_AreRejectedWithoutPixelFallback(string text)
     {
         Assert.Equal(ProgramParseOutcome.Invalid, ProgramCallParser.TryParse(text, 0, out ProgramCall? call, out _));

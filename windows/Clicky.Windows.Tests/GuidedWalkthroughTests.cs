@@ -129,7 +129,7 @@ public sealed class GuidedWalkthroughTests
     {
         // Word: Backstage closes (200, holds still), then the Save dialog opens (120). Waiting less than 0.9 s missed the dialog.
         FakeScreen screen = new(Picture(10), Picture(200), Picture(200), Picture(200), Picture(120));
-        ScreenSettleWaiter waiter = new(screen);
+        ScreenSettleWaiter waiter = new(screen, new ScreenCaptureCoverageTests.SteppingTimeProvider());
         waiter.WaitAsync(Monitor, null, TimeSpan.FromMilliseconds(900), CancellationToken.None).GetAwaiter().GetResult();
 
         Assert.Equal(120, screen.Sample(Monitor)![0]); // It went past the first part before settling.
@@ -138,7 +138,7 @@ public sealed class GuidedWalkthroughTests
     [Fact]
     public void Settle_GivesUpAfterASecondAndAHalf_WhenNothingChanges()
     {
-        ScreenSettleWaiter waiter = new(new FakeScreen(Picture(10)));
+        ScreenSettleWaiter waiter = new(new FakeScreen(Picture(10)), new ScreenCaptureCoverageTests.SteppingTimeProvider());
         (bool changed, TimeSpan waited) = waiter.WaitAsync(Monitor, null, TimeSpan.FromMilliseconds(900), CancellationToken.None).GetAwaiter().GetResult();
 
         Assert.False(changed);
@@ -148,7 +148,7 @@ public sealed class GuidedWalkthroughTests
     [Fact]
     public void Settle_WaitsTheFallback_WhenTheScreenCantBeRead()
     {
-        ScreenSettleWaiter waiter = new(new FakeScreen());
+        ScreenSettleWaiter waiter = new(new FakeScreen(), new ScreenCaptureCoverageTests.SteppingTimeProvider());
         (_, TimeSpan waited) = waiter.WaitAsync(Monitor, null, TimeSpan.FromMilliseconds(300), CancellationToken.None).GetAwaiter().GetResult();
 
         Assert.InRange(waited, TimeSpan.FromMilliseconds(280), TimeSpan.FromSeconds(1));

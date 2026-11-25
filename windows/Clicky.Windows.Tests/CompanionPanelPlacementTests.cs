@@ -29,6 +29,24 @@ public sealed class CompanionPanelPlacementTests
     {
         Assert.Equal(TaskbarEdge.Right, CompanionPanelPlacement.DetectTaskbarEdge(FullHdMonitor, FullHdMonitor, 1915, 700));
         Assert.Equal(TaskbarEdge.Bottom, CompanionPanelPlacement.DetectTaskbarEdge(FullHdMonitor, FullHdMonitor, 1700, 1078));
+        Assert.Equal(TaskbarEdge.Top, CompanionPanelPlacement.DetectTaskbarEdge(FullHdMonitor, FullHdMonitor, 960, 3));
+        Assert.Equal(TaskbarEdge.Left, CompanionPanelPlacement.DetectTaskbarEdge(FullHdMonitor, FullHdMonitor, 4, 540));
+    }
+
+    [Fact]
+    public void PanelTallerThanTheWorkArea_IsPinnedToItsStart()
+    {
+        (_, int top) = CompanionPanelPlacement.CalculatePanelTopLeft(
+            new PixelRect(62, 0, 1920, 600), TaskbarEdge.Left, anchorX: 30, anchorY: 300, panelWidth: 320, panelHeight: 900, gapFromTaskbar: 8);
+
+        Assert.Equal(8, top);
+    }
+
+    [Fact]
+    public void UnknownTaskbarEdge_Throws()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => CompanionPanelPlacement.CalculatePanelTopLeft(
+            FullHdMonitor, (TaskbarEdge)99, anchorX: 960, anchorY: 540, panelWidth: 320, panelHeight: 400, gapFromTaskbar: 8));
     }
 
     [Fact]

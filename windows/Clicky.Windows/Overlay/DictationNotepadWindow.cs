@@ -357,19 +357,25 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
     }
 
     /// <summary>Bottom centre of the work area of the monitor that holds the window being dictated into (physical pixels).</summary>
-    private void PlaceOnTargetMonitor()
+    private void PlaceOnTargetMonitor() =>
+        PlaceOnMonitor(MonitorFromWindow(targetWindowHandle != IntPtr.Zero ? targetWindowHandle : new WindowInteropHelper(this).Handle, MONITOR_DEFAULTTONEAREST));
+
+    /// <summary>Bottom centre of <paramref name="monitor"/>'s work area; a monitor Windows can't describe leaves the notepad where it is.</summary>
+    internal void PlaceOnMonitor(IntPtr monitor)
     {
         IntPtr handle = new WindowInteropHelper(this).Handle;
-        IntPtr monitor = MonitorFromWindow(targetWindowHandle != IntPtr.Zero ? targetWindowHandle : handle, MONITOR_DEFAULTTONEAREST);
         MonitorInfo monitorInfo = new() { Size = Marshal.SizeOf<MonitorInfo>() };
         if (!GetMonitorInfo(monitor, ref monitorInfo)) return;
-        double scale = GetDpiForMonitor(monitor, 0, out uint dpiX, out _) == 0 ? dpiX / 96.0 : 1.0;
+        double scale = MonitorScale(GetDpiForMonitor(monitor, 0, out uint dpiX, out _), dpiX);
         int width = (int)Math.Ceiling(ActualWidth * scale);
         int height = (int)Math.Ceiling(ActualHeight * scale);
         int left = monitorInfo.Work.Left + (monitorInfo.Work.Right - monitorInfo.Work.Left - width) / 2;
         int top = monitorInfo.Work.Bottom - height - (int)(24 * scale);
         SetWindowPos(handle, HWND_TOPMOST, left, top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     }
+
+    /// <summary>The monitor's scale from GetDpiForMonitor's result and DPI; 1 when Windows couldn't say.</summary>
+    internal static double MonitorScale(int dpiResult, uint dpiX) => dpiResult == 0 ? dpiX / 96.0 : 1.0;
 
     protected override void OnSourceInitialized(EventArgs eventArgs)
     {
@@ -384,6 +390,9 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
     }
 
     private bool isEscapeRegistered;
+
+    /// <summary>Puts the session's status back after a model-picker message; tests shorten its interval.</summary>
+    internal DispatcherTimer StatusRestoreTimer => statusRestoreTimer;
 
     /// <summary>Whether Esc is this notepad's now (tests send it only then, so no other app gets the keypress).</summary>
     internal bool IsEscapeRegistered => isEscapeRegistered;

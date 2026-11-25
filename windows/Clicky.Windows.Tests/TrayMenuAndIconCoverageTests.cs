@@ -1,0 +1,209 @@
+using System.Diagnostics;
+using System.IO;
+using Clicky.Windows.Configuration;
+using Clicky.Windows.Tray;
+
+namespace Clicky.Windows.Tests;
+
+/// <summary>The tray icon and its right-click menu. Editor launches are recorded and the icon is never added to the real taskbar.</summary>
+[Collection("Tray process launches")]
+public sealed class TrayMenuAndIconCoverageTests
+{
+    [Fact]
+    public void MenuOptions_SaveTheirChoice_AndTheChecksAndSubmenusFollow() => RunWithMenu(rig =>
+    {
+        System.Windows.Forms.ToolStripMenuItem answerSubmenu = Item(rig.Menu, "Answer with");
+        System.Windows.Forms.ToolStripMenuItem codexOption = SubItem(answerSubmenu, "Codex");
+        Assert.True(SubItem(answerSubmenu, "Claude").Checked);
+        Assert.True(Item(rig.Menu, "Claude model").Available);
+        Assert.False(Item(rig.Menu, "Codex model").Available);
+
+        codexOption.PerformClick();
+
+        Assert.Equal(ChatBackendKind.CodexCli, rig.Store.CurrentConfiguration.JobRouting.Answer);
+        Assert.True(codexOption.Checked);
+        Assert.False(SubItem(answerSubmenu, "Claude").Checked);
+        Assert.False(Item(rig.Menu, "Claude model").Available);
+        Assert.True(Item(rig.Menu, "Codex model").Available);
+        Assert.DoesNotContain(rig.Menu.ContextMenuStrip.Items.Cast<System.Windows.Forms.ToolStripItem>(), item => item.Text!.StartsWith("Config file has errors"));
+    });
+
+    [Fact]
+    public void StartWithWindowsAndInstantListening_FlipTheirSetting() => RunWithMenu(rig =>
+    {
+        System.Windows.Forms.ToolStripMenuItem startWithWindowsItem = Item(rig.Menu, "Start with Windows");
+        System.Windows.Forms.ToolStripMenuItem instantListeningItem = Item(rig.Menu, "Instant listening (keeps the microphone on)");
+        bool instantListeningBefore = rig.Store.CurrentConfiguration.Voice.InstantListening;
+
+        startWithWindowsItem.PerformClick();
+        instantListeningItem.PerformClick();
+
+        Assert.True(rig.Store.CurrentConfiguration.StartWithWindows);
+        Assert.True(startWithWindowsItem.Checked);
+        Assert.Equal(!instantListeningBefore, rig.Store.CurrentConfiguration.Voice.InstantListening);
+        Assert.Equal(!instantListeningBefore, instantListeningItem.Checked);
+    });
+
+    [Fact]
+    public void ActionItems_CallTheirActions() => RunWithMenu(rig =>
+    {
+        foreach (string itemText in new[] { "Ask about my screen (typed)", "Test pointing", "Speak test line", "Save debug screenshots", "Quit Clicky" })
+            Item(rig.Menu, itemText).PerformClick();
+
+        Assert.Equal(["ask", "pointing", "speak", "screenshots", "quit"], rig.RequestedActions);
+    });
+
+    [Fact]
+    public void OpenConfigFile_OpensItInTheEditor_OrNotepadWithoutOne() => RunWithMenu(rig =>
+    {
+        Item(rig.Menu, "Open config file").PerformClick();
+        rig.FailNextProcessStart = true;
+        Item(rig.Menu, "Open config file").PerformClick();
+
+        Assert.Equal([(rig.Store.ConfigurationFilePath, "", true), ("notepad.exe", $"\"{rig.Store.ConfigurationFilePath}\"", true)], rig.StartedProcesses);
+    });
+
+    [Fact]
+    public void BrokenConfigFile_AddsADisabledErrorLine() => RunWithMenu(rig =>
+    {
+        System.Windows.Forms.ToolStripItem errorItem = Item(rig.Menu, "Config file has errors — using defaults");
+        Assert.False(errorItem.Enabled);
+    }, configurationFileText: "{ not json");
+
+    [Fact]
+    public void DisposedMenu_StopsFollowingTheConfig() => RunWithMenu(rig =>
+    {
+        System.Windows.Forms.ToolStripMenuItem startWithWindowsItem = Item(rig.Menu, "Start with Windows");
+        rig.Menu.Dispose();
+
+        rig.Store.UpdateAndSave(configuration => configuration.StartWithWindows = true);
+
+        Assert.False(startWithWindowsItem.Checked);
+    });
+
+    [Fact]
+    public void TrayIcon_IsTheBlueCursorWithTheMenu_AndOnlyLeftClicksAreReported() => StaTestThread.Run(() =>
+    {
+        bool wasShownInTray = TrayIconManager.IsShownInTray;
+        TrayIconManager.IsShownInTray = false;
+        try
+        {
+            using System.Windows.Forms.ContextMenuStrip contextMenu = new();
+            TrayIconManager trayIconManager = new(contextMenu);
+            List<System.Drawing.Point> leftClickPoints = [];
+            trayIconManager.TrayIconLeftClicked += leftClickPoints.Add;
+
+            Assert.Equal("Clicky", trayIconManager.notifyIcon.Text);
+            Assert.Same(contextMenu, trayIconManager.notifyIcon.ContextMenuStrip);
+            Assert.False(trayIconManager.notifyIcon.Visible);
+
+            trayIconManager.HandleNotifyIconMouseClick(null, new System.Windows.Forms.MouseEventArgs(System.Windows.Forms.MouseButtons.Right, 1, 0, 0, 0));
+            Assert.Empty(leftClickPoints); // Right-click is the menu's.
+            trayIconManager.HandleNotifyIconMouseClick(null, new System.Windows.Forms.MouseEventArgs(System.Windows.Forms.MouseButtons.Left, 1, 0, 0, 0));
+            System.Drawing.Point leftClickPoint = Assert.Single(leftClickPoints);
+            Assert.True(System.Windows.Forms.SystemInformation.VirtualScreen.Contains(leftClickPoint)); // The cursor position, not the event's.
+
+            trayIconManager.Dispose();
+            Assert.False(trayIconManager.notifyIcon.Visible);
+        }
+        finally
+        {
+            TrayIconManager.IsShownInTray = wasShownInTray;
+        }
+    });
+
+    [Fact]
+    public void LeftClickWithoutAListener_DoesNothing() => StaTestThread.Run(() =>
+    {
+        bool wasShownInTray = TrayIconManager.IsShownInTray;
+        TrayIconManager.IsShownInTray = false;
+        try
+        {
+            using System.Windows.Forms.ContextMenuStrip contextMenu = new();
+            using TrayIconManager trayIconManager = new(contextMenu);
+            trayIconManager.HandleNotifyIconMouseClick(null, new System.Windows.Forms.MouseEventArgs(System.Windows.Forms.MouseButtons.Left, 1, 0, 0, 0));
+        }
+        finally
+        {
+            TrayIconManager.IsShownInTray = wasShownInTray;
+        }
+    });
+
+    [Fact]
+    public void TrayIconImage_IsABlueCursorOnATransparentSquare()
+    {
+        (System.Drawing.Icon trayIcon, IntPtr trayIconHandle) = TrayIconManager.CreateClickyTrayIcon(32);
+        try
+        {
+            using System.Drawing.Bitmap iconBitmap = trayIcon.ToBitmap();
+            Assert.Equal((32, 32), (iconBitmap.Width, iconBitmap.Height));
+            Assert.Equal(0, iconBitmap.GetPixel(31, 0).A); // Top-right corner is outside the arrow.
+            System.Drawing.Color insideArrow = iconBitmap.GetPixel(14, 14);
+            Assert.Equal((0x33, 0x80, 0xFF), (insideArrow.R, insideArrow.G, insideArrow.B));
+        }
+        finally
+        {
+            trayIcon.Dispose();
+            DestroyIcon(trayIconHandle);
+        }
+    }
+
+    // ---- helpers ----
+
+    private static void RunWithMenu(Action<MenuRig> testAction, string? configurationFileText = null) => StaTestThread.Run(() =>
+    {
+        using MenuRig rig = new(configurationFileText);
+        testAction(rig);
+    });
+
+    private static System.Windows.Forms.ToolStripMenuItem Item(TrayContextMenu menu, string text) =>
+        menu.ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().Single(item => item.Text == text);
+
+    private static System.Windows.Forms.ToolStripMenuItem SubItem(System.Windows.Forms.ToolStripMenuItem submenu, string text) =>
+        submenu.DropDownItems.OfType<System.Windows.Forms.ToolStripMenuItem>().Single(item => item.Text == text);
+
+    private sealed class MenuRig : IDisposable
+    {
+        private readonly string configurationFolder = Path.Combine(Path.GetTempPath(), "clicky-tray-menu-test-" + Guid.NewGuid().ToString("N"));
+        private readonly Func<ProcessStartInfo, Process?> originalStartProcess = BackendRoutingPickerRows.StartProcess;
+        public readonly ClickyConfigurationStore Store;
+        public readonly TrayContextMenu Menu;
+        public readonly List<string> RequestedActions = [];
+        public readonly List<(string FileName, string Arguments, bool UseShellExecute)> StartedProcesses = [];
+        public bool FailNextProcessStart;
+
+        public MenuRig(string? configurationFileText)
+        {
+            Directory.CreateDirectory(configurationFolder);
+            string configurationFilePath = Path.Combine(configurationFolder, ClickyConfigurationStore.ConfigurationFileName);
+            if (configurationFileText is not null) File.WriteAllText(configurationFilePath, configurationFileText);
+            Store = ClickyConfigurationStore.LoadOrCreate(configurationFilePath);
+            BackendRoutingPickerRows.StartProcess = processStartInfo =>
+            {
+                if (FailNextProcessStart)
+                {
+                    FailNextProcessStart = false;
+                    throw new System.ComponentModel.Win32Exception("No application is associated with the specified file.");
+                }
+
+                StartedProcesses.Add((processStartInfo.FileName, processStartInfo.Arguments, processStartInfo.UseShellExecute));
+                return null;
+            };
+            Menu = new TrayContextMenu(Store, () => RequestedActions.Add("ask"), () => RequestedActions.Add("pointing"),
+                () => RequestedActions.Add("speak"), () => RequestedActions.Add("screenshots"), () => RequestedActions.Add("quit"),
+                () => RequestedActions.Add("show"), () => RequestedActions.Add("clear"));
+        }
+
+        public void Dispose()
+        {
+            Menu.Dispose();
+            BackendRoutingPickerRows.StartProcess = originalStartProcess;
+            Store.Dispose();
+            Directory.Delete(configurationFolder, recursive: true);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool DestroyIcon(IntPtr iconHandle);
+}

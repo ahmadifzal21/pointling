@@ -71,8 +71,9 @@ internal static class OpenAiChatProtocol
             if (eventPayload.TryGetProperty("choices", out JsonElement choices) && choices.ValueKind == JsonValueKind.Array &&
                 choices.GetArrayLength() > 0 && choices[0].TryGetProperty("delta", out JsonElement delta) &&
                 delta.ValueKind == JsonValueKind.Object && delta.TryGetProperty("content", out JsonElement content) &&
-                content.ValueKind == JsonValueKind.String && content.GetString() is { Length: > 0 } textChunk)
+                content.ValueKind == JsonValueKind.String && !content.ValueEquals(""))
             {
+                string textChunk = content.GetString()!;
                 responseText.Append(textChunk);
                 onTextDelta?.Invoke(textChunk);
             }

@@ -17,7 +17,7 @@ internal sealed class MicrophoneRecorder : IDisposable
     public const int PreRollMilliseconds = 300;
 
     /// <summary>One open (or opening) device, and the recording it is feeding right now, if any.</summary>
-    private sealed class OpenMicrophone(IWaveIn waveIn, int inputDeviceCount)
+    internal sealed class OpenMicrophone(IWaveIn waveIn, int inputDeviceCount)
     {
         public IWaveIn WaveIn { get; } = waveIn;
         public int InputDeviceCount { get; } = inputDeviceCount;
@@ -26,7 +26,7 @@ internal sealed class MicrophoneRecorder : IDisposable
         public readonly Queue<float[]> PreRollBuffers = new(); // Guarded by stateLock.
     }
 
-    private sealed class Recording(List<float> preRollSamples)
+    internal sealed class Recording(List<float> preRollSamples)
     {
         public List<float> Samples { get; } = preRollSamples;
         public float[]? UnsentPreRoll = preRollSamples.Count > 0 ? preRollSamples.ToArray() : null;
@@ -278,16 +278,20 @@ internal sealed class MicrophoneRecorder : IDisposable
             pendingClose = closeCancellation;
         }
 
-        _ = Task.Delay(closeAfter, closeCancellation.Token).ContinueWith(_ =>
-        {
-            lock (stateLock)
-            {
-                if (closeCancellation.IsCancellationRequested || microphone.Recording is not null) return;
-                ForgetMicrophone(microphone);
-            }
+        _ = Task.Delay(closeAfter, closeCancellation.Token).ContinueWith(_ => CloseIfStillIdle(microphone, closeCancellation),
+            closeCancellation.Token, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+    }
 
-            _ = CloseAsync(microphone);
-        }, closeCancellation.Token, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+    /// <summary>The delayed close, unless a press came between the delay ending and this taking the lock.</summary>
+    internal void CloseIfStillIdle(OpenMicrophone microphone, CancellationTokenSource closeCancellation)
+    {
+        lock (stateLock)
+        {
+            if (closeCancellation.IsCancellationRequested || microphone.Recording is not null) return;
+            ForgetMicrophone(microphone);
+        }
+
+        _ = CloseAsync(microphone);
     }
 
     private async Task CloseAsync(OpenMicrophone microphone)

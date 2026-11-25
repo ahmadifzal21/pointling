@@ -1,0 +1,775 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Threading;
+using Clicky.Windows.Agents;
+using Clicky.Windows.AI;
+using Clicky.Windows.Companion;
+using Clicky.Windows.Configuration;
+using Clicky.Windows.Display;
+using Clicky.Windows.Input;
+using Clicky.Windows.Overlay;
+using Clicky.Windows.ScreenCapture;
+using Clicky.Windows.Voice;
+
+namespace Clicky.Windows.Tests;
+
+/// <summary>
+/// What App.OnStartup wires together, driven through <see cref="ClickyAppParts"/> on an STA dispatcher: the settings handlers,
+/// the push-to-talk gestures, the dictation notepad shortcut, finished jobs, the history and shutdown. The registry, dialogs,
+/// models, microphone and gesture clock are fakes, and the only "monitor" is a 64-pixel square.
+/// </summary>
+public sealed class AppShellClickyAppPartsCoverageTests
+{
+    [Fact]
+    public void WaitingPhraseDelay_AndMicrophoneKeepOpenTime_FollowTheVoiceSettings()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(1.5), ClickyAppParts.GetWaitingPhraseDelay(new VoiceSettings { WaitingPhraseDelaySeconds = 1.5 }));
+        Assert.Null(ClickyAppParts.GetWaitingPhraseDelay(new VoiceSettings { WaitingPhraseDelaySeconds = 0 }));
+        Assert.Equal(Timeout.InfiniteTimeSpan, ClickyAppParts.GetMicrophoneKeepOpenTime(new VoiceSettings { InstantListening = true }));
+        Assert.Equal(TimeSpan.FromMinutes(2), ClickyAppParts.GetMicrophoneKeepOpenTime(new VoiceSettings { InstantListening = false }));
+    }
+
+    [Fact]
+    public void VoiceNotesRaisedOnAnotherThread_AreShownOnTheDispatcher() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+
+        Task.Run(() => rig.Parts.ShowVoiceNoteFromAnyThread("Downloading speech model: 42%")).Wait();
+        Assert.Empty(rig.VoiceNotes);
+        StaTestThread.DrainDispatcher();
+
+        Assert.Equal(["Downloading speech model: 42%"], rig.VoiceNotes);
+    });
+
+    [Fact]
+    public void StartWithWindows_OnStart_FollowsTheRegistry_AndAnUnreadableRegistryChangesNothing() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        int savedChanges = 0;
+        rig.Store.ConfigurationChanged += _ => savedChanges++;
+
+        rig.RegistryReadFailure = new UnauthorizedAccessException("policy");
+        rig.IsRegistered = true;
+        rig.Parts.SyncStartWithWindowsFromRegistry();
+        Assert.Equal((false, 0), (rig.Store.CurrentConfiguration.StartWithWindows, savedChanges));
+
+        rig.RegistryReadFailure = null;
+        rig.Parts.SyncStartWithWindowsFromRegistry();
+        Assert.Equal((true, 1), (rig.Store.CurrentConfiguration.StartWithWindows, savedChanges));
+        Assert.True(ClickyConfigurationStore.LoadOrCreate(rig.Store.ConfigurationFilePath).CurrentConfiguration.StartWithWindows);
+
+        rig.Parts.SyncStartWithWindowsFromRegistry(); // Already in step: no save.
+        Assert.Equal(1, savedChanges);
+    });
+
+    [Fact]
+    public void StartWithWindowsToggle_WritesTheRegistryOnlyWhenItDiffers_AndAFailedWriteResetsTheToggle() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.Store.ConfigurationChanged += rig.Parts.ApplyStartWithWindowsSetting;
+
+        rig.Store.UpdateAndSave(configuration => configuration.StartWithWindows = true);
+        Assert.Equal([true], rig.RegistryWrites);
+        rig.Store.UpdateAndSave(configuration => configuration.ReadScreenText = !configuration.ReadScreenText); // Unrelated save.
+        Assert.Equal([true], rig.RegistryWrites);
+        rig.Store.UpdateAndSave(configuration => configuration.StartWithWindows = false);
+        rig.Store.UpdateAndSave(configuration => configuration.StartWithWindows = true);
+        Assert.Equal([true, false, true], rig.RegistryWrites);
+
+        rig.RegistryWriteFailure = new UnauthorizedAccessException("blocked by policy");
+        rig.Store.UpdateAndSave(configuration => configuration.StartWithWindows = false);
+        Assert.True(rig.Store.CurrentConfiguration.StartWithWindows is false);
+        StaTestThread.DrainDispatcher();
+
+        Assert.Equal([true, false, true], rig.RegistryWrites);
+        Assert.True(rig.Store.CurrentConfiguration.StartWithWindows); // Back to what the registry says.
+    });
+
+    [Fact]
+    public void ShowClicky_ShowsAndHidesTheOverlay_AndIsIgnoredBeforeTheOverlayExists() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        ClickyConfiguration showClicky = new() { IsClickyCursorAlwaysVisible = true };
+        rig.Parts.ApplyShowClickySetting(showClicky);
+
+        rig.WireOverlay();
+        rig.Parts.ApplyShowClickySetting(showClicky);
+        Assert.True(rig.Parts.CursorOverlayManager!.IsOverlayVisible);
+        rig.Parts.ApplyShowClickySetting(new ClickyConfiguration { IsClickyCursorAlwaysVisible = false });
+        Assert.False(rig.Parts.CursorOverlayManager.IsOverlayVisible);
+    });
+
+    [Fact]
+    public void VoiceSettings_ReachBothModelsAndTheMicrophone() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        ClickyConfiguration instantListening = new() { Voice = new VoiceSettings { InstantListening = true } };
+        rig.Parts.ApplyVoiceSettings(instantListening); // Nothing built yet.
+
+        RecordingTranscriber transcriber = new();
+        RecordingSpeaker speaker = new();
+        rig.Parts.SpeechToTextTranscriber = transcriber;
+        rig.Parts.TextToSpeechSpeaker = speaker;
+        rig.Parts.MicrophoneRecorder = rig.CreateMicrophoneRecorder();
+        rig.Parts.ApplyVoiceSettings(instantListening);
+
+        Assert.Same(instantListening.Voice, Assert.Single(transcriber.PreparedWith));
+        Assert.Same(instantListening.Voice, Assert.Single(speaker.PreparedWith));
+        Assert.Equal(Timeout.InfiniteTimeSpan, rig.Parts.MicrophoneRecorder.KeepOpenAfterRecording);
+    });
+
+    [Fact]
+    public void SpeakTestLine_SpeaksTheIntroduction_OnlyOnceThereIsASpeaker() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.Parts.SpeakTestLine();
+
+        RecordingSpeaker speaker = new();
+        rig.Parts.TextToSpeechSpeaker = speaker;
+        rig.Parts.SpeakTestLine();
+        StaTestThread.DrainDispatcher();
+
+        Assert.StartsWith("Hi, I'm Clicky.", Assert.Single(speaker.Spoken));
+    });
+
+    [Fact]
+    public void DebugScreenshots_CoverEveryMonitor_AndAFailureIsShownToTheUser() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.Parts.SaveDebugScreenshots();
+        Assert.Empty(rig.SavedScreenshotMonitors);
+
+        rig.Parts.DisplayMonitorCatalog = rig.CreateCatalog();
+        rig.Parts.SaveDebugScreenshots();
+        StaTestThread.DrainDispatcher();
+        Assert.Same(rig.Parts.DisplayMonitorCatalog.Monitors, Assert.Single(rig.SavedScreenshotMonitors));
+        Assert.Empty(rig.ErrorMessages);
+
+        rig.SaveScreenshots = _ => Task.FromException(new IOException("disk full"));
+        rig.Parts.SaveDebugScreenshots();
+        StaTestThread.DrainDispatcher();
+        Assert.Equal(["Clicky couldn't save debug screenshots: disk full"], rig.ErrorMessages);
+    });
+
+    [Fact]
+    public void AnsweredTurns_GoIntoTheHistoryAndTheOpenPeek_AndAHistoryProblemDoesNotFailTheTurn() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WireHistory();
+        rig.Parts.HistoryPeekWindow!.ShowFromTray();
+
+        rig.Parts.AddTurnToHistory("what is this?", "The Share button.", true, "ClaudeCodeCli");
+
+        ConversationTurn savedTurn = Assert.Single(rig.Parts.ConversationLog!.Read(Assert.Single(rig.Parts.ConversationLog.Sessions())).Turns);
+        Assert.Equal(("what is this?", "The Share button.", true, "ClaudeCodeCli"), (savedTurn.User, savedTurn.Reply, savedTurn.Voice, savedTurn.Backend));
+        Assert.Single(rig.Parts.HistoryPeekWindow.Turns);
+
+        rig.Parts.ConversationLog = null;
+        Assert.Null(Record.Exception(() => rig.Parts.AddTurnToHistory("again?", "Yes.", false, "CodexCli")));
+    });
+
+    [Fact]
+    public void ClearConversationHistory_AsksFirst_AndClearsOnlyOnYes() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.Parts.ClearConversationHistory();
+        Assert.Equal(0, rig.ConfirmCount); // No history yet: nothing to ask about.
+
+        rig.WireHistory();
+        HistoryPeekWindow peek = rig.Parts.HistoryPeekWindow!;
+        rig.Parts.HistoryPeekWindow = null;
+        rig.Parts.ConversationLog!.Append("first", "one", false, "CodexCli");
+        rig.ConfirmAnswer = false;
+        rig.Parts.ClearConversationHistory();
+        Assert.Single(rig.Parts.ConversationLog.Sessions());
+
+        rig.ConfirmAnswer = true;
+        rig.Parts.ClearConversationHistory();
+        Assert.Empty(rig.Parts.ConversationLog.Sessions());
+
+        rig.Parts.HistoryPeekWindow = peek;
+        rig.Parts.ConversationLog.Append("second", "two", false, "CodexCli");
+        peek.ShowFromTray();
+        Assert.Single(peek.Turns);
+        rig.Parts.ClearConversationHistory();
+        Assert.Empty(peek.Turns);
+        Assert.Equal(3, rig.ConfirmCount);
+    });
+
+    [Fact]
+    public void HistorySettings_ReachTheLogAndThePeek() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        ClickyConfiguration keepNothing = new() { History = new HistorySettings { Keep = false, HoverReveal = false } };
+        rig.Parts.ApplyHistorySettings(keepNothing);
+
+        rig.WireHistory();
+        rig.Parts.HistoryPeekWindow!.ShowFromTray();
+        rig.Parts.ApplyHistorySettings(keepNothing);
+
+        Assert.False(rig.Parts.ConversationLog!.Keep);
+        Assert.True(rig.Parts.HistoryPeekWindow.IsCardShown); // Opened from the tray, so turning hover off doesn't close it.
+    });
+
+    [Fact]
+    public void FinishedJobs_AreShownOnACard_AndSpokenOnlyWhileClickyIsIdle() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        RecordingSpeaker speaker = new();
+        rig.Parts.TextToSpeechSpeaker = speaker;
+        rig.Parts.InteractionStateMachine = new CompanionInteractionStateMachine(_ => { });
+        AgentJob Finished(string title, AgentJobStatus status) =>
+            new("job-1", title, "task", @"C:\jobs\" + title) { Status = status, LastMessage = "All set." };
+
+        rig.Parts.AnnounceFinishedJob(Finished("Report", AgentJobStatus.Done));
+        rig.Parts.AnnounceFinishedJob(Finished("Budget", AgentJobStatus.NeedsYou));
+        rig.Parts.InteractionStateMachine.Apply(CompanionInteractionTrigger.ShortcutPressed);
+        rig.Parts.AnnounceFinishedJob(Finished("Backup", AgentJobStatus.Failed));
+
+        Assert.Equal([("Report is done.", "All set.\n\n**Folder:** C:\\jobs\\Report"),
+            ("Budget has a question for you.", "All set.\n\n**Folder:** C:\\jobs\\Budget"),
+            ("Backup didn't work out.", "All set.\n\n**Folder:** C:\\jobs\\Backup")], rig.ResultCards);
+        Assert.Equal(["Report is done.", "Budget has a question for you."], speaker.Spoken);
+    });
+
+    [Fact]
+    public void PushToTalkShortcutSetting_ReachesTheHook_AndABadValueFallsBackInsteadOfThrowing() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.Parts.ApplyPushToTalkShortcutSetting(new ClickyConfiguration { PushToTalkShortcut = "ctrl+shift" });
+
+        using GlobalPushToTalkKeyboardHook keyboardHook = new(PushToTalkShortcut.Default);
+        rig.Parts.PushToTalkKeyboardHook = keyboardHook;
+        Assert.Null(Record.Exception(() => rig.Parts.ApplyPushToTalkShortcutSetting(new ClickyConfiguration { PushToTalkShortcut = "not a shortcut" })));
+        Assert.False(keyboardHook.IsInstalled); // Changing the shortcut never installs the hook by itself.
+    });
+
+    [Fact]
+    public void DictationSettings_SetTheShortcutModelAndCorrector_ReplacingTheCorrectorOnlyWhenItsModelChanges() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        bool originalLogText = DictationPolish.LogText;
+        try
+        {
+            // Nothing built yet, an unknown speech model and a modifier-only shortcut: logged, never thrown.
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt", speechModel: "whisper", logText: true));
+            Assert.True(DictationPolish.LogText);
+            Assert.Null(rig.Parts.PrepareDictationCorrector());
+
+            using GlobalPushToTalkKeyboardHook keyboardHook = new(PushToTalkShortcut.Default);
+            rig.Parts.PushToTalkKeyboardHook = keyboardHook;
+            DictationSpeechToText dictationSpeechToText = new(new RecordingTranscriber());
+            rig.Parts.DictationSpeechToText = dictationSpeechToText;
+            List<string> dictationProblems = [];
+            dictationSpeechToText.StatusChanged += dictationProblems.Add;
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt", speechModel: "api"));
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "", speechModel: "parakeet-not-really"));
+            Assert.Single(dictationProblems); // The empty API settings were reported by the speech model it was given.
+
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: " quill-0.8b "));
+            RecordingCorrector firstCorrector = Assert.Single(rig.CreatedCorrectors);
+            Assert.Equal(("quill-0.8b", 1), (firstCorrector.Name, firstCorrector.PrepareCount));
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "quill-0.8b"));
+            Assert.Single(rig.CreatedCorrectors);
+            Assert.Same(firstCorrector, rig.Parts.PrepareDictationCorrector());
+            Assert.Equal(2, firstCorrector.PrepareCount); // Asking for it retries a failed load.
+
+            firstCorrector.RaiseStatus("Correction model ready.");
+            StaTestThread.DrainDispatcher();
+            Assert.Equal(["Correction model ready."], rig.VoiceNotes);
+
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "gemma-3-4b"));
+            Assert.True(firstCorrector.IsDisposed);
+            Assert.Equal(2, rig.CreatedCorrectors.Count);
+
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "  "));
+            Assert.True(rig.CreatedCorrectors[1].IsDisposed);
+            Assert.Null(rig.Parts.PrepareDictationCorrector());
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: false, polishModel: "quill-0.8b"));
+            Assert.Equal(2, rig.CreatedCorrectors.Count);
+        }
+        finally
+        {
+            DictationPolish.LogText = originalLogText;
+        }
+    });
+
+    private static ClickyConfiguration Dictation(string shortcut, string speechModel = "nemotron", bool polish = false, string polishModel = "",
+        bool logText = false) =>
+        new()
+        {
+            Dictation = new DictationSettings
+            {
+                Shortcut = shortcut, SpeechModel = speechModel, Polish = polish, PolishModel = polishModel, LogText = logText
+            }
+        };
+
+    [Fact]
+    public void TurnEvents_ShowHowEachTurnEnded_UntilClickyQuits() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        CompanionTurnEventLog turnEventLog = new();
+        Task following = rig.Parts.ShowAnswersInPanelAsync(turnEventLog.Follow(0, rig.Parts.AppExitCancellation.Token));
+
+        int turnId = turnEventLog.StartTurn("question");
+        turnEventLog.Append(turnId, CompanionTurnEventKind.ReplyReady, "Top right, next to Share.");
+        turnEventLog.Append(turnId, CompanionTurnEventKind.Failed, "The answer timed out.");
+        PumpUntil(() => rig.VoiceNotes.Count == 2);
+        rig.Parts.AppExitCancellation.Cancel();
+        StaTestThread.WaitFor(following);
+
+        Assert.Equal(["Answered: Top right, next to Share.", "The answer timed out."], rig.VoiceNotes);
+        Assert.True(following.IsCompletedSuccessfully);
+
+        // A reader that ends by being cancelled stops the follower quietly too.
+        System.Threading.Channels.Channel<CompanionTurnEvent> cancelledEvents = System.Threading.Channels.Channel.CreateUnbounded<CompanionTurnEvent>();
+        cancelledEvents.Writer.TryComplete(new OperationCanceledException());
+        Task followingCancelled = rig.Parts.ShowAnswersInPanelAsync(cancelledEvents.Reader);
+        StaTestThread.WaitFor(followingCancelled);
+        Assert.True(followingCancelled.IsCompletedSuccessfully);
+    });
+
+    [Fact]
+    public void HoldingTheShortcut_ListensAndFollowsTheMouse_AndReleasingAnswers() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WirePushToTalk();
+
+        rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0);
+        Assert.Equal(1, rig.Mouse.ActiveLeases);
+        Assert.Equal(CompanionVoiceState.Listening, rig.VoiceStates[^1]);
+        Assert.NotNull(rig.Parts.TypedScreenQuestionRunner!.TakeCaptureFromPress()); // The screen was captured at the press.
+
+        rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 1);
+        Assert.Equal(0, rig.Mouse.ActiveLeases);
+        Assert.NotEqual(CompanionVoiceState.Listening, rig.VoiceStates[^1]);
+        Assert.False(rig.Parts.IsHandsFreeCapTimerRunning);
+    });
+
+    [Fact]
+    public void AQuickTap_IsDroppedQuietly() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WirePushToTalk();
+
+        rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0);
+        rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 0.1);
+
+        Assert.Equal(0, rig.Mouse.ActiveLeases);
+        Assert.Equal(CompanionVoiceState.Idle, rig.VoiceStates[^1]);
+        Assert.DoesNotContain(rig.VoiceNotes, note => note.Contains("hands-free"));
+    });
+
+    [Fact]
+    public void ADoubleTap_ListensHandsFree_UntilTheNextTap() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WirePushToTalk();
+
+        rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0);
+        rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 0.1);
+        rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0.2);
+        rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 0.3);
+
+        Assert.Equal("Listening hands-free. Tap the shortcut again to send.", rig.VoiceNotes[^1]);
+        Assert.True(rig.Parts.IsHandsFreeCapTimerRunning);
+        Assert.Equal(TimeSpan.FromSeconds(0.2) + PushToTalkGestureRecognizer.HandsFreeMaximumDuration - TimeSpan.FromSeconds(0.3),
+            rig.Parts.HandsFreeCapTimerInterval);
+        Assert.Equal(CompanionVoiceState.Listening, rig.VoiceStates[^1]);
+
+        rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 5);
+        Assert.False(rig.Parts.IsHandsFreeCapTimerRunning);
+        Assert.Equal(0, rig.Mouse.ActiveLeases);
+        rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 5.1); // This release only ends the tap.
+        Assert.Equal(0, rig.Mouse.ActiveLeases);
+    });
+
+    [Fact]
+    public void HandsFreeListening_StopsByItselfAtTheCap() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WirePushToTalk();
+        rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0);
+        rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 0.1);
+        rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0.2);
+
+        // The UI thread was busy: by the time the release is handled, the cap has already passed.
+        rig.GestureTime = TimeSpan.FromSeconds(0.3);
+        rig.Parts.HandlePushToTalkShortcutTransition(PushToTalkShortcutTransition.Released);
+        rig.GestureTime = PushToTalkGestureRecognizer.HandsFreeMaximumDuration + TimeSpan.FromSeconds(1);
+        StaTestThread.DrainDispatcher();
+        Assert.Equal(TimeSpan.FromTicks(1), rig.Parts.HandsFreeCapTimerInterval);
+
+        PumpUntil(() => !rig.Parts.IsHandsFreeCapTimerRunning);
+        StaTestThread.DrainDispatcher();
+        Assert.Equal(0, rig.Mouse.ActiveLeases);
+        Assert.NotEqual(CompanionVoiceState.Listening, rig.VoiceStates[^1]);
+    });
+
+    [Fact]
+    public void TheDictationShortcut_OpensTheNotepad_DroppingThePushToTalkPress_AndPressedAgainTypesTheNoteIn() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WirePushToTalk();
+        rig.WireNotepad("Hello there.");
+
+        // ctrl+alt+space starts as a ctrl+alt press.
+        rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0);
+        Assert.Equal(1, rig.Mouse.ActiveLeases);
+        rig.Parts.HandleDictationShortcutTransition(PushToTalkShortcutTransition.Released);
+        StaTestThread.DrainDispatcher();
+        Assert.False(rig.Parts.DictationNotepadSession!.IsListening);
+
+        rig.Parts.HandleDictationShortcutTransition(PushToTalkShortcutTransition.Pressed);
+        PumpUntil(() => rig.Parts.DictationNotepadSession.IsListening);
+        Assert.Equal(0, rig.Mouse.ActiveLeases);
+        Assert.True(rig.NotepadView.IsOpen);
+
+        // While the notepad listens, the push-to-talk shortcut is part of its own shortcut, not a question.
+        rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 0.5);
+        rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 2);
+        Assert.Equal(0, rig.Mouse.ActiveLeases);
+
+        rig.Parts.HandleDictationShortcutTransition(PushToTalkShortcutTransition.Pressed);
+        PumpUntil(() => rig.InsertedNotes.Count == 1);
+        Assert.Equal("Hello there.", rig.InsertedNotes[0]);
+        Assert.False(rig.Parts.DictationNotepadSession.IsListening);
+    });
+
+    [Fact]
+    public void ATurnCanOpenTheNotepad_ButNotCloseIt() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WirePushToTalk();
+        rig.WireNotepad("Note.");
+
+        rig.Parts.StartDictationIfNotListening();
+        PumpUntil(() => rig.Parts.DictationNotepadSession!.IsListening);
+        rig.Parts.StartDictationIfNotListening();
+        StaTestThread.DrainDispatcher();
+
+        Assert.True(rig.Parts.DictationNotepadSession!.IsListening);
+        Assert.Empty(rig.InsertedNotes);
+    });
+
+    [Fact]
+    public void ANotepadThatFailsToStart_IsLogged_NotThrownOnTheDispatcher() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WireNotepad("Note.");
+        rig.Parts.HighlightGesture = new HighlightGesture(rig.Mouse, _ => { }, () => { }); // No push-to-talk dictation: starting fails.
+
+        rig.Parts.HandleDictationShortcutTransition(PushToTalkShortcutTransition.Pressed);
+        StaTestThread.DrainDispatcher();
+
+        Assert.False(rig.Parts.DictationNotepadSession!.IsListening);
+        Assert.False(rig.NotepadView.IsOpen);
+    });
+
+    [Fact]
+    public void Shutdown_WithNothingBuilt_DoesNothing() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new(withStore: false);
+        Assert.Null(Record.Exception(rig.Parts.Shutdown));
+    });
+
+    [Fact]
+    public void Shutdown_StopsEverythingAndClosesTheWindows_AndConfigChangesNoLongerReachThem() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WirePushToTalk();
+        rig.WireNotepad("Note.");
+        rig.WireHistory();
+        RecordingTranscriber transcriber = new();
+        RecordingSpeaker speaker = new();
+        rig.Parts.SpeechToTextTranscriber = transcriber;
+        rig.Parts.TextToSpeechSpeaker = speaker;
+        rig.Parts.DictationSpeechToText = new DictationSpeechToText(transcriber);
+        rig.Parts.PushToTalkKeyboardHook = new GlobalPushToTalkKeyboardHook(PushToTalkShortcut.Default);
+        rig.Parts.GlobalMouseHook = new GlobalMouseHook();
+        rig.Parts.GuidedWalkthrough = new GuidedWalkthrough(rig.Mouse, new ScreenSettleWaiter(), new GuidedWalkthroughHost
+        {
+            DrawTarget = _ => { }, RemoveTarget = () => { }, ClearDrawing = () => { }, HasDrawing = () => false,
+            InterruptTurn = () => { }, StartFollowUp = _ => Task.CompletedTask, IsTalkKeyHeld = () => false
+        });
+        rig.Parts.AgentJobManager = new AgentJobManager(() => new AgentSettings(), () => new ClaudeCodeCliBackendSettings(),
+            () => new CodexCliBackendSettings(), _ => { });
+        rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "quill-0.8b"));
+        Window companionPanel = new() { Width = 10, Height = 10, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None };
+        companionPanel.Show();
+        bool isCompanionPanelClosed = false;
+        companionPanel.Closed += (_, _) => isCompanionPanelClosed = true;
+        rig.Parts.CompanionPanelWindow = companionPanel;
+        rig.Store.ConfigurationChanged += rig.Parts.ApplyShowClickySetting;
+        rig.Store.ConfigurationChanged += rig.Parts.ApplyStartWithWindowsSetting;
+        rig.Store.ConfigurationChanged += rig.Parts.ApplyPushToTalkShortcutSetting;
+        rig.Store.ConfigurationChanged += rig.Parts.ApplyDictationSettings;
+        rig.Store.ConfigurationChanged += rig.Parts.ApplyVoiceSettings;
+        rig.Store.ConfigurationChanged += rig.Parts.ApplyHistorySettings;
+
+        rig.Parts.Shutdown();
+        rig.Store.UpdateAndSave(configuration =>
+        {
+            configuration.StartWithWindows = true;
+            configuration.Dictation.PolishModel = "gemma-3-4b";
+        });
+
+        Assert.Empty(rig.RegistryWrites);
+        Assert.Single(rig.CreatedCorrectors);
+        Assert.Empty(transcriber.PreparedWith);
+        Assert.True(rig.CreatedCorrectors[0].IsDisposed);
+        Assert.True(transcriber.IsDisposed);
+        Assert.True(speaker.IsDisposed);
+        Assert.True(isCompanionPanelClosed);
+        Assert.False(rig.Parts.HistoryPeekWindow!.IsVisible);
+        Assert.False(rig.Parts.GlobalMouseHook.IsInstalled);
+    });
+
+    /// <summary>Pumps the dispatcher until the condition holds (timers and async continuations run meanwhile), failing after 5 s.</summary>
+    private static void PumpUntil(Func<bool> condition)
+    {
+        DispatcherFrame frame = new();
+        DispatcherTimer poll = new(TimeSpan.FromMilliseconds(5), DispatcherPriority.Background,
+            (_, _) => { if (condition()) frame.Continue = false; }, Dispatcher.CurrentDispatcher);
+        DispatcherTimer giveUp = new(TimeSpan.FromSeconds(5), DispatcherPriority.Background,
+            (_, _) => frame.Continue = false, Dispatcher.CurrentDispatcher);
+        if (!condition()) Dispatcher.PushFrame(frame);
+        poll.Stop();
+        giveUp.Stop();
+        Assert.True(condition());
+    }
+
+    private sealed class PartsRig : IDisposable
+    {
+        private readonly string folder = Path.Combine(Path.GetTempPath(), "clicky-shell-parts-" + Guid.NewGuid().ToString("N"));
+        private readonly List<IDisposable> disposables = [];
+        public readonly ClickyConfigurationStore Store;
+        public readonly ClickyAppParts Parts;
+        public readonly List<string> VoiceNotes = [];
+        public readonly List<CompanionVoiceState> VoiceStates = [CompanionVoiceState.Idle];
+        public readonly List<bool> RegistryWrites = [];
+        public readonly List<IReadOnlyList<DisplayMonitor>> SavedScreenshotMonitors = [];
+        public readonly List<RecordingCorrector> CreatedCorrectors = [];
+        public readonly List<(string Headline, string Body)> ResultCards = [];
+        public readonly List<string> ErrorMessages = [];
+        public readonly List<string> InsertedNotes = [];
+        public readonly FakeMouseEventSource Mouse = new();
+        public readonly NotepadView NotepadView = new();
+        public bool IsRegistered;
+        public Exception? RegistryReadFailure;
+        public Exception? RegistryWriteFailure;
+        public bool ConfirmAnswer = true;
+        public int ConfirmCount;
+        public Func<IReadOnlyList<DisplayMonitor>, Task> SaveScreenshots = _ => Task.CompletedTask;
+        public TimeSpan GestureTime;
+
+        public PartsRig(bool withStore = true)
+        {
+            Directory.CreateDirectory(folder);
+            Store = ClickyConfigurationStore.LoadOrCreate(Path.Combine(folder, ClickyConfigurationStore.ConfigurationFileName));
+            Parts = new ClickyAppParts(Dispatcher.CurrentDispatcher)
+            {
+                ShowVoiceNote = VoiceNotes.Add,
+                IsStartWithWindowsRegistered = () => RegistryReadFailure is { } readFailure ? throw readFailure : IsRegistered,
+                SetStartWithWindowsRegistered = isEnabled =>
+                {
+                    if (RegistryWriteFailure is { } writeFailure) throw writeFailure;
+                    RegistryWrites.Add(isEnabled);
+                    IsRegistered = isEnabled;
+                },
+                ConfirmClearConversationHistory = () => { ConfirmCount++; return ConfirmAnswer; },
+                ShowErrorMessage = ErrorMessages.Add,
+                SaveDebugScreenshotsAsync = monitors => { SavedScreenshotMonitors.Add(monitors); return SaveScreenshots(monitors); },
+                CreateDictationCorrector = polishModel =>
+                {
+                    RecordingCorrector corrector = new(polishModel);
+                    CreatedCorrectors.Add(corrector);
+                    return corrector;
+                },
+                ShowResultCard = (headline, body) => ResultCards.Add((headline, body)),
+                GetGestureTime = () => GestureTime,
+                ClickyConfigurationStore = withStore ? Store : null
+            };
+        }
+
+        public DisplayMonitorCatalog CreateCatalog()
+        {
+            DisplayMonitorCatalog catalog = new(() =>
+                [new DisplayMonitor("DISPLAY1", new PixelRect(0, 0, 64, 64), new PixelRect(0, 0, 64, 64), 96, 96, true)]);
+            disposables.Add(catalog);
+            return catalog;
+        }
+
+        public MicrophoneRecorder CreateMicrophoneRecorder()
+        {
+            MicrophoneRecorder microphoneRecorder = new(() => new FakeWaveIn(), () => 1);
+            disposables.Add(microphoneRecorder);
+            return microphoneRecorder;
+        }
+
+        public void WireOverlay()
+        {
+            if (Parts.CursorOverlayManager is not null) return;
+            Parts.DisplayMonitorCatalog = CreateCatalog();
+            Parts.CursorOverlayManager = new CursorOverlayManager(Parts.DisplayMonitorCatalog, isCursorAlwaysVisible: false);
+            disposables.Add(Parts.CursorOverlayManager);
+            Parts.CursorOverlayManager.CompanionStatusChanged += (_, voiceState) =>
+            {
+                if (voiceState != VoiceStates[^1]) VoiceStates.Add(voiceState);
+            };
+        }
+
+        /// <summary>The push-to-talk path as OnStartup builds it, with a silent fake microphone and speech model.</summary>
+        public void WirePushToTalk()
+        {
+            WireOverlay();
+            Parts.MicrophoneRecorder = CreateMicrophoneRecorder();
+            ChatBackendRouter router = new(() => new JobBackendRouting { Answer = ChatBackendKind.ClaudeCodeCli, Fallback = null, Complex = null },
+                [new SilentBackend()]);
+            Parts.TypedScreenQuestionRunner = new TypedScreenQuestionRunner(Parts.CursorOverlayManager!, Parts.DisplayMonitorCatalog!, router,
+                new CompanionConversationHistory())
+            {
+                ShouldReadBrowserPage = () => false,
+                ShouldReadScreenText = () => false
+            };
+            Parts.PushToTalkDictation = new PushToTalkDictation(Parts.CursorOverlayManager!,
+                new FakeSpeechToTextTranscriber(_ => Task.FromResult("")), VoiceNotes.Add, Dispatcher.CurrentDispatcher, Parts.MicrophoneRecorder);
+            Parts.HighlightGesture = new HighlightGesture(Mouse, _ => { }, () => { });
+        }
+
+        public void WireNotepad(string finalTranscript)
+        {
+            FakeLiveTranscription liveTranscription = new(() => Task.FromResult(finalTranscript));
+            Parts.DictationNotepadSession = new DictationNotepadSession(Parts.MicrophoneRecorder ?? CreateMicrophoneRecorder(),
+                new FakeSpeechToTextTranscriber(_ => Task.FromResult("")) { BeginLive = () => liveTranscription },
+                Parts.PrepareDictationCorrector, _ => NotepadView, () => new IntPtr(42),
+                (_, text) => { InsertedNotes.Add(text); return Task.FromResult(TextInsertionResult.Inserted); }, () => "Press the shortcut to type it in.");
+        }
+
+        public void WireHistory()
+        {
+            SetThreadDpiAwarenessContext(new IntPtr(-4)); // The app is PerMonitorV2; match it, as the peek's own tests do.
+            Parts.ConversationLog = new ConversationLog(Path.Combine(folder, "history"));
+            Parts.HistoryPeekWindow = new HistoryPeekWindow(CreateCatalog(), Parts.ConversationLog, () => "ctrl+alt")
+            {
+                ReadCursor = () => null,
+                IsPointerBlocked = () => false,
+                Now = () => TimeSpan.Zero,
+                AreAnimationsOn = () => false,
+                CopyText = _ => true,
+                ReturnFocus = _ => { }
+            };
+            Parts.HistoryPeekWindow.Show();
+        }
+
+        /// <summary>The hook thread reports a key moving at this time; the UI thread then handles it.</summary>
+        public void Transition(PushToTalkShortcutTransition shortcutTransition, double atSeconds)
+        {
+            GestureTime = TimeSpan.FromSeconds(atSeconds);
+            Parts.HandlePushToTalkShortcutTransition(shortcutTransition);
+            StaTestThread.DrainDispatcher();
+        }
+
+        public void Dispose()
+        {
+            if (Parts.HistoryPeekWindow is { } peek && PresentationSource.FromVisual(peek) is not null) peek.Close();
+            Parts.HighlightGesture?.End();
+            foreach (IDisposable disposable in disposables) disposable.Dispose();
+            Store.Dispose();
+            try { Directory.Delete(folder, recursive: true); }
+            catch (IOException) { } // A history file still being written by a finished turn.
+        }
+
+        [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);
+    }
+
+    private sealed class SilentBackend : ICompanionChatBackend
+    {
+        public ChatBackendKind BackendKind => ChatBackendKind.ClaudeCodeCli;
+        public string DisplayName => "silent";
+
+        public Task<string> GetResponseTextAsync(CompanionChatRequest companionChatRequest, CancellationToken cancellationToken,
+            Action<string>? onTextDelta = null) => Task.FromResult("");
+    }
+
+    private sealed class FakeMouseEventSource : IMouseEventSource
+    {
+        public int ActiveLeases { get; private set; }
+        public event Action<LowLevelMouseEvent>? MouseEventObserved { add { } remove { } }
+
+        public IDisposable Acquire()
+        {
+            ActiveLeases++;
+            return new Lease(this);
+        }
+
+        private sealed class Lease(FakeMouseEventSource mouseEventSource) : IDisposable
+        {
+            private bool isReleased;
+
+            public void Dispose()
+            {
+                if (isReleased) return;
+                isReleased = true;
+                mouseEventSource.ActiveLeases--;
+            }
+        }
+    }
+
+    private sealed class NotepadView : IDictationNotepadView
+    {
+        public event Action? CancelRequested { add { } remove { } }
+        public bool IsOpen { get; private set; }
+        public void Open() => IsOpen = true;
+        public void ShowText(string settledText, string pendingText) { }
+        public void SetStatus(string status) { }
+        public void FadeOutAndClose() => IsOpen = false;
+    }
+
+    private sealed class RecordingTranscriber : ISpeechToTextTranscriber
+    {
+        public List<VoiceSettings> PreparedWith { get; } = [];
+        public bool IsDisposed { get; private set; }
+        public event Action<string>? StatusChanged { add { } remove { } }
+        public void Prepare(VoiceSettings voiceSettings) => PreparedWith.Add(voiceSettings);
+        public Task<string> TranscribeAsync(float[] samples, CancellationToken cancellationToken) => Task.FromResult("");
+        public void Dispose() => IsDisposed = true;
+    }
+
+    private sealed class RecordingSpeaker : ITextToSpeechSpeaker
+    {
+        public List<VoiceSettings> PreparedWith { get; } = [];
+        public List<string> Spoken { get; } = [];
+        public bool IsDisposed { get; private set; }
+        public event Action<string>? StatusChanged { add { } remove { } }
+        public event Action? SoundStarted { add { } remove { } }
+        public bool IsSpeaking => false;
+        public void Prepare(VoiceSettings voiceSettings) => PreparedWith.Add(voiceSettings);
+
+        public Task SpeakAsync(string text, CancellationToken cancellationToken)
+        {
+            Spoken.Add(text);
+            return Task.CompletedTask;
+        }
+
+        public Task SpeakLinesAsync(System.Threading.Channels.ChannelReader<SpokenLine> spokenLines, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public void StopSpeaking() { }
+        public void Dispose() => IsDisposed = true;
+    }
+
+    private sealed class RecordingCorrector(string name) : IDictationCorrector
+    {
+        public event Action<string>? StatusChanged;
+        public bool IsReady => true;
+        public string Name => name;
+        public int PrepareCount { get; private set; }
+        public bool IsDisposed { get; private set; }
+        public void Prepare() => PrepareCount++;
+        public Task<string> CorrectAsync(string phrase, CancellationToken cancellationToken) => Task.FromResult(phrase);
+        public void RaiseStatus(string status) => StatusChanged?.Invoke(status);
+        public void Dispose() => IsDisposed = true;
+    }
+}

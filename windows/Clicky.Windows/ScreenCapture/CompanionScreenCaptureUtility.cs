@@ -27,7 +27,8 @@ internal static class CompanionScreenCaptureUtility
         IReadOnlyList<DisplayMonitor> orderedMonitors =
             CompanionScreenCaptureLayout.OrderCursorScreenFirst(monitors, cursorPhysicalPosition.X, cursorPhysicalPosition.Y);
 
-        WindowsGraphicsMonitorCapture? windowsGraphicsMonitorCapture = await GetWindowsGraphicsMonitorCaptureAsync();
+        WindowsGraphicsMonitorCapture? windowsGraphicsMonitorCapture =
+            await GetWindowsGraphicsMonitorCaptureAsync(WindowsGraphicsMonitorCapture.CanHideCaptureBorderAsync);
         CompanionScreenCapture?[] capturedScreens = await Task.WhenAll(orderedMonitors.Select((monitor, screenIndex) =>
             Task.Run(() => TryCaptureOneScreenAsync(windowsGraphicsMonitorCapture, monitor, screenIndex,
                 orderedMonitors.Count, monitor.Contains(cursorPhysicalPosition.X, cursorPhysicalPosition.Y), cancellationToken),
@@ -43,21 +44,27 @@ internal static class CompanionScreenCaptureUtility
     private static WindowsGraphicsMonitorCapture? sharedWindowsGraphicsMonitorCapture;
     private static readonly object sharedWindowsGraphicsMonitorCaptureLock = new();
 
-    private static async Task<WindowsGraphicsMonitorCapture?> GetWindowsGraphicsMonitorCaptureAsync()
+    internal static async Task<WindowsGraphicsMonitorCapture?> GetWindowsGraphicsMonitorCaptureAsync(Func<Task<bool>> canHideCaptureBorderAsync)
     {
-        if (!await WindowsGraphicsMonitorCapture.CanHideCaptureBorderAsync()) return null; // GDI never draws the border.
+        if (!await canHideCaptureBorderAsync()) return null; // GDI never draws the border.
         lock (sharedWindowsGraphicsMonitorCaptureLock)
         {
-            try
-            {
-                return sharedWindowsGraphicsMonitorCapture ??=
-                    WindowsGraphicsMonitorCapture.IsSupportedOnThisMachine ? new WindowsGraphicsMonitorCapture() : null;
-            }
-            catch (Exception exception)
-            {
-                Trace.TraceWarning($"Windows Graphics Capture is unavailable, using GDI for every monitor: {exception.Message}");
-                return null;
-            }
+            return sharedWindowsGraphicsMonitorCapture ??= CreateWindowsGraphicsMonitorCapture(
+                () => WindowsGraphicsMonitorCapture.IsSupportedOnThisMachine, () => new WindowsGraphicsMonitorCapture());
+        }
+    }
+
+    internal static WindowsGraphicsMonitorCapture? CreateWindowsGraphicsMonitorCapture(
+        Func<bool> isSupportedOnThisMachine, Func<WindowsGraphicsMonitorCapture> createCapture)
+    {
+        try
+        {
+            return isSupportedOnThisMachine() ? createCapture() : null;
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceWarning($"Windows Graphics Capture is unavailable, using GDI for every monitor: {exception.Message}");
+            return null;
         }
     }
 
@@ -73,7 +80,7 @@ internal static class CompanionScreenCaptureUtility
         }
     }
 
-    private static async Task<CompanionScreenCapture?> TryCaptureOneScreenAsync(
+    internal static async Task<CompanionScreenCapture?> TryCaptureOneScreenAsync(
         WindowsGraphicsMonitorCapture? windowsGraphicsMonitorCapture, DisplayMonitor monitor, int screenIndex,
         int screenCount, bool isCursorScreen, CancellationToken cancellationToken)
     {

@@ -11,15 +11,18 @@ namespace Clicky.Windows.AI;
 /// </summary>
 internal sealed class CliChatProcess : IDisposable
 {
+    private static readonly Action<Process> KillWholeTree = process => process.Kill(entireProcessTree: true);
     private readonly Process process;
+    private readonly Action<Process> killProcessTree;
     private readonly CancellationTokenSource readerCancellation = new();
     private readonly Task<string> standardOutput;
     private readonly Task<string> standardError;
     private volatile Action<string>? onStandardOutputLine;
     private int isSent;
 
-    private CliChatProcess(ProcessStartInfo startInfo, bool readsOutputByLine)
+    private CliChatProcess(ProcessStartInfo startInfo, bool readsOutputByLine, Action<Process>? killProcessTree = null)
     {
+        this.killProcessTree = killProcessTree ?? KillWholeTree;
         startInfo.FileName = ResolveExecutablePath(startInfo.FileName, Environment.GetEnvironmentVariable("PATH"));
         process = new Process { StartInfo = startInfo };
         process.Start();
@@ -34,6 +37,10 @@ internal sealed class CliChatProcess : IDisposable
     /// to <see cref="SendAsync"/> sees every line after the request.
     /// </summary>
     public static CliChatProcess Start(ProcessStartInfo startInfo) => new(startInfo, readsOutputByLine: true);
+
+    /// <summary>The same with the kill supplied, so a test can make stopping the process fail.</summary>
+    internal static CliChatProcess Start(ProcessStartInfo startInfo, Action<Process> killProcessTree) =>
+        new(startInfo, readsOutputByLine: true, killProcessTree);
 
     public bool HasExited => process.HasExited;
 
@@ -66,7 +73,7 @@ internal sealed class CliChatProcess : IDisposable
         // Killing also unblocks a full stdin pipe when the child stops reading; cancelling a pipe write alone may not.
         using CancellationTokenRegistration cancellationRegistration = processCancellationToken.Register(() =>
         {
-            try { KillIfRunning(process); }
+            try { KillIfRunning(process, killProcessTree); }
             catch (Exception exception) when (exception is Win32Exception or AggregateException)
             {
                 Trace.TraceWarning($"Could not stop chat process: {exception.Message}");
@@ -108,7 +115,7 @@ internal sealed class CliChatProcess : IDisposable
     /// <summary>Kills the process (if running), waits for it, and observes the readers so nothing is left unobserved.</summary>
     private async Task StopAsync()
     {
-        try { KillIfRunning(process); }
+        try { KillIfRunning(process, killProcessTree); }
         catch (Exception exception) when (exception is Win32Exception or AggregateException)
         {
             Trace.TraceWarning($"Could not stop chat process: {exception.Message}");
@@ -129,7 +136,8 @@ internal sealed class CliChatProcess : IDisposable
         }
         catch (AggregateException exception)
         {
-            Trace.TraceWarning($"Could not stop chat process cleanly: {exception.InnerException?.Message}");
+            // Wait always wraps the failure, so there is exactly one inner exception.
+            Trace.TraceWarning($"Could not stop chat process cleanly: {exception.InnerExceptions[0].Message}");
         }
         process.Dispose();
         readerCancellation.Dispose();
@@ -166,11 +174,11 @@ internal sealed class CliChatProcess : IDisposable
         return fileName;
     }
 
-    private static void KillIfRunning(Process process)
+    private static void KillIfRunning(Process process, Action<Process> killProcessTree)
     {
         try
         {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            if (!process.HasExited) killProcessTree(process);
         }
         catch (InvalidOperationException) when (process.HasExited) { }
     }

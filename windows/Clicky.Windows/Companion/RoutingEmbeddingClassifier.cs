@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -18,24 +19,27 @@ internal static class RoutingEmbeddingClassifier
     private const string ModelRevisionUrl = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/751bff37182d3f1213fa05d7196b954e230abad9/";
 
     // shortcut: a failed download or load isn't retried until Clicky restarts; the word count routes meanwhile.
-    private static readonly Lazy<Task<QuestionEmbeddingClassifier?>> Loading = new(() => Task.Run(LoadAsync));
+    private static Lazy<Task<QuestionEmbeddingClassifier?>>? loading;
 
     /// <summary>The classifier once it has loaded, else null; the first call starts the download and load in the background.</summary>
-    public static QuestionEmbeddingClassifier? GetOrStartLoading() =>
-        Loading.Value.IsCompletedSuccessfully ? Loading.Value.Result : null;
+    [ExcludeFromCodeCoverage(Justification = "Starts the real MiniLM download and load; CompletedClassifierOrNull and LoadAsync hold the logic.")]
+    public static QuestionEmbeddingClassifier? GetOrStartLoading() => CompletedClassifierOrNull(
+        // Racing first calls may each make a Lazy, but only the one kept is ever started.
+        LazyInitializer.EnsureInitialized(ref loading, [ExcludeFromCodeCoverage] () => new([ExcludeFromCodeCoverage] () => Task.Run([ExcludeFromCodeCoverage] () => LoadAsync(DownloadAndLoadMiniLmAsync)))).Value);
 
-    private static async Task<QuestionEmbeddingClassifier?> LoadAsync()
+    internal static QuestionEmbeddingClassifier? CompletedClassifierOrNull(Task<QuestionEmbeddingClassifier?> loading) =>
+        loading.IsCompletedSuccessfully ? loading.Result : null;
+
+    /// <summary>Tests pass a fake embedder; the app passes one that downloads and loads MiniLM.</summary>
+    internal static async Task<QuestionEmbeddingClassifier?> LoadAsync(Func<Task<Func<string, float[]>>> downloadAndLoadEmbedder)
     {
         try
         {
             Stopwatch stopwatch = Stopwatch.StartNew();
-            string modelFile = await EnsureDownloadedAsync("onnx/model_quantized.onnx", MiniLmSentenceEmbedder.ModelFileName,
-                "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1");
-            string vocabFile = await EnsureDownloadedAsync("vocab.txt", MiniLmSentenceEmbedder.VocabFileName,
-                "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3");
-            MiniLmSentenceEmbedder embedder = MiniLmSentenceEmbedder.Load(modelFile, vocabFile); // Kept for the app's lifetime.
-            List<(string Question, bool IsComplex)> examples = ReadExamples();
-            QuestionEmbeddingClassifier classifier = new(embedder.Embed, examples);
+            Func<string, float[]> embed = await downloadAndLoadEmbedder();
+            List<(string Question, bool IsComplex)> examples = ReadExamples(
+                typeof(RoutingEmbeddingClassifier).Assembly.GetManifestResourceStream("Clicky.Routing.questions.jsonl"));
+            QuestionEmbeddingClassifier classifier = new(embed, examples);
             Console.WriteLine($"Routing classifier ready: {examples.Count} examples, {stopwatch.ElapsedMilliseconds} ms");
             return classifier;
         }
@@ -46,12 +50,25 @@ internal static class RoutingEmbeddingClassifier
         }
     }
 
-    private static async Task<string> EnsureDownloadedAsync(string remotePath, string fileName, string sha256)
+    [ExcludeFromCodeCoverage(Justification = "Downloads (on first use) and loads the real 23 MB MiniLM model; tests pass LoadAsync a fake embedder.")]
+    private static async Task<Func<string, float[]>> DownloadAndLoadMiniLmAsync()
     {
-        string filePath = Path.Combine(ModelFileDownload.ModelsFolderPath, fileName);
+        static Task DownloadAsync(string url, string filePath, string description) => ModelFileDownload.DownloadAsync(url, filePath,
+            description, _ => { }, ModelFileDownload.SharedModelDownloadHttpClient, CancellationToken.None);
+        string modelFile = await EnsureDownloadedAsync(ModelFileDownload.ModelsFolderPath, "onnx/model_quantized.onnx",
+            MiniLmSentenceEmbedder.ModelFileName, "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1", DownloadAsync);
+        string vocabFile = await EnsureDownloadedAsync(ModelFileDownload.ModelsFolderPath, "vocab.txt", MiniLmSentenceEmbedder.VocabFileName,
+            "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3", DownloadAsync);
+        return MiniLmSentenceEmbedder.Load(modelFile, vocabFile).Embed; // Kept for the app's lifetime.
+    }
+
+    /// <summary>The file in <paramref name="modelsFolderPath"/>, downloaded first when missing; one that fails its hash is deleted.</summary>
+    internal static async Task<string> EnsureDownloadedAsync(string modelsFolderPath, string remotePath, string fileName, string sha256,
+        Func<string, string, string, Task> downloadAsync)
+    {
+        string filePath = Path.Combine(modelsFolderPath, fileName);
         if (!File.Exists(filePath))
-            await ModelFileDownload.DownloadAsync(ModelRevisionUrl + remotePath, filePath, $"the routing model file {fileName}",
-                _ => { }, ModelFileDownload.SharedModelDownloadHttpClient, CancellationToken.None);
+            await downloadAsync(ModelRevisionUrl + remotePath, filePath, $"the routing model file {fileName}");
         await using FileStream file = File.OpenRead(filePath);
         string actualSha256 = Convert.ToHexString(await SHA256.HashDataAsync(file)).ToLowerInvariant();
         if (actualSha256 == sha256) return filePath;
@@ -60,10 +77,10 @@ internal static class RoutingEmbeddingClassifier
         throw new InvalidDataException($"{fileName} doesn't match its expected hash.");
     }
 
-    private static List<(string Question, bool IsComplex)> ReadExamples()
+    /// <summary>The "tune" questions of the routing bench's questions.jsonl, embedded in the build.</summary>
+    internal static List<(string Question, bool IsComplex)> ReadExamples(Stream? questionsResource)
     {
-        using Stream stream = typeof(RoutingEmbeddingClassifier).Assembly.GetManifestResourceStream("Clicky.Routing.questions.jsonl")
-            ?? throw new InvalidOperationException("The routing questions resource is missing from the build.");
+        using Stream stream = questionsResource ?? throw new InvalidOperationException("The routing questions resource is missing from the build.");
         using StreamReader reader = new(stream);
         List<(string Question, bool IsComplex)> examples = [];
         while (reader.ReadLine() is { } line)

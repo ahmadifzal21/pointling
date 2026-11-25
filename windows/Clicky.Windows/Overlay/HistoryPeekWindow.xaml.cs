@@ -69,7 +69,7 @@ internal sealed partial class HistoryPeekWindow : Window
         this.conversationLog = conversationLog;
         this.getPushToTalkShortcut = getPushToTalkShortcut;
         foregroundChanged = (_, _, window, _, _, _, _) => RememberForeground(window);
-        IsPointerBlocked = () => IsMouseButtonDown() || IsFullscreenAppInFront();
+        IsPointerBlocked = () => IsMouseButtonPressed() || IsFullscreenAppInFront();
         Now = () => clock.Elapsed;
         InitializeComponent();
         pointerTimer.Tick += (_, _) => FollowPointer();
@@ -86,6 +86,9 @@ internal sealed partial class HistoryPeekWindow : Window
 
     /// <summary>A mouse button is held (a window drag: Snap Layouts live up here) or a fullscreen app is in front. Swapped in tests.</summary>
     internal Func<bool> IsPointerBlocked { get; set; }
+
+    /// <summary>The default <see cref="IsPointerBlocked"/>'s mouse-button check. Swapped in tests.</summary>
+    internal Func<bool> IsMouseButtonPressed { get; set; } = IsMouseButtonDown;
 
     internal Func<TimeSpan> Now { get; set; }
 
@@ -587,9 +590,14 @@ internal sealed partial class HistoryPeekWindow : Window
         SetWindowLong(windowHandle, GWL_EXSTYLE, isClickThrough ? exStyle | WS_EX_TRANSPARENT : exStyle & ~WS_EX_TRANSPARENT);
     }
 
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "GetCursorPos fails only without an interactive desktop (locked or secure desktop), which a test process can't have.")]
     private static (int X, int Y)? ReadSystemCursor() => GetCursorPos(out NativePoint point) ? (point.X, point.Y) : null;
 
-    internal static bool IsMouseButtonDown() => (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 || (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+    internal static bool IsMouseButtonDown() => AreMouseButtonsDown(GetAsyncKeyState);
+
+    /// <summary>The left or right button is held, read through <paramref name="readKeyState"/> (GetAsyncKeyState).</summary>
+    internal static bool AreMouseButtonsDown(Func<int, short> readKeyState) =>
+        (readKeyState(VK_LBUTTON) & 0x8000) != 0 || (readKeyState(VK_RBUTTON) & 0x8000) != 0;
 
     /// <summary>
     /// A fullscreen game, video or presentation is in front: Windows says so (Direct3D fullscreen, presentation mode), or the
@@ -597,8 +605,12 @@ internal sealed partial class HistoryPeekWindow : Window
     /// (seen 2026-11-20), which would have kept the peek from ever opening.
     /// </summary>
     internal bool IsFullscreenAppInFront() =>
-        SHQueryUserNotificationState(out int state) == 0 && state is QUNS_RUNNING_D3D_FULL_SCREEN or QUNS_PRESENTATION_MODE
-        || IsFullscreenWindow(GetForegroundWindow());
+        IsFullscreenAppInFront(SHQueryUserNotificationState(out int state), state, GetForegroundWindow);
+
+    /// <summary><see cref="IsFullscreenAppInFront()"/> given what SHQueryUserNotificationState returned and said.</summary>
+    internal bool IsFullscreenAppInFront(int queryResult, int notificationState, Func<IntPtr> readForegroundWindow) =>
+        queryResult == 0 && notificationState is QUNS_RUNNING_D3D_FULL_SCREEN or QUNS_PRESENTATION_MODE
+        || IsFullscreenWindow(readForegroundWindow());
 
     /// <summary>The window covers a whole monitor without being merely maximized, and isn't the desktop or the peek itself.</summary>
     internal bool IsFullscreenWindow(IntPtr window)

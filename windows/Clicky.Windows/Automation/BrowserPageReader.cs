@@ -20,14 +20,18 @@ internal static class BrowserPageReader
     public static bool IsBrowser(ForegroundAppInfo? frontApp) => frontApp is not null && BrowserProcessNames.Contains(frontApp.ProcessName);
 
     /// <summary>The [page] context line for the browser in front, or null.</summary>
-    public static async Task<string?> ReadContextLineAsync(ForegroundAppInfo? frontApp)
+    public static Task<string?> ReadContextLineAsync(ForegroundAppInfo? frontApp) => ReadContextLineAsync(frontApp, GetForegroundWindow, Read, Budget);
+
+    /// <summary>Tests pass their own window, reader and budget.</summary>
+    internal static async Task<string?> ReadContextLineAsync(ForegroundAppInfo? frontApp, Func<IntPtr> foregroundWindow,
+        Func<IntPtr, string, string?> read, TimeSpan budget)
     {
         if (!IsBrowser(frontApp)) return null;
-        IntPtr windowHandle = GetForegroundWindow();
+        IntPtr windowHandle = foregroundWindow();
         TaskCompletionSource<string?> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Thread reader = new(() =>
         {
-            try { result.TrySetResult(Read(windowHandle, frontApp!.WindowTitle)); }
+            try { result.TrySetResult(read(windowHandle, frontApp!.WindowTitle)); }
             catch (Exception exception)
             {
                 Trace.WriteLine($"Browser page not read: {exception.Message}");
@@ -37,7 +41,7 @@ internal static class BrowserPageReader
         reader.SetApartmentState(ApartmentState.MTA);
         Stopwatch stopwatch = Stopwatch.StartNew();
         reader.Start();
-        if (await Task.WhenAny(result.Task, Task.Delay(Budget)) != result.Task)
+        if (await Task.WhenAny(result.Task, Task.Delay(budget)) != result.Task)
         {
             Trace.WriteLine("Browser page read took longer than 400 ms; skipped.");
             return null;
@@ -47,7 +51,7 @@ internal static class BrowserPageReader
         return line;
     }
 
-    private static string? Read(IntPtr windowHandle, string windowTitle)
+    internal static string? Read(IntPtr windowHandle, string windowTitle)
     {
         if (windowHandle == IntPtr.Zero) return null;
         AutomationElement window = AutomationElement.FromHandle(windowHandle);

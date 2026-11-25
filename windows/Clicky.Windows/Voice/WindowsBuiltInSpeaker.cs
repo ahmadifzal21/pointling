@@ -10,9 +10,14 @@ namespace Clicky.Windows.Voice;
 /// Windows' own offline voice (WinRT SpeechSynthesizer, the voice set in Settings &gt; Speech), played through NAudio.
 /// Only the fallback for when Kokoro isn't downloaded yet or fails: it sounds flatter, but it's always there.
 /// </summary>
-internal sealed class WindowsBuiltInSpeaker : ITextToSpeechSpeaker
+/// <remarks>Takes the synthesis and the sound output so tests run without speakers.</remarks>
+internal sealed class WindowsBuiltInSpeaker(Func<string, Task<WaveStream>> synthesizeAsync, Func<IWavePlayer> createWavePlayer) : ITextToSpeechSpeaker
 {
-    private WaveOutEvent? currentWaveOut;
+    public WindowsBuiltInSpeaker() : this(SynthesizeAsync, () => new WaveOutEvent())
+    {
+    }
+
+    private IWavePlayer? currentWaveOut;
 
     /// <summary>Bumped by every Speak/Stop, so a stop that lands while text is still being synthesized cancels it.</summary>
     private int speechGeneration;
@@ -47,6 +52,17 @@ internal sealed class WindowsBuiltInSpeaker : ITextToSpeechSpeaker
         }
     }
 
+    /// <summary>The text as WAV audio, in the voice set in Windows' speech settings (synthesized silently, not played).</summary>
+    internal static async Task<WaveStream> SynthesizeAsync(string text)
+    {
+        using SpeechSynthesizer speechSynthesizer = new();
+        using SpeechSynthesisStream synthesizedSpeechStream = await speechSynthesizer.SynthesizeTextToStreamAsync(text);
+        MemoryStream synthesizedWave = new();
+        await synthesizedSpeechStream.AsStreamForRead().CopyToAsync(synthesizedWave);
+        synthesizedWave.Position = 0;
+        return new WaveFileReader(synthesizedWave);
+    }
+
     private async Task SpeakLineAsync(SpokenLine spokenLine, int thisSpeechGeneration, CancellationToken cancellationToken)
     {
         string text = spokenLine.Text;
@@ -56,15 +72,13 @@ internal sealed class WindowsBuiltInSpeaker : ITextToSpeechSpeaker
             return;
         }
 
-        using SpeechSynthesizer speechSynthesizer = new();
-        using SpeechSynthesisStream synthesizedSpeechStream = await speechSynthesizer.SynthesizeTextToStreamAsync(text);
+        using WaveStream synthesizedWaveReader = await synthesizeAsync(text);
         if (thisSpeechGeneration != speechGeneration || cancellationToken.IsCancellationRequested)
         {
             return;
         }
 
-        using WaveFileReader synthesizedWaveReader = new(synthesizedSpeechStream.AsStreamForRead());
-        using WaveOutEvent waveOut = new();
+        using IWavePlayer waveOut = createWavePlayer();
         TaskCompletionSource playbackStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
         waveOut.PlaybackStopped += (_, _) => playbackStopped.TrySetResult();
         waveOut.Init(synthesizedWaveReader);

@@ -23,12 +23,17 @@ internal static class UiaControlSnapper
     ];
 
     /// <summary>The control's bounds (physical pixels) to use instead of <paramref name="modelBox"/>, or null to keep the box.</summary>
-    public static async Task<Rect?> SnapAsync(Rect modelBox, Rect monitorBounds)
+    public static Task<Rect?> SnapAsync(Rect modelBox, Rect monitorBounds) =>
+        SnapAsync(modelBox, monitorBounds, AutomationElement.FromPoint, Environment.ProcessId, Budget);
+
+    /// <summary>Tests pass the element under the point, which process counts as Clicky's own, and the budget.</summary>
+    internal static async Task<Rect?> SnapAsync(Rect modelBox, Rect monitorBounds, Func<Point, AutomationElement?> elementAtPoint,
+        int ownProcessId, TimeSpan budget)
     {
         TaskCompletionSource<Rect?> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Thread automationThread = new(() =>
         {
-            try { result.TrySetResult(FindControl(modelBox, monitorBounds)); }
+            try { result.TrySetResult(FindControl(modelBox, monitorBounds, elementAtPoint, ownProcessId)); }
             catch (Exception exception)
             {
                 Trace.WriteLine($"Target snap skipped: {exception.Message}");
@@ -38,7 +43,7 @@ internal static class UiaControlSnapper
         automationThread.SetApartmentState(ApartmentState.MTA);
         Stopwatch stopwatch = Stopwatch.StartNew();
         automationThread.Start();
-        Task finished = await Task.WhenAny(result.Task, Task.Delay(Budget));
+        Task finished = await Task.WhenAny(result.Task, Task.Delay(budget));
         if (finished != result.Task)
         {
             Trace.WriteLine("Target snap took longer than 300 ms; keeping the model's box.");
@@ -50,11 +55,10 @@ internal static class UiaControlSnapper
         return snapped;
     }
 
-    private static Rect? FindControl(Rect modelBox, Rect monitorBounds)
+    private static Rect? FindControl(Rect modelBox, Rect monitorBounds, Func<Point, AutomationElement?> elementAtPoint, int ownProcessId)
     {
         Point center = new(modelBox.X + modelBox.Width / 2, modelBox.Y + modelBox.Height / 2);
-        AutomationElement? element = AutomationElement.FromPoint(center);
-        int ownProcessId = Environment.ProcessId;
+        AutomationElement? element = elementAtPoint(center);
         for (int step = 0; element is not null && step <= MaximumParentSteps; step++)
         {
             AutomationElement.AutomationElementInformation current = element.Current;

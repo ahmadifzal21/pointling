@@ -145,7 +145,7 @@ public class ScreenQuestionAnswerTests
 
     /// <summary>A voice turn (it has a turn id, started at the "release") with the given backend and waiting-phrase delay.</summary>
     private static (FakeSpeaker Speaker, CompanionTurnEventLog Log) RunVoiceTurn(ICompanionChatBackend backend, TimeSpan? waitingPhraseDelay,
-        bool isVoice = true, TimeSpan? cancelAfter = null)
+        bool isVoice = true, TimeSpan? cancelAfter = null, Func<TimeSpan, CancellationToken, Task>? waitBeforeFiller = null)
     {
         FakeSpeaker speaker = new();
         CompanionTurnEventLog turnEventLog = new();
@@ -156,6 +156,7 @@ public class ScreenQuestionAnswerTests
             ChatBackendRouter router = new(() => new JobBackendRouting { Answer = ChatBackendKind.ClaudeCodeCli, Fallback = null }, [backend]);
             TypedScreenQuestionRunner runner = new(cursorOverlayManager, displayMonitorCatalog, router, new CompanionConversationHistory(),
                 textToSpeechSpeaker: speaker, turnEventLog: turnEventLog) { GetWaitingPhraseDelay = () => waitingPhraseDelay };
+            if (waitBeforeFiller is not null) runner.WaitBeforeFiller = waitBeforeFiller;
             using CancellationTokenSource cancellation = new();
             if (cancelAfter is { } delay) cancellation.CancelAfter(delay);
             int? turnId = isVoice ? turnEventLog.StartTurn("release") : null;
@@ -185,10 +186,14 @@ public class ScreenQuestionAnswerTests
     [Fact]
     public void AnAnswerAlreadyArriving_GetsNoWaitingPhrase()
     {
-        // The first piece streams as soon as the backend is asked (after the screen capture); the rest takes 1.5 s more. At
-        // the 1 s mark the answer is arriving, so a phrase would only delay it.
-        StreamingBackend arriving = new(["over ", "there. [POINT:none]"]) { AfterPiece = index => index == 0 ? Task.Delay(1500) : Task.CompletedTask };
-        (FakeSpeaker speaker, _) = RunVoiceTurn(arriving, TimeSpan.FromSeconds(1));
+        // The waiting phrase falls due once the first piece has arrived and before the rest does (not on the wall clock, which a
+        // slow screen capture under load pushed past the first piece). The answer is arriving, so a phrase would only delay it.
+        TaskCompletionSource firstPieceArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        StreamingBackend arriving = new(["over ", "there. [POINT:none]"])
+        {
+            AfterPiece = index => { if (index == 0) firstPieceArrived.TrySetResult(); return index == 0 ? Task.Delay(200) : Task.CompletedTask; }
+        };
+        (FakeSpeaker speaker, _) = RunVoiceTurn(arriving, TimeSpan.FromSeconds(1), waitBeforeFiller: (_, _) => firstPieceArrived.Task);
 
         Assert.Equal(["over there."], speaker.SpokenTexts);
     }

@@ -17,6 +17,12 @@ public sealed class CompanionPanelTextTests
     }
 
     [Fact]
+    public void StatusText_UnknownVoiceState_Throws()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => CompanionPanelText.GetStatusText(true, (CompanionVoiceState)99));
+    }
+
+    [Fact]
     public void StatusDot_InactiveReadyBusy()
     {
         Assert.Equal(CompanionStatusDotColor.Inactive, CompanionPanelText.GetStatusDotColor(false, CompanionVoiceState.Idle));
@@ -30,6 +36,9 @@ public sealed class CompanionPanelTextTests
     [InlineData("win+space", "Win + Space")]
     [InlineData("alt+k", "Alt + K")]
     [InlineData("", "(no shortcut set)")]
+    [InlineData("control+option+shift", "Ctrl + Alt + Shift")]
+    [InlineData("windows+meta+cmd+SPACE", "Win + Win + Win + Space")]
+    [InlineData("ctrx+altx+shifx+wix+spacx+controx+optiox+windowx+metx+cmx", "Ctrx + Altx + Shifx + Wix + Spacx + Controx + Optiox + Windowx + Metx + Cmx")]
     public void Shortcut_FormattedForDisplay(string configuredShortcut, string expectedDisplayText)
     {
         Assert.Equal(expectedDisplayText, CompanionPanelText.FormatShortcutForDisplay(configuredShortcut));
@@ -56,6 +65,7 @@ public sealed class CompanionPanelTextTests
 
     [Theory]
     [InlineData(Configuration.ChatBackendKind.ClaudeCodeCli, Configuration.ChatBackendKind.CodexCli, "Codex")]
+    [InlineData(Configuration.ChatBackendKind.CodexCli, Configuration.ChatBackendKind.ClaudeCodeCli, "Claude")]
     [InlineData(Configuration.ChatBackendKind.CodexCli, Configuration.ChatBackendKind.ApiEndpoint, "the API endpoint")]
     [InlineData(Configuration.ChatBackendKind.CodexCli, Configuration.ChatBackendKind.CodexCli, null)] // Same backend: no routing.
     [InlineData(Configuration.ChatBackendKind.ClaudeCodeCli, null, null)] // Routing off.

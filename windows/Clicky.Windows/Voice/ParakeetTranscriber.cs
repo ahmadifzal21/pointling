@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading.Channels;
 using Clicky.Windows.Configuration;
@@ -27,19 +28,42 @@ internal sealed class ParakeetTranscriber : ISpeechToTextTranscriber
     ];
 
     private readonly CancellationTokenSource disposalCancellation = new();
+    private readonly string modelFolderPath;
+    private readonly (string FileName, string Sha256)[] modelFiles;
+    private readonly HttpClient downloadHttpClient;
+    private readonly Func<string, ParakeetTdtModel> createModel;
     private volatile ParakeetTdtModel? model;
     private int isLoadStartedOrDone;
     private string currentStatus = "Dictation speech model (Parakeet) not loaded yet.";
 
     public event Action<string>? StatusChanged;
 
+    /// <summary>The latest load started by Prepare, so tests can wait for it to end.</summary>
+    internal Task LoadTask { get; private set; } = Task.CompletedTask;
+
     public bool IsReady => model is not null;
 
     public static string ModelFolderPath => Path.Combine(ModelFileDownload.ModelsFolderPath, FolderName);
 
+    public ParakeetTranscriber() : this(ModelFolderPath, ModelFiles, ModelFileDownload.SharedModelDownloadHttpClient, CreateModel)
+    {
+    }
+
+    /// <summary>Takes the folder, the pinned files, the download client and the model loader so tests can serve small files offline.</summary>
+    internal ParakeetTranscriber(string modelFolderPath, (string FileName, string Sha256)[] modelFiles, HttpClient downloadHttpClient,
+        Func<string, ParakeetTdtModel> createModel)
+    {
+        this.modelFolderPath = modelFolderPath;
+        this.modelFiles = modelFiles;
+        this.downloadHttpClient = downloadHttpClient;
+        this.createModel = createModel;
+    }
+
+    internal static ParakeetTdtModel CreateModel(string modelFolderPath) => new(modelFolderPath);
+
     public void Prepare(VoiceSettings voiceSettings)
     {
-        if (Interlocked.Exchange(ref isLoadStartedOrDone, 1) == 0) _ = Task.Run(() => LoadAsync(disposalCancellation.Token));
+        if (Interlocked.Exchange(ref isLoadStartedOrDone, 1) == 0) LoadTask = Task.Run(() => LoadAsync(disposalCancellation.Token));
     }
 
     public ILiveTranscription? BeginLiveTranscription() => model is { } loaded ? new ParakeetLiveTranscription(loaded) : null;
@@ -54,20 +78,20 @@ internal sealed class ParakeetTranscriber : ISpeechToTextTranscriber
     {
         try
         {
-            for (int index = 0; index < ModelFiles.Length; index++)
+            for (int index = 0; index < modelFiles.Length; index++)
             {
-                string filePath = Path.Combine(ModelFolderPath, ModelFiles[index].FileName);
+                string filePath = Path.Combine(modelFolderPath, modelFiles[index].FileName);
                 if (File.Exists(filePath)) continue;
                 int fileNumber = index + 1;
-                await ModelFileDownload.DownloadAsync($"https://huggingface.co/{Repository}/resolve/{Revision}/{ModelFiles[index].FileName}", filePath,
-                    "the dictation speech model (Parakeet)", percent => ReportStatus($"Downloading dictation speech model (Parakeet), file {fileNumber} of {ModelFiles.Length}: {percent}%"),
-                    ModelFileDownload.SharedModelDownloadHttpClient, cancellationToken);
+                await ModelFileDownload.DownloadAsync($"https://huggingface.co/{Repository}/resolve/{Revision}/{modelFiles[index].FileName}", filePath,
+                    "the dictation speech model (Parakeet)", percent => ReportStatus($"Downloading dictation speech model (Parakeet), file {fileNumber} of {modelFiles.Length}: {percent}%"),
+                    downloadHttpClient, cancellationToken);
             }
             ReportStatus("Loading dictation speech model (Parakeet)...");
             // Checked on every load: ONNX Runtime parses the files natively, so only the expected bytes go in.
-            foreach ((string fileName, string expectedSha256) in ModelFiles)
+            foreach ((string fileName, string expectedSha256) in modelFiles)
             {
-                string filePath = Path.Combine(ModelFolderPath, fileName);
+                string filePath = Path.Combine(modelFolderPath, fileName);
                 string actualSha256;
                 await using (FileStream file = File.OpenRead(filePath))
                     actualSha256 = Convert.ToHexString(await SHA256.HashDataAsync(file, cancellationToken)).ToLowerInvariant();
@@ -75,7 +99,7 @@ internal sealed class ParakeetTranscriber : ISpeechToTextTranscriber
                 File.Delete(filePath); // A wrong or corrupt file is downloaded again on the next attempt.
                 throw new InvalidDataException($"{fileName} doesn't match its expected hash.");
             }
-            ParakeetTdtModel loaded = new(ModelFolderPath);
+            ParakeetTdtModel loaded = createModel(modelFolderPath);
             loaded.Transcribe(new float[SpeechClip.SampleRateHertz]); // Pays first-run setup now.
             if (cancellationToken.IsCancellationRequested)
             {

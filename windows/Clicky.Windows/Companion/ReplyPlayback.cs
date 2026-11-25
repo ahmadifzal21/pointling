@@ -145,7 +145,7 @@ internal sealed class ReplyPlayback(
 
     private void StartLine(ProgramCall sayCall)
     {
-        string text = sayCall.Text(0) ?? "";
+        string text = sayCall.Text(0)!; // The reader only passes on a say with text.
         if (sayCall.ContinuesLine && currentLineStart is not null)
         {
             // Spoken as its own piece (speech starts sooner), but its marks join the line's first sentence.

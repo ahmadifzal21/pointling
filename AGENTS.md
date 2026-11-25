@@ -199,6 +199,7 @@ A C# / .NET 8 WPF port of the Mac app, published as a self-contained single-file
 | `windows/Clicky.Windows/ScreenCapture/CompanionScreenCaptureLayout.cs` | ~50 | Pure Mac screenshot sizing, cursor-first ordering and verbatim screen labels (also used by `PointingTestTour`) |
 | `windows/Clicky.Windows/ScreenCapture/CompanionScreenCapture.cs` | ~30 | Capture record: JPEG, label, captured monitor bounds, screenshot size, method and duration |
 | `windows/Clicky.Windows/ScreenCapture/DebugScreenshotWriter.cs` | ~45 | Tray "Save debug screenshots": JPEGs + `capture-log.txt` in `%TEMP%\Clicky\debug-screenshots\<time>`, opened in Explorer |
+| `windows/Clicky.Windows/ScreenCapture/ScreenTextReader.cs` | ~95 | SN-1: built-in Windows OCR on each turn's screenshots → one `[screen text]` context line (per screen, reading order, 4,000-character cap, 1.5 s budget, null when OCR is missing); config `readScreenText` |
 | `windows/Clicky.Windows/Companion/CompanionVoiceState.cs` | ~20 | Idle / Listening / Processing / Responding |
 | `windows/Clicky.Windows/Companion/CompanionSystemPrompts.cs` | ~75 | System prompts copied verbatim from `CompanionManager.swift` |
 | `windows/Clicky.Windows/Companion/PointTagParser.cs` | ~80 | Port of `parsePointingCoordinates`, with the same regex |
@@ -249,11 +250,14 @@ A C# / .NET 8 WPF port of the Mac app, published as a self-contained single-file
 cd windows
 dotnet build                                   # debug build
 dotnet test                                    # unit tests
+dotnet test Clicky.Windows.Tests -p:CollectCoverage=true -- xUnit.ParallelizeTestCollections=false   # coverage gate: fails below 100% line + branch
 dotnet run --project Clicky.Windows            # run (tray icon appears)
 dotnet publish Clicky.Windows -c Release -o publish   # → publish/Clicky.exe (single file) + publish/runtimes/ (Whisper natives) + publish/voices/ (Kokoro voices); ship all three
 ```
 
 `windows/nuget.config` pins restore to nuget.org, so builds don't depend on the user-level NuGet config.
+
+**Coverage requirement: 100% line and branch on the `Clicky` assembly.** The gate (coverlet.msbuild, set in `Clicky.Windows.Tests.csproj`) fails the coverage run below 100% and writes `Clicky.Windows.Tests/TestResults/coverage.cobertura.xml`; generated code under `obj/` isn't counted. New and changed code ships with tests that cover every line and branch. The coverage run is serial because the timing-based tests (walkthrough settle, history peek, CLI timeouts) flake under parallel, instrumented load, and coverlet reports nothing when a test fails. Baseline when the gate started (2026-11-24): 72.2% line, 69.1% branch, 814 tests; reached 100% the same day (1,478 tests). Code that only calls the real system (global hooks, clipboard, native model runtimes, the WPF composition root) carries `[ExcludeFromCodeCoverage(Justification = ...)]` on the smallest member, with its logic behind a tested seam; a lambda inside such a member needs the attribute too, or coverlet still counts its branches. Security issues and bugs found while writing the tests: `reports/Security issues found during the coverage pass.md`.
 
 ### C# Conventions
 

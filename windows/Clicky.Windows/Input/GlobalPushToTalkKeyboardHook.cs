@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
 namespace Clicky.Windows.Input;
@@ -38,6 +39,7 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
     private static readonly TimeSpan DefaultKeyboardHookReinstallInterval = TimeSpan.FromSeconds(10);
 
     private readonly TimeSpan keyboardHookReinstallInterval;
+    private readonly IKeyboardHookNativeMethods nativeMethods;
 
     public GlobalPushToTalkKeyboardHook(PushToTalkShortcut shortcut)
         : this(shortcut, DefaultKeyboardHookReinstallInterval)
@@ -46,9 +48,16 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
 
     /// <summary>Tests pass a short interval to exercise the reinstall without waiting.</summary>
     internal GlobalPushToTalkKeyboardHook(PushToTalkShortcut shortcut, TimeSpan keyboardHookReinstallInterval)
+        : this(shortcut, keyboardHookReinstallInterval, new Win32KeyboardHookNativeMethods())
+    {
+    }
+
+    /// <summary>Tests also pass fake hook calls, so no real system-wide hook is installed.</summary>
+    internal GlobalPushToTalkKeyboardHook(PushToTalkShortcut shortcut, TimeSpan keyboardHookReinstallInterval, IKeyboardHookNativeMethods nativeMethods)
     {
         shortcutStateMachine = new PushToTalkShortcutStateMachine(shortcut);
         this.keyboardHookReinstallInterval = keyboardHookReinstallInterval;
+        this.nativeMethods = nativeMethods;
     }
 
     /// <summary>How many times the periodic reinstall has replaced the hook (for tests).</summary>
@@ -94,7 +103,7 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
     {
         hookThreadId = GetCurrentThreadId();
         keyboardHookCallback = HandleLowLevelKeyboardEvent;
-        keyboardHookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, keyboardHookCallback, GetModuleHandle(null), 0);
+        keyboardHookHandle = nativeMethods.InstallKeyboardHook(keyboardHookCallback);
         // Forces this thread's message queue to exist before Start returns, so Dispose's WM_QUIT can't be lost.
         PeekMessage(out _, IntPtr.Zero, 0, 0, PM_NOREMOVE);
         hookInstallAttempted.Set();
@@ -105,12 +114,10 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
 
         // Out-of-context WinEvents are delivered through this thread's message loop.
         foregroundEventCallback = HandleForegroundChanged;
-        foregroundEventHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero,
-            foregroundEventCallback, 0, 0, WINEVENT_OUTOFCONTEXT);
+        foregroundEventHook = nativeMethods.InstallWinEventHook(EVENT_SYSTEM_FOREGROUND, foregroundEventCallback);
         // Ctrl+Alt+Del, Win+L and UAC switch to the secure desktop without a foreground change here,
         // and the key-ups happen there, so a desktop switch resets too.
-        desktopSwitchEventHook = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, IntPtr.Zero,
-            foregroundEventCallback, 0, 0, WINEVENT_OUTOFCONTEXT);
+        desktopSwitchEventHook = nativeMethods.InstallWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, foregroundEventCallback);
 
         // A thread timer (no window) posts WM_TIMER to this loop.
         UIntPtr reinstallTimerId = SetTimer(IntPtr.Zero, UIntPtr.Zero, (uint)keyboardHookReinstallInterval.TotalMilliseconds, IntPtr.Zero);
@@ -144,17 +151,17 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
 
         if (foregroundEventHook != IntPtr.Zero)
         {
-            UnhookWinEvent(foregroundEventHook);
+            nativeMethods.RemoveWinEventHook(foregroundEventHook);
             foregroundEventHook = IntPtr.Zero;
         }
 
         if (desktopSwitchEventHook != IntPtr.Zero)
         {
-            UnhookWinEvent(desktopSwitchEventHook);
+            nativeMethods.RemoveWinEventHook(desktopSwitchEventHook);
             desktopSwitchEventHook = IntPtr.Zero;
         }
 
-        UnhookWindowsHookEx(keyboardHookHandle);
+        nativeMethods.RemoveKeyboardHook(keyboardHookHandle);
         keyboardHookHandle = IntPtr.Zero;
     }
 
@@ -230,13 +237,13 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
     /// </summary>
     private void ReinstallKeyboardHook()
     {
-        IntPtr replacementHookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, keyboardHookCallback!, GetModuleHandle(null), 0);
+        IntPtr replacementHookHandle = nativeMethods.InstallKeyboardHook(keyboardHookCallback!);
         if (replacementHookHandle == IntPtr.Zero)
         {
             return; // keep the old hook; try again next tick
         }
 
-        bool wasOldHookStillInstalled = UnhookWindowsHookEx(keyboardHookHandle);
+        bool wasOldHookStillInstalled = nativeMethods.RemoveKeyboardHook(keyboardHookHandle);
         keyboardHookHandle = replacementHookHandle;
         KeyboardHookReinstallCount++;
         if (!wasOldHookStillInstalled)
@@ -314,7 +321,7 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
             }
         }
 
-        return CallNextHookEx(IntPtr.Zero, hookCode, keyboardMessage, keyboardHookStructPointer);
+        return nativeMethods.CallNextHook(hookCode, keyboardMessage, keyboardHookStructPointer);
     }
 
     public void Dispose()
@@ -347,10 +354,37 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
     private const uint EVENT_SYSTEM_DESKTOPSWITCH = 0x0020;
     private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
 
-    private delegate IntPtr LowLevelKeyboardProc(int hookCode, IntPtr keyboardMessage, IntPtr keyboardHookStructPointer);
+    internal delegate IntPtr LowLevelKeyboardProc(int hookCode, IntPtr keyboardMessage, IntPtr keyboardHookStructPointer);
 
-    private delegate void WinEventCallback(IntPtr eventHook, uint eventType, IntPtr windowHandle,
+    internal delegate void WinEventCallback(IntPtr eventHook, uint eventType, IntPtr windowHandle,
         int objectId, int childId, uint eventThreadId, uint eventTimeMilliseconds);
+
+    /// <summary>The Win32 calls that install, remove and chain the hooks; tests pass fakes.</summary>
+    internal interface IKeyboardHookNativeMethods
+    {
+        IntPtr InstallKeyboardHook(LowLevelKeyboardProc callback);
+        bool RemoveKeyboardHook(IntPtr hookHandle);
+        IntPtr CallNextHook(int hookCode, IntPtr keyboardMessage, IntPtr keyboardHookStructPointer);
+        IntPtr InstallWinEventHook(uint eventType, WinEventCallback callback);
+        bool RemoveWinEventHook(IntPtr eventHook);
+    }
+
+    internal sealed class Win32KeyboardHookNativeMethods : IKeyboardHookNativeMethods
+    {
+        [ExcludeFromCodeCoverage(Justification = "Installs a real system-wide WH_KEYBOARD_LL hook; tests must never do that.")]
+        public IntPtr InstallKeyboardHook(LowLevelKeyboardProc callback) => SetWindowsHookEx(WH_KEYBOARD_LL, callback, GetModuleHandle(null), 0);
+
+        public bool RemoveKeyboardHook(IntPtr hookHandle) => UnhookWindowsHookEx(hookHandle);
+
+        public IntPtr CallNextHook(int hookCode, IntPtr keyboardMessage, IntPtr keyboardHookStructPointer) =>
+            CallNextHookEx(IntPtr.Zero, hookCode, keyboardMessage, keyboardHookStructPointer);
+
+        [ExcludeFromCodeCoverage(Justification = "Installs a real system-wide WinEvent hook; tests must never do that.")]
+        public IntPtr InstallWinEventHook(uint eventType, WinEventCallback callback) =>
+            SetWinEventHook(eventType, eventType, IntPtr.Zero, callback, 0, 0, WINEVENT_OUTOFCONTEXT);
+
+        public bool RemoveWinEventHook(IntPtr eventHook) => UnhookWinEvent(eventHook);
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeMessage

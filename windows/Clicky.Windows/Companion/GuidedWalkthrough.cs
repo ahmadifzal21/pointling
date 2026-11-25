@@ -105,7 +105,9 @@ internal sealed partial class GuidedWalkthrough : IDisposable
     private readonly GuidedWalkthroughHost host;
     private readonly Dispatcher dispatcher;
     private readonly DispatcherTimer tickTimer;
-    private readonly Stopwatch clock = Stopwatch.StartNew();
+    private readonly TimeProvider timeProvider;
+    private readonly long startTimestamp;
+    private readonly Func<PixelRect, byte[]?, TimeSpan, Task<(bool Changed, TimeSpan Waited)>> waitForSettle;
     private readonly List<string> pendingNotes = [];
     private IDisposable? mouseLease;
     private int tickCount;
@@ -121,15 +123,28 @@ internal sealed partial class GuidedWalkthrough : IDisposable
     private bool isCheckingTheScreen;
 
     public GuidedWalkthrough(IMouseEventSource mouseEventSource, ScreenSettleWaiter screenSettleWaiter, GuidedWalkthroughHost host)
+        : this(mouseEventSource, screenSettleWaiter, host, TimeProvider.System,
+            (area, baseline, fallback) => screenSettleWaiter.WaitAsync(area, baseline, fallback, CancellationToken.None))
+    {
+    }
+
+    /// <summary>Tests pass a fake clock and a settle wait that answers at once.</summary>
+    internal GuidedWalkthrough(IMouseEventSource mouseEventSource, ScreenSettleWaiter screenSettleWaiter, GuidedWalkthroughHost host,
+        TimeProvider timeProvider, Func<PixelRect, byte[]?, TimeSpan, Task<(bool Changed, TimeSpan Waited)>> waitForSettle)
     {
         this.mouseEventSource = mouseEventSource;
         this.screenSettleWaiter = screenSettleWaiter;
         this.host = host;
+        this.timeProvider = timeProvider;
+        this.waitForSettle = waitForSettle;
+        startTimestamp = timeProvider.GetTimestamp();
         dispatcher = Dispatcher.CurrentDispatcher;
         tickTimer = new DispatcherTimer(TickInterval, DispatcherPriority.Background, (_, _) => Tick(), dispatcher);
         tickTimer.Stop();
         mouseEventSource.MouseEventObserved += OnMouseEventFromHookThread;
     }
+
+    private TimeSpan Elapsed => timeProvider.GetElapsedTime(startTimestamp);
 
     public bool HasTarget => target is not null;
     public bool IsWatchingForAStep => stepWatch is not null;
@@ -153,7 +168,7 @@ internal sealed partial class GuidedWalkthrough : IDisposable
             return;
         }
         target = guidedTarget;
-        targetArmedAt = clock.Elapsed;
+        targetArmedAt = Elapsed;
         targetFrontProcessId = host.ForegroundProcessId();
         isRingShown = false;
         hoverRest = TimeSpan.Zero;
@@ -176,7 +191,7 @@ internal sealed partial class GuidedWalkthrough : IDisposable
     public void ArmStepWatch(PixelRect monitorBounds, int step)
     {
         if (target is not null || step >= MaximumSteps) return;
-        stepWatch = (monitorBounds, screenSettleWaiter.Sampler.Sample(monitorBounds), step, clock.Elapsed);
+        stepWatch = (monitorBounds, screenSettleWaiter.Sampler.Sample(monitorBounds), step, Elapsed);
         Trace.WriteLine($"A step with no click target (step {step}): the next click or scroll that changes the screen moves on.");
         StartWatching();
     }
@@ -189,7 +204,7 @@ internal sealed partial class GuidedWalkthrough : IDisposable
     public void ContinueAfterOpen(PixelRect monitorBounds, int step, string whatOpened)
     {
         if (target is not null || step >= MaximumSteps) return;
-        stepWatch = (monitorBounds, null, step, clock.Elapsed); // No baseline: it counts as changed; a new question still stops it.
+        stepWatch = (monitorBounds, null, step, Elapsed); // No baseline: it counts as changed; a new question still stops it.
         _ = CheckStepAsync(stepWatch.Value, "had a page opened",
             $"[App] {whatOpened} is in front now. Carry on from what it shows: give the next step, or say it's done or already set.");
     }
@@ -267,7 +282,7 @@ internal sealed partial class GuidedWalkthrough : IDisposable
     internal void Tick()
     {
         tickCount++;
-        TimeSpan now = clock.Elapsed;
+        TimeSpan now = Elapsed;
         if (target is { } armedTarget)
         {
             if (now - targetArmedAt >= TargetLifetime) DisarmTarget("it expired");
@@ -323,7 +338,7 @@ internal sealed partial class GuidedWalkthrough : IDisposable
         isCheckingTheScreen = true;
         try
         {
-            (bool changed, TimeSpan waited) = await screenSettleWaiter.WaitAsync(completedTarget.MonitorBounds, atTheClick, AfterClickFallback, CancellationToken.None);
+            (bool changed, TimeSpan waited) = await waitForSettle(completedTarget.MonitorBounds, atTheClick, AfterClickFallback);
             Trace.WriteLine($"Screen settled {waited.TotalMilliseconds:0} ms after the step ({(changed ? "changed" : "unchanged")}).");
             string screenNow = changed ? "The screen changed; this is how it looks now." : "The screen hasn't visibly changed; this is how it looks now.";
             string fact = triggerKind == TurnTriggerKind.HoverRested
@@ -344,8 +359,8 @@ internal sealed partial class GuidedWalkthrough : IDisposable
         isCheckingTheScreen = true;
         try
         {
-            (_, TimeSpan waited) = await screenSettleWaiter.WaitAsync(watch.Monitor, null, AfterStepFallback, CancellationToken.None);
-            if (stepWatch != watch) return; // Replaced or stopped meanwhile.
+            (_, TimeSpan waited) = await waitForSettle(watch.Monitor, null, AfterStepFallback);
+            if (stepWatch is not { } currentWatch || currentWatch != watch) return; // Stopped or replaced meanwhile.
             byte[]? now = screenSettleWaiter.Sampler.Sample(watch.Monitor);
             double changedFraction = watch.Baseline is null || now is null ? 1 : ScreenSettleWaiter.ChangedFraction(now, watch.Baseline);
             if (changedFraction < StepChangeFraction)
@@ -375,7 +390,7 @@ internal sealed partial class GuidedWalkthrough : IDisposable
         isCheckingTheScreen = true;
         try
         {
-            (bool changed, _) = await screenSettleWaiter.WaitAsync(monitorBounds, null, AfterClickFallback, CancellationToken.None);
+            (bool changed, _) = await waitForSettle(monitorBounds, null, AfterClickFallback);
             if (!changed || staleWatch is null) return;
             Trace.WriteLine("The screen changed under the drawing (click): clearing it.");
             host.ClearDrawing();

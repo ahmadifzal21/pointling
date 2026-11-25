@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -24,34 +25,39 @@ internal enum TextInsertionResult
 /// </summary>
 internal static class TextInsertion
 {
-    public static async Task<TextInsertionResult> InsertAsync(IntPtr targetWindow, string text)
+    [ExcludeFromCodeCoverage(Justification = "Pastes into the user's real window through the real clipboard; tests use the overload below.")]
+    public static Task<TextInsertionResult> InsertAsync(IntPtr targetWindow, string text) =>
+        InsertAsync(Win32TextInsertionPlatform.Instance, targetWindow, text);
+
+    /// <summary>Tests pass a fake platform, so nothing reaches the real clipboard or keyboard.</summary>
+    internal static async Task<TextInsertionResult> InsertAsync(ITextInsertionPlatform platform, IntPtr targetWindow, string text)
     {
-        if (GetForegroundWindow() != targetWindow) return CopyOnly(text, TextInsertionResult.FocusMoved);
-        if (IsMoreTrustedThanUs(targetWindow)) return CopyOnly(text, TextInsertionResult.WindowIsElevated);
+        if (platform.ForegroundWindow() != targetWindow) return CopyOnly(platform, text, TextInsertionResult.FocusMoved);
+        if (platform.IsMoreTrustedThanUs(targetWindow)) return CopyOnly(platform, text, TextInsertionResult.WindowIsElevated);
 
         // The shortcut's ctrl+alt may still be down; pasting then would send ctrl+alt+V.
-        for (int waited = 0; waited < 2000 && AnyModifierHeld(); waited += 20) await Task.Delay(20);
+        for (int waited = 0; waited < 2000 && platform.AnyModifierHeld(); waited += 20) await platform.Delay(20);
 
         string? previousText = null;
         try
         {
             // shortcut: only the old clipboard's text comes back; an image or files copied before dictating are lost. Save every
             // format if users miss them.
-            if (Clipboard.ContainsText()) previousText = Clipboard.GetText();
-            Clipboard.SetDataObject(PrivateText(text), copy: true);
+            if (platform.ClipboardContainsText()) previousText = platform.ClipboardText();
+            platform.SetClipboardData(PrivateText(text));
         }
         catch (Exception exception) when (exception is COMException or ExternalException)
         {
             // Another app has the clipboard open: type the characters instead, which never touches the clipboard.
-            return TypeText(text) ? TextInsertionResult.Inserted : TextInsertionResult.Failed;
+            return platform.SendKeys(TypingKeys(text)) ? TextInsertionResult.Inserted : TextInsertionResult.Failed;
         }
 
-        if (!SendPasteKeys(PasteKeyFor(WindowClassName(targetWindow)))) return TextInsertionResult.Failed;
+        if (!platform.SendKeys(PasteKeys(PasteKeyFor(platform.WindowClassName(targetWindow))))) return TextInsertionResult.Failed;
 
-        await Task.Delay(300); // The app reads the clipboard after the keys arrive; restoring sooner can paste the old text.
+        await platform.Delay(300); // The app reads the clipboard after the keys arrive; restoring sooner can paste the old text.
         try
         {
-            if (previousText is not null && Clipboard.ContainsText() && Clipboard.GetText() == text) Clipboard.SetText(previousText);
+            if (previousText is not null && platform.ClipboardContainsText() && platform.ClipboardText() == text) platform.SetClipboardText(previousText);
         }
         catch (Exception exception) when (exception is COMException or ExternalException)
         {
@@ -68,21 +74,24 @@ internal static class TextInsertion
 
     internal enum PasteKey { ControlV, ShiftInsert }
 
-    private static TextInsertionResult CopyOnly(string text, TextInsertionResult result)
+    private static TextInsertionResult CopyOnly(ITextInsertionPlatform platform, string text, TextInsertionResult result)
     {
-        CopyPrivately(text);
+        CopyPrivately(platform, text);
         return result;
     }
 
     /// <summary>Puts the text on the clipboard, kept out of clipboard history and cloud sync (a busy clipboard is skipped).</summary>
-    public static void CopyPrivately(string text)
+    [ExcludeFromCodeCoverage(Justification = "Writes the user's real clipboard; tests use the overload below.")]
+    public static void CopyPrivately(string text) => CopyPrivately(Win32TextInsertionPlatform.Instance, text);
+
+    internal static void CopyPrivately(ITextInsertionPlatform platform, string text)
     {
-        try { Clipboard.SetDataObject(PrivateText(text), copy: true); }
+        try { platform.SetClipboardData(PrivateText(text)); }
         catch (Exception exception) when (exception is COMException or ExternalException) { }
     }
 
     /// <summary>The text plus Windows' documented markers that keep it out of clipboard history and cloud clipboard sync.</summary>
-    private static DataObject PrivateText(string text)
+    internal static DataObject PrivateText(string text)
     {
         DataObject data = new();
         data.SetText(text);
@@ -92,33 +101,25 @@ internal static class TextInsertion
         return data;
     }
 
-    private static bool AnyModifierHeld() =>
-        new[] { VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN }.Any(key => (GetAsyncKeyState(key) & 0x8000) != 0);
+    internal static bool AnyModifierHeld(Func<int, short> getAsyncKeyState) =>
+        new[] { VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN }.Any(key => (getAsyncKeyState(key) & 0x8000) != 0);
 
-    private static bool SendPasteKeys(PasteKey pasteKey)
+    internal static KeyboardInput[] PasteKeys(PasteKey pasteKey)
     {
         (ushort modifier, ushort key) = pasteKey == PasteKey.ShiftInsert ? (VK_SHIFT, VK_INSERT) : (VK_CONTROL, (ushort)'V');
-        Input[] inputs =
+        return
         [
             KeyInput(modifier, 0),
             KeyInput(key, pasteKey == PasteKey.ShiftInsert ? KEYEVENTF_EXTENDEDKEY : 0),
             KeyInput(key, KEYEVENTF_KEYUP | (pasteKey == PasteKey.ShiftInsert ? KEYEVENTF_EXTENDEDKEY : 0)),
             KeyInput(modifier, KEYEVENTF_KEYUP),
         ];
-        return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()) == inputs.Length;
     }
 
-    private static Input KeyInput(ushort virtualKey, uint flags) =>
-        new() { Type = INPUT_KEYBOARD, Keyboard = new KeyboardInput { VirtualKey = virtualKey, Flags = flags } };
+    private static KeyboardInput KeyInput(ushort virtualKey, uint flags) => new() { VirtualKey = virtualKey, Flags = flags };
 
-    // shortcut: slower than a paste for long notes, and unchecked with an IME on or in apps that read raw scan codes; only used when
-    // the clipboard is locked.
-    private static bool TypeText(string text)
-    {
-        Input[] inputs = TypingKeys(text).Select(key => new Input { Type = INPUT_KEYBOARD, Keyboard = key }).ToArray();
-        return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()) == inputs.Length;
-    }
-
+    // shortcut: typing (the clipboard-locked fallback) is slower than a paste for long notes, and unchecked with an IME on or in
+    // apps that read raw scan codes; only used when the clipboard is locked.
     /// <summary>
     /// The key events that type the text one UTF-16 unit at a time (an emoji is two units, each pressed and released). A line break
     /// is Shift+Enter: a plain Enter would send the message in a chat app, where a pasted line break doesn't.
@@ -151,32 +152,84 @@ internal static class TextInsertion
         GetWindowThreadProcessId(window, out uint processId);
         int? theirs = IntegrityLevelOf(processId);
         int? ours = IntegrityLevelOf((uint)Environment.ProcessId);
-        return theirs is null || (ours is not null && theirs > ours);
+        return IsMoreTrusted(theirs, ours);
     }
 
-    private static int? IntegrityLevelOf(uint processId)
+    internal static bool IsMoreTrusted(int? theirs, int? ours) => theirs is null || (ours is not null && theirs > ours);
+
+    internal static int? IntegrityLevelOf(uint processId)
     {
         IntPtr process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
         if (process == IntPtr.Zero) return null;
+        try { return IntegrityLevelOfProcess(process); }
+        finally { CloseHandle(process); }
+    }
+
+    internal static int? IntegrityLevelOfProcess(IntPtr process)
+    {
+        if (!OpenProcessToken(process, TOKEN_QUERY, out IntPtr token)) return null;
+        try { return IntegrityLevelOfToken(token); }
+        finally { CloseHandle(token); }
+    }
+
+    internal static int? IntegrityLevelOfToken(IntPtr token)
+    {
+        GetTokenInformation(token, TokenIntegrityLevel, IntPtr.Zero, 0, out int size);
+        IntPtr buffer = Marshal.AllocHGlobal(size);
         try
         {
-            if (!OpenProcessToken(process, TOKEN_QUERY, out IntPtr token)) return null;
-            try
-            {
-                GetTokenInformation(token, TokenIntegrityLevel, IntPtr.Zero, 0, out int size);
-                IntPtr buffer = Marshal.AllocHGlobal(size);
-                try
-                {
-                    if (!GetTokenInformation(token, TokenIntegrityLevel, buffer, size, out _)) return null;
-                    IntPtr sid = Marshal.ReadIntPtr(buffer); // TOKEN_MANDATORY_LABEL.Label.Sid
-                    int subAuthorityCount = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
-                    return Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)(subAuthorityCount - 1)));
-                }
-                finally { Marshal.FreeHGlobal(buffer); }
-            }
-            finally { CloseHandle(token); }
+            if (!GetTokenInformation(token, TokenIntegrityLevel, buffer, size, out _)) return null;
+            IntPtr sid = Marshal.ReadIntPtr(buffer); // TOKEN_MANDATORY_LABEL.Label.Sid
+            int subAuthorityCount = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
+            return Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)(subAuthorityCount - 1)));
         }
-        finally { CloseHandle(process); }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    /// <summary>What <see cref="InsertAsync(ITextInsertionPlatform, IntPtr, string)"/> does to the machine; tests pass a fake.</summary>
+    internal interface ITextInsertionPlatform
+    {
+        IntPtr ForegroundWindow();
+        bool IsMoreTrustedThanUs(IntPtr window);
+        bool AnyModifierHeld();
+        string WindowClassName(IntPtr window);
+        bool ClipboardContainsText();
+        string ClipboardText();
+        void SetClipboardData(DataObject data);
+        void SetClipboardText(string text);
+        /// <summary>Sends the key events; false when Windows didn't take them all.</summary>
+        bool SendKeys(KeyboardInput[] keys);
+        Task Delay(int milliseconds);
+    }
+
+    internal sealed class Win32TextInsertionPlatform : ITextInsertionPlatform
+    {
+        public static Win32TextInsertionPlatform Instance { get; } = new();
+
+        public IntPtr ForegroundWindow() => GetForegroundWindow();
+        public bool IsMoreTrustedThanUs(IntPtr window) => TextInsertion.IsMoreTrustedThanUs(window);
+        public bool AnyModifierHeld() => TextInsertion.AnyModifierHeld(GetAsyncKeyState);
+        public string WindowClassName(IntPtr window) => TextInsertion.WindowClassName(window);
+        public Task Delay(int milliseconds) => Task.Delay(milliseconds);
+
+        [ExcludeFromCodeCoverage(Justification = "Reads the user's real clipboard; tests must not touch it.")]
+        public bool ClipboardContainsText() => Clipboard.ContainsText();
+
+        [ExcludeFromCodeCoverage(Justification = "Reads the user's real clipboard; tests must not touch it.")]
+        public string ClipboardText() => Clipboard.GetText();
+
+        [ExcludeFromCodeCoverage(Justification = "Overwrites the user's real clipboard; tests must not touch it.")]
+        public void SetClipboardData(DataObject data) => Clipboard.SetDataObject(data, copy: true);
+
+        [ExcludeFromCodeCoverage(Justification = "Overwrites the user's real clipboard; tests must not touch it.")]
+        public void SetClipboardText(string text) => Clipboard.SetText(text);
+
+        [ExcludeFromCodeCoverage(Justification = "Injects real keystrokes into whatever window is in front; tests must never do that.")]
+        public bool SendKeys(KeyboardInput[] keys)
+        {
+            Input[] inputs = keys.Select(key => new Input { Type = INPUT_KEYBOARD, Keyboard = key }).ToArray();
+            return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()) == inputs.Length;
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]

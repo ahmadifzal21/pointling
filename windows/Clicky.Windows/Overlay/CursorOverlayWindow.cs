@@ -17,13 +17,21 @@ internal sealed class CursorOverlayWindow : Window
     private readonly Action requestMonitorRefresh;
     private readonly BlueCursorView blueCursorView = new();
     private readonly ScreenDrawingLayer screenDrawingLayer = new();
+    private readonly NativeWindowCalls nativeWindowCalls;
     private HwndSource? overlayHwndSource;
     private IntPtr overlayWindowHandle;
 
     public CursorOverlayWindow(DisplayMonitor displayMonitor, Action requestMonitorRefresh)
+        : this(displayMonitor, requestMonitorRefresh, Win32WindowCalls)
+    {
+    }
+
+    /// <param name="nativeWindowCalls">The Win32 calls that style and place the HWND; tests pass ones that fail.</param>
+    internal CursorOverlayWindow(DisplayMonitor displayMonitor, Action requestMonitorRefresh, NativeWindowCalls nativeWindowCalls)
     {
         this.displayMonitor = displayMonitor;
         this.requestMonitorRefresh = requestMonitorRefresh;
+        this.nativeWindowCalls = nativeWindowCalls;
         Title = $"Clicky cursor overlay - {displayMonitor.DeviceName}";
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
@@ -102,17 +110,17 @@ internal sealed class CursorOverlayWindow : Window
         overlayHwndSource.AddHook(HandleWindowMessage);
 
         int extendedWindowStyle = GetWindowLong(overlayWindowHandle, GWL_EXSTYLE);
-        int previousWindowStyle = SetWindowLong(overlayWindowHandle, GWL_EXSTYLE,
+        int previousWindowStyle = nativeWindowCalls.SetWindowLong(overlayWindowHandle, GWL_EXSTYLE,
             extendedWindowStyle | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
         if (previousWindowStyle == 0 && Marshal.GetLastWin32Error() != 0)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not make the Clicky overlay click-through.");
 
         // Establish exclusion before showing the HWND so screenshots never capture an unprotected overlay.
-        if (!SetWindowDisplayAffinity(overlayWindowHandle, WDA_EXCLUDEFROMCAPTURE))
+        if (!nativeWindowCalls.SetWindowDisplayAffinity(overlayWindowHandle, WDA_EXCLUDEFROMCAPTURE))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not exclude the Clicky overlay from screen capture.");
 
         PixelRect monitorBounds = displayMonitor.Bounds;
-        if (!SetWindowPos(overlayWindowHandle, HWND_TOPMOST, monitorBounds.Left, monitorBounds.Top,
+        if (!nativeWindowCalls.SetWindowPos(overlayWindowHandle, HWND_TOPMOST, monitorBounds.Left, monitorBounds.Top,
                 monitorBounds.Width, monitorBounds.Height, SWP_NOACTIVATE | SWP_FRAMECHANGED))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not position the Clicky overlay on its monitor.");
     }
@@ -158,6 +166,14 @@ internal sealed class CursorOverlayWindow : Window
         overlayWindowHandle = IntPtr.Zero;
         base.OnClosed(eventArgs);
     }
+
+    /// <summary>The Win32 calls <see cref="OnSourceInitialized"/> makes, so a test can make one fail.</summary>
+    internal sealed record NativeWindowCalls(
+        Func<IntPtr, int, int, int> SetWindowLong,
+        Func<IntPtr, uint, bool> SetWindowDisplayAffinity,
+        Func<IntPtr, IntPtr, int, int, int, int, uint, bool> SetWindowPos);
+
+    private static readonly NativeWindowCalls Win32WindowCalls = new(SetWindowLong, SetWindowDisplayAffinity, SetWindowPos);
 
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TRANSPARENT = 0x00000020;

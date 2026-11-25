@@ -78,6 +78,7 @@ internal static class SpokenLines
 /// <param name="Synthesize">Tokens + voice style + speed -> 24 kHz mono samples. Can't be interrupted once started (one ONNX run).</param>
 internal sealed record KokoroInference(Func<int[], float[,,], float, float[]> Synthesize, Action Release)
 {
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Opens the real 320 MB Kokoro ONNX model; tests stand in a fake KokoroInference.")]
     public static KokoroInference Load(string modelFilePath)
     {
         // ORT's default threads (one per physical core, pinned) instead of KokoroSharp's 8 unpinned: 25 % faster first chunks
@@ -136,6 +137,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
     /// <summary>The voice name, download progress and cancellation -> the model file for that voice (v1.0, or v1.1 for its voices).</summary>
     private readonly Func<string, Action<int>, CancellationToken, Task<string>> ensureModelDownloadedAsync;
     private readonly Func<string, KokoroInference> loadKokoroInference;
+    private readonly Func<string, string> getV11VoiceFilePath;
     private readonly KokoroAudioOutput audioOutput;
     private readonly ITextToSpeechSpeaker fallbackSpeaker;
     private readonly CancellationTokenSource disposalCancellation = new();
@@ -208,8 +210,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         int cut = chunks[0].Length;
         while (true)
         {
-            int end = cut;
-            while (end > 0 && tokens[end - 1] == space) end--;
+            int end = tokens.AsSpan(0, cut).LastIndexOfAnyExcept(space) + 1; // cut, less the spaces before it
             int wordStart = end;
             while (wordStart > 0 && tokens[wordStart - 1] != space) wordStart--;
             string lastWord = WithoutStress(new string(tokens[wordStart..end].Select(token => Tokenizer.TokenToChar[token]).ToArray()));
@@ -217,8 +218,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
             cut = wordStart;
         }
         if (cut == chunks[0].Length) return chunks;
-        int firstEnd = cut;
-        while (firstEnd > 0 && tokens[firstEnd - 1] == space) firstEnd--;
+        int firstEnd = tokens.AsSpan(0, cut).LastIndexOfAnyExcept(space) + 1;
         return [tokens[..firstEnd], .. SegmentationSystem.SplitToSegments(tokens[cut..], new DefaultSegmentationConfig())];
     }
 
@@ -235,14 +235,18 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
     private CancellationTokenSource? currentSpeechCancellation;
     private Task currentKokoroSpeech = Task.CompletedTask;
 
-    public KokoroLocalSpeaker() : this(
-        (voiceName, reportDownloadPercent, cancellationToken) => KokoroV11Zh.IsV11Voice(voiceName)
-            ? KokoroV11Zh.EnsureDownloadedAsync(voiceName, reportDownloadPercent, cancellationToken)
-            : EnsureModelDownloadedAsync(reportDownloadPercent, cancellationToken),
-        modelFilePath => KokoroV11Zh.IsModelFile(modelFilePath) ? KokoroV11Zh.Load(modelFilePath) : KokoroInference.Load(modelFilePath),
-        () => new WaveOutEvent(), new WindowsBuiltInSpeaker())
+    public KokoroLocalSpeaker() : this(EnsureModelForVoiceDownloadedAsync, LoadModelFile, () => new WaveOutEvent(), new WindowsBuiltInSpeaker())
     {
     }
+
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Downloads into the real models folder; both downloads are tested through their folder and HttpClient overloads.")]
+    private static Task<string> EnsureModelForVoiceDownloadedAsync(string voiceName, Action<int> reportDownloadPercent, CancellationToken cancellationToken) =>
+        KokoroV11Zh.IsV11Voice(voiceName)
+            ? KokoroV11Zh.EnsureDownloadedAsync(voiceName, reportDownloadPercent, cancellationToken)
+            : EnsureModelDownloadedAsync(reportDownloadPercent, cancellationToken);
+
+    internal static KokoroInference LoadModelFile(string modelFilePath) =>
+        KokoroV11Zh.IsModelFile(modelFilePath) ? KokoroV11Zh.Load(modelFilePath) : KokoroInference.Load(modelFilePath);
 
     /// <summary>
     /// Takes the download, model, sound output and fallback voice so tests run without the network, the model or speakers,
@@ -250,8 +254,10 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
     /// </summary>
     internal KokoroLocalSpeaker(Func<string, Action<int>, CancellationToken, Task<string>> ensureModelDownloadedAsync,
         Func<string, KokoroInference> loadKokoroInference, Func<IWavePlayer> createWavePlayer, ITextToSpeechSpeaker fallbackSpeaker,
-        Func<int, TimeSpan>? getRetryDelayAfterFailedAttempts = null, Func<string?>? getDefaultOutputDeviceId = null)
+        Func<int, TimeSpan>? getRetryDelayAfterFailedAttempts = null, Func<string?>? getDefaultOutputDeviceId = null,
+        Func<string, string>? getV11VoiceFilePath = null)
     {
+        this.getV11VoiceFilePath = getV11VoiceFilePath ?? KokoroV11Zh.VoiceFilePath;
         this.ensureModelDownloadedAsync = ensureModelDownloadedAsync;
         this.loadKokoroInference = loadKokoroInference;
         audioOutput = new KokoroAudioOutput(createWavePlayer, KokoroPlayback.waveFormat,
@@ -278,6 +284,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
 
     public bool IsSpeaking => !currentKokoroSpeech.IsCompleted || fallbackSpeaker.IsSpeaking;
 
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Downloads into the real models folder; the overload it calls is tested with a fake server and a temp folder.")]
     public static Task<string> EnsureModelDownloadedAsync(Action<int> reportDownloadPercent, CancellationToken cancellationToken) =>
         EnsureModelDownloadedAsync(reportDownloadPercent, ModelFileDownload.SharedModelDownloadHttpClient,
             ModelFileDownload.ModelsFolderPath, cancellationToken);
@@ -362,6 +369,9 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         Task watchingLineStarts = Task.CompletedTask;
         KokoroAudioOutput.Device? output = null;
 
+        // Before the device is open there is nothing playing to stop. The device stays open for the next reply.
+        void StopPlaying() => output?.Stop(queuedSpeechAudio);
+
         void QueueAudio(float[] samples)
         {
             byte[] sampleBytes = KokoroPlayback.GetBytes(samples);
@@ -402,7 +412,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
             Task<KokoroAudioOutput.Device> openingOutput = audioOutput.GetOrOpenAsync();
             // First-sound breakdown (E12 T12.1): where the time goes before the first chunk plays.
             double firstLineMs = double.NaN, segmentMs = 0, synthMs = 0, outputWaitMs = 0;
-            using CancellationTokenRegistration stopPlaybackOnCancel = speechCancellationToken.Register(() => output?.Stop(queuedSpeechAudio));
+            using CancellationTokenRegistration stopPlaybackOnCancel = speechCancellationToken.Register(StopPlaying);
 
             async Task StartPlayingAsync(string firstAudioSource)
             {
@@ -475,7 +485,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
                     speechCancellationToken.ThrowIfCancellationRequested();
                     QueueStartOfThisLine();
                     QueueAudio(chunkSamples);
-                    if (tokenChunk.Length > 0 && Tokenizer.PunctuationTokens.Contains(tokenChunk[^1]))
+                    if (Tokenizer.PunctuationTokens.Contains(tokenChunk.LastOrDefault(-1)))
                     {
                         QueueSilence(PauseAfterPunctuation(Tokenizer.TokenToChar[tokenChunk[^1]]));
                     }
@@ -513,7 +523,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         }
         finally
         {
-            output?.Stop(queuedSpeechAudio); // The device stays open for the next reply.
+            StopPlaying();
             stopWatchingLineStarts.Cancel();
             await watchingLineStarts;
         }
@@ -555,7 +565,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         if (isV11Voice)
         {
             // Downloaded with the model: until then it's selected again after the download.
-            string voiceFilePath = KokoroV11Zh.VoiceFilePath(kokoroVoiceName);
+            string voiceFilePath = getV11VoiceFilePath(kokoroVoiceName);
             selectedKokoroVoice = File.Exists(voiceFilePath) ? KokoroV11Zh.ReadVoice(voiceFilePath) : null;
             return;
         }
@@ -585,13 +595,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
 
             TimeSpan retryDelay = getRetryDelayAfterFailedAttempts(failedAttemptCount);
             ReportStatus($"Voice model failed to load: {loadException.Message} Trying again in {FormatRetryDelay(retryDelay)}.");
-            try
-            {
-                await Task.WhenAny(Task.Delay(retryDelay, cancellationToken), retryLoadNowSignal.Task);
-            }
-            catch (OperationCanceledException)
-            {
-            }
+            await Task.WhenAny(Task.Delay(retryDelay, cancellationToken), retryLoadNowSignal.Task); // WhenAny never throws
 
             if (cancellationToken.IsCancellationRequested)
             {

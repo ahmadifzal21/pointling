@@ -1,4 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Windows;
+using System.Windows.Threading;
 using Clicky.Windows.Companion;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
@@ -25,29 +27,12 @@ public partial class App : Application
     private const string SingleInstanceMutexName = "Clicky.Windows.SingleInstance";
 
     private Mutex? singleInstanceMutex;
-    private ClickyConfigurationStore? clickyConfigurationStore;
-    private CompanionPanelWindow? companionPanelWindow;
     private TrayContextMenu? trayContextMenu;
     private TrayIconManager? trayIconManager;
-    private DisplayMonitorCatalog? displayMonitorCatalog;
-    private CursorOverlayManager? cursorOverlayManager;
-    private GlobalPushToTalkKeyboardHook? pushToTalkKeyboardHook;
-    private ISpeechToTextTranscriber? speechToTextTranscriber;
-    private PushToTalkDictation? pushToTalkDictation;
-    private MicrophoneRecorder? microphoneRecorder;
-    private DictationNotepadSession? dictationNotepadSession;
-    private IDictationCorrector? dictationCorrector; // null when dictation polish is off
-    private DictationSpeechToText? dictationSpeechToText;
-    private ITextToSpeechSpeaker? textToSpeechSpeaker;
-    private readonly CancellationTokenSource appExitCancellation = new();
-    private TypedScreenQuestionRunner? typedScreenQuestionRunner;
-    private GlobalMouseHook? globalMouseHook;
-    private GuidedWalkthrough? guidedWalkthrough;
-    private HighlightGesture? highlightGesture;
-    private Clicky.Windows.Agents.AgentJobManager? agentJobManager;
-    private ConversationLog? conversationLog;
-    private HistoryPeekWindow? historyPeekWindow;
+    private ClickyAppParts? clickyAppParts;
 
+    [ExcludeFromCodeCoverage(Justification = "Composition root: needs the real WPF Application, its resources, the tray icon, " +
+        "global keyboard and mouse hooks, the microphone and the voice models. The logic it wires up lives in ClickyAppParts.")]
     protected override void OnStartup(StartupEventArgs startupEventArgs)
     {
         base.OnStartup(startupEventArgs);
@@ -60,39 +45,63 @@ public partial class App : Application
         }
 
         ClickyLogFile.Start();
-        clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreateDefault();
-        displayMonitorCatalog = new DisplayMonitorCatalog();
+        ClickyConfigurationStore clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreateDefault();
+        DisplayMonitorCatalog displayMonitorCatalog = new();
         Console.WriteLine($"Clicky config loaded from {clickyConfigurationStore.ConfigurationFilePath}");
         ModelFileDownload.UseModelsFolder(clickyConfigurationStore.CurrentConfiguration.ModelsFolder);
         Console.WriteLine($"Clicky models folder: {ModelFileDownload.ModelsFolderPath}");
 
-        companionPanelWindow = new CompanionPanelWindow(clickyConfigurationStore);
+        CompanionPanelWindow companionPanelWindow = new(clickyConfigurationStore);
+        System.Diagnostics.Stopwatch gestureClock = System.Diagnostics.Stopwatch.StartNew();
+        ClickyAppParts parts = new(Dispatcher)
+        {
+            ShowVoiceNote = companionPanelWindow.SetVoiceNote,
+            IsStartWithWindowsRegistered = WindowsStartupRegistration.IsEnabled,
+            SetStartWithWindowsRegistered = WindowsStartupRegistration.SetEnabled,
+            ConfirmClearConversationHistory = () => MessageBox.Show("This deletes every saved conversation on this PC. You can't undo it.",
+                "Clear conversation history?", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes,
+            ShowErrorMessage = errorMessage => MessageBox.Show(errorMessage, "Clicky"),
+            SaveDebugScreenshotsAsync = DebugScreenshotWriter.SaveAndOpenFolderAsync,
+            CreateDictationCorrector = DictationCorrectors.Create,
+            ShowResultCard = (headline, body) => ResultCardWindow.Show(headline, body),
+            GetGestureTime = () => gestureClock.Elapsed
+        };
+        clickyAppParts = parts;
+        parts.ClickyConfigurationStore = clickyConfigurationStore;
+        parts.DisplayMonitorCatalog = displayMonitorCatalog;
+        parts.CompanionPanelWindow = companionPanelWindow;
         companionPanelWindow.QuitRequested += Shutdown;
-        cursorOverlayManager = new CursorOverlayManager(displayMonitorCatalog,
+        CursorOverlayManager cursorOverlayManager = new(displayMonitorCatalog,
             clickyConfigurationStore.CurrentConfiguration.IsClickyCursorAlwaysVisible);
+        parts.CursorOverlayManager = cursorOverlayManager;
         cursorOverlayManager.CompanionStatusChanged += companionPanelWindow.SetCompanionStatus;
-        clickyConfigurationStore.ConfigurationChanged += ApplyShowClickySetting;
-        SyncStartWithWindowsFromRegistry();
-        clickyConfigurationStore.ConfigurationChanged += ApplyStartWithWindowsSetting;
+        clickyConfigurationStore.ConfigurationChanged += parts.ApplyShowClickySetting;
+        parts.SyncStartWithWindowsFromRegistry();
+        clickyConfigurationStore.ConfigurationChanged += parts.ApplyStartWithWindowsSetting;
 
-        speechToTextTranscriber = SpeechToTextTranscriberFactory.Create(clickyConfigurationStore.CurrentConfiguration.Voice);
-        speechToTextTranscriber.StatusChanged += status => Dispatcher.BeginInvoke(() => companionPanelWindow.SetVoiceNote(status));
+        ISpeechToTextTranscriber speechToTextTranscriber = SpeechToTextTranscriberFactory.Create(clickyConfigurationStore.CurrentConfiguration.Voice);
+        parts.SpeechToTextTranscriber = speechToTextTranscriber;
+        speechToTextTranscriber.StatusChanged += parts.ShowVoiceNoteFromAnyThread;
         speechToTextTranscriber.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
-        textToSpeechSpeaker = new KokoroLocalSpeaker { PrerenderedLines = SpokenFillers.Phrases };
-        textToSpeechSpeaker.StatusChanged += status => Dispatcher.BeginInvoke(() => companionPanelWindow.SetVoiceNote(status));
+        ITextToSpeechSpeaker textToSpeechSpeaker = new KokoroLocalSpeaker { PrerenderedLines = SpokenFillers.Phrases };
+        parts.TextToSpeechSpeaker = textToSpeechSpeaker;
+        textToSpeechSpeaker.StatusChanged += parts.ShowVoiceNoteFromAnyThread;
         textToSpeechSpeaker.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
-        microphoneRecorder = new MicrophoneRecorder { KeepOpenAfterRecording = GetMicrophoneKeepOpenTime(clickyConfigurationStore.CurrentConfiguration.Voice) };
-        clickyConfigurationStore.ConfigurationChanged += ApplyVoiceSettings;
+        MicrophoneRecorder microphoneRecorder = new() { KeepOpenAfterRecording = ClickyAppParts.GetMicrophoneKeepOpenTime(clickyConfigurationStore.CurrentConfiguration.Voice) };
+        parts.MicrophoneRecorder = microphoneRecorder;
+        clickyConfigurationStore.ConfigurationChanged += parts.ApplyVoiceSettings;
         // One owner for the voice state and one answer path, shared by push-to-talk and the typed question.
         CompanionInteractionStateMachine companionInteractionStateMachine = new(cursorOverlayManager.SetVoiceState);
+        parts.InteractionStateMachine = companionInteractionStateMachine;
         TypedScreenQuestionRunner typedScreenQuestionRunner = new(cursorOverlayManager, displayMonitorCatalog,
             TypedScreenQuestionRunner.CreateRouter(clickyConfigurationStore), new CompanionConversationHistory(),
             companionInteractionStateMachine, textToSpeechSpeaker);
-        _ = ShowAnswersInPanelAsync(typedScreenQuestionRunner.TurnEventLog.Follow(0, appExitCancellation.Token));
+        _ = parts.ShowAnswersInPanelAsync(typedScreenQuestionRunner.TurnEventLog.Follow(0, parts.AppExitCancellation.Token));
         // Guided walkthroughs (E11): the user's clicks and scrolls on screen move a step-by-step answer on.
-        globalMouseHook = new GlobalMouseHook();
+        GlobalMouseHook globalMouseHook = new();
+        parts.GlobalMouseHook = globalMouseHook;
         CursorOverlayManager overlayManager = cursorOverlayManager;
-        guidedWalkthrough = new GuidedWalkthrough(globalMouseHook, new ScreenSettleWaiter(), new GuidedWalkthroughHost
+        GuidedWalkthrough guidedWalkthrough = new(globalMouseHook, new ScreenSettleWaiter(), new GuidedWalkthroughHost
         {
             DrawTarget = overlayManager.Draw,
             RemoveTarget = () => overlayManager.RemoveMarks(ScreenMarkKind.TargetRing),
@@ -102,14 +111,15 @@ public partial class App : Application
             StartFollowUp = trigger => typedScreenQuestionRunner.AnswerFollowUpAsync(trigger),
             IsTalkKeyHeld = () => companionInteractionStateMachine.CurrentState == CompanionVoiceState.Listening
         });
+        parts.GuidedWalkthrough = guidedWalkthrough;
         typedScreenQuestionRunner.Walkthrough = guidedWalkthrough;
         typedScreenQuestionRunner.Memory = new CompanionMemory(CompanionMemory.PathNextTo(clickyConfigurationStore.ConfigurationFilePath));
         ClickyConfigurationStore configurationStore = clickyConfigurationStore;
         typedScreenQuestionRunner.ShouldReadBrowserPage = () => configurationStore.CurrentConfiguration.ReadBrowserPage;
         typedScreenQuestionRunner.ShouldReadControlOutline = () => configurationStore.CurrentConfiguration.ReadControlOutline;
+        typedScreenQuestionRunner.ShouldReadScreenText = () => configurationStore.CurrentConfiguration.ReadScreenText;
         typedScreenQuestionRunner.ShouldSaveTurns = () => configurationStore.CurrentConfiguration.SaveTurns;
-        typedScreenQuestionRunner.GetWaitingPhraseDelay = () =>
-            configurationStore.CurrentConfiguration.Voice.WaitingPhraseDelaySeconds is > 0 and var seconds ? TimeSpan.FromSeconds(seconds) : null;
+        typedScreenQuestionRunner.GetWaitingPhraseDelay = () => ClickyAppParts.GetWaitingPhraseDelay(configurationStore.CurrentConfiguration.Voice);
         // The history peek at the top of the screen: every answered turn is saved (encrypted, text only) and shown there.
         HistorySettings historySettings = clickyConfigurationStore.CurrentConfiguration.History;
         ConversationLog history = new(ConversationLog.FolderNextTo(clickyConfigurationStore.ConfigurationFilePath)) { Keep = historySettings.Keep };
@@ -117,178 +127,273 @@ public partial class App : Application
         HistoryPeekWindow peek = new(displayMonitorCatalog, history, () => configurationStore.CurrentConfiguration.PushToTalkShortcut);
         peek.Show();
         peek.Apply(historySettings);
-        typedScreenQuestionRunner.TurnFinished = (question, reply, isVoice, backend) =>
-        {
-            try
-            {
-                (ConversationSession session, ConversationTurn turn) = history.Append(question, reply, isVoice, backend);
-                peek.AddTurn(session, turn);
-            }
-            catch (Exception exception)
-            {
-                // The answer was already given; a history problem must not turn it into a failed turn.
-                Console.WriteLine($"Couldn't add the turn to the history: {exception}");
-            }
-        };
-        conversationLog = history;
-        historyPeekWindow = peek;
-        clickyConfigurationStore.ConfigurationChanged += ApplyHistorySettings;
+        parts.ConversationLog = history;
+        parts.HistoryPeekWindow = peek;
+        typedScreenQuestionRunner.TurnFinished = parts.AddTurnToHistory;
+        clickyConfigurationStore.ConfigurationChanged += parts.ApplyHistorySettings;
         // Background jobs: a finished one is announced (when Clicky isn't talking) and its summary shown on a card.
-        ITextToSpeechSpeaker speaker = textToSpeechSpeaker;
-        agentJobManager = new Clicky.Windows.Agents.AgentJobManager(() => configurationStore.CurrentConfiguration.Agents,
+        Clicky.Windows.Agents.AgentJobManager agentJobManager = new(() => configurationStore.CurrentConfiguration.Agents,
             () => configurationStore.CurrentConfiguration.ClaudeCodeCli, () => configurationStore.CurrentConfiguration.CodexCli,
-            job => Dispatcher.BeginInvoke(() =>
-            {
-                string headline = job.Status switch
-                {
-                    Clicky.Windows.Agents.AgentJobStatus.Done => $"{job.Title} is done.",
-                    Clicky.Windows.Agents.AgentJobStatus.NeedsYou => $"{job.Title} has a question for you.",
-                    _ => $"{job.Title} didn't work out."
-                };
-                ResultCardWindow.Show(headline, $"{job.LastMessage}\n\n**Folder:** {job.Folder}");
-                if (companionInteractionStateMachine.CurrentState == CompanionVoiceState.Idle) _ = speaker.SpeakAsync(headline, CancellationToken.None);
-            }));
+            job => Dispatcher.BeginInvoke(() => parts.AnnounceFinishedJob(job)));
+        parts.AgentJobManager = agentJobManager;
         typedScreenQuestionRunner.AgentJobs = agentJobManager;
-        agentJobManager.JobsChanged += () => Dispatcher.BeginInvoke(() => companionPanelWindow.SetJobs(agentJobManager.Jobs));
-        companionPanelWindow.StopJobsRequested += () => { foreach (var job in agentJobManager.Jobs) agentJobManager.Stop(job.Id); };
+        // Lambdas in excluded methods carry the attribute too: coverlet still counts their branches otherwise.
+        agentJobManager.JobsChanged += [ExcludeFromCodeCoverage] () => Dispatcher.BeginInvoke([ExcludeFromCodeCoverage] () => companionPanelWindow.SetJobs(agentJobManager.Jobs));
+        companionPanelWindow.StopJobsRequested += [ExcludeFromCodeCoverage] () => { foreach (var job in agentJobManager.Jobs) agentJobManager.Stop(job.Id); };
         companionPanelWindow.JobsFolder = agentJobManager.JobsRootFolder;
-        highlightGesture = new HighlightGesture(globalMouseHook, overlayManager.ShowHighlightTrail, overlayManager.HideHighlightTrail);
-        HighlightGesture highlighter = highlightGesture;
-        pushToTalkDictation = new PushToTalkDictation(cursorOverlayManager, speechToTextTranscriber,
+        HighlightGesture highlighter = new(globalMouseHook, overlayManager.ShowHighlightTrail, overlayManager.HideHighlightTrail);
+        parts.HighlightGesture = highlighter;
+        PushToTalkDictation pushToTalkDictation = new(cursorOverlayManager, speechToTextTranscriber,
             companionPanelWindow.SetVoiceNote, Dispatcher, microphoneRecorder, interactionStateMachine: companionInteractionStateMachine,
             answerTranscriptAsync: (transcript, turnId, cancellationToken) =>
                 typedScreenQuestionRunner.AnswerAsync(transcript, callerCancellationToken: cancellationToken, turnId: turnId,
                     screenCapturesTask: typedScreenQuestionRunner.TakeCaptureFromPress()),
             turnEventLog: typedScreenQuestionRunner.TurnEventLog,
             onReleaseWithoutQuestion: typedScreenQuestionRunner.DiscardPrestartedAnswer);
-        this.typedScreenQuestionRunner = typedScreenQuestionRunner;
+        parts.PushToTalkDictation = pushToTalkDictation;
+        parts.TypedScreenQuestionRunner = typedScreenQuestionRunner;
 
         // An invalid shortcut falls back to ctrl+alt (TryParse's out value); the panel explains why.
         PushToTalkShortcut.TryParse(clickyConfigurationStore.CurrentConfiguration.PushToTalkShortcut, out PushToTalkShortcut pushToTalkShortcut);
-        pushToTalkKeyboardHook = new GlobalPushToTalkKeyboardHook(pushToTalkShortcut);
+        GlobalPushToTalkKeyboardHook pushToTalkKeyboardHook = new(pushToTalkShortcut);
+        parts.PushToTalkKeyboardHook = pushToTalkKeyboardHook;
         // Hold to talk, or double-tap to listen hands-free until the next tap (E10 T10.9).
-        PushToTalkGestureRecognizer pushToTalkGestureRecognizer = new();
-        System.Diagnostics.Stopwatch gestureClock = System.Diagnostics.Stopwatch.StartNew();
-        System.Windows.Threading.DispatcherTimer handsFreeCapTimer = new();
-        void ApplyGesture(PushToTalkGestureAction? gestureAction)
-        {
-            switch (gestureAction)
-            {
-                case PushToTalkGestureAction.StartListening:
-                    // Like the Mac: talking over Clicky cancels its answer and cuts its speech off.
-                    typedScreenQuestionRunner.InterruptCurrentAnswer();
-                    pushToTalkDictation.HandleShortcutTransition(PushToTalkShortcutTransition.Pressed);
-                    // While the microphone opens; the screen is captured while the user talks (E10 T10.2).
-                    typedScreenQuestionRunner.CaptureOnPress();
-                    highlighter.Begin(); // Moving the mouse while talking highlights what "this" is (E11 T11.23).
-                    break;
-                case PushToTalkGestureAction.StopAndAnswer:
-                    typedScreenQuestionRunner.SetHighlightForNextVoiceTurn(highlighter.End());
-                    pushToTalkDictation.HandleShortcutTransition(PushToTalkShortcutTransition.Released);
-                    break;
-                case PushToTalkGestureAction.StopAndDiscard:
-                    highlighter.End();
-                    pushToTalkDictation.DiscardRecording();
-                    break;
-            }
-            handsFreeCapTimer.Stop();
-            if (pushToTalkGestureRecognizer.HandsFreeDeadline is { } handsFreeDeadline)
-            {
-                if (gestureAction is null) companionPanelWindow.SetVoiceNote("Listening hands-free. Tap the shortcut again to send.");
-                handsFreeCapTimer.Interval = TimeSpan.FromTicks(Math.Max(1, (handsFreeDeadline - gestureClock.Elapsed).Ticks));
-                handsFreeCapTimer.Start();
-            }
-        }
-        handsFreeCapTimer.Tick += (_, _) => ApplyGesture(pushToTalkGestureRecognizer.HandleTimeElapsed(gestureClock.Elapsed));
-        // Raised on the hook thread, which must return fast; the overlay lives on the UI thread.
-        // The time is taken here, when the key moved: the UI thread can be busy for a while starting to listen, and a tap
-        // timed on arrival there would look like a hold.
-        pushToTalkKeyboardHook.ShortcutTransitioned += shortcutTransition =>
-        {
-            TimeSpan transitionTime = gestureClock.Elapsed;
-            Dispatcher.BeginInvoke(() =>
-            {
-                // While the dictation notepad listens, ctrl+alt (part of its own shortcut) is not a question.
-                if (dictationNotepadSession?.IsListening == true) return;
-                PushToTalkGestureAction? gestureAction = pushToTalkGestureRecognizer.Handle(shortcutTransition, transitionTime);
-                // Tap and gap timings vary by person and shortcut; this line is how they get tuned.
-                Console.WriteLine($"Push-to-talk {shortcutTransition} at {transitionTime.TotalMilliseconds:F0} ms -> " +
-                    $"{gestureAction?.ToString() ?? (pushToTalkGestureRecognizer.IsHandsFree ? "hands-free" : "nothing")}");
-                ApplyGesture(gestureAction);
-            });
-        };
+        pushToTalkKeyboardHook.ShortcutTransitioned += parts.HandlePushToTalkShortcutTransition;
         // The dictation notepad (E12): its shortcut starts it, and pressed again types the note into the app that was in front.
-        dictationSpeechToText = new DictationSpeechToText(speechToTextTranscriber);
-        dictationSpeechToText.StatusChanged += status => Dispatcher.BeginInvoke(() => companionPanelWindow?.SetVoiceNote(status));
-        ApplyDictationSettings(clickyConfigurationStore.CurrentConfiguration);
-        dictationNotepadSession = new DictationNotepadSession(microphoneRecorder, dictationSpeechToText, () =>
-            {
-                dictationCorrector?.Prepare(); // Retries a model that failed to load.
-                return dictationCorrector;
-            },
+        DictationSpeechToText dictationSpeechToText = new(speechToTextTranscriber);
+        parts.DictationSpeechToText = dictationSpeechToText;
+        dictationSpeechToText.StatusChanged += parts.ShowVoiceNoteFromAnyThread;
+        parts.ApplyDictationSettings(clickyConfigurationStore.CurrentConfiguration);
+        parts.DictationNotepadSession = new DictationNotepadSession(microphoneRecorder, dictationSpeechToText, parts.PrepareDictationCorrector,
             targetWindow => new DictationNotepadWindow(targetWindow, clickyConfigurationStore), TextInsertion.ForegroundWindow, TextInsertion.InsertAsync,
             () => $"Press {clickyConfigurationStore.CurrentConfiguration.Dictation.Shortcut} to type it in, Esc to cancel.", TextInsertion.CopyPrivately);
-        DictationNotepadSession dictation = dictationNotepadSession;
-        async void StartOrFinishDictation()
-        {
-            try
-            {
-                if (dictation.IsListening)
-                {
-                    await dictation.StopAndInsertAsync();
-                    return;
-                }
-                // ctrl+alt+space begins as a ctrl+alt press, which started a push-to-talk recording: drop it quietly.
-                pushToTalkGestureRecognizer.Cancel();
-                handsFreeCapTimer.Stop();
-                highlighter.End();
-                await pushToTalkDictation.DiscardRecording();
-                typedScreenQuestionRunner.InterruptCurrentAnswer(); // Clicky stops talking, so the note can't pick up its voice.
-                await dictation.StartAsync();
-            }
-            catch (Exception exception)
-            {
-                Console.WriteLine($"Dictation notepad failed: {exception}");
-            }
-        }
-        typedScreenQuestionRunner.StartDictation = () => Dispatcher.BeginInvoke(() => { if (!dictation.IsListening) StartOrFinishDictation(); });
-        pushToTalkKeyboardHook.DictationShortcutTransitioned += shortcutTransition =>
-        {
-            if (shortcutTransition == PushToTalkShortcutTransition.Pressed) Dispatcher.BeginInvoke(StartOrFinishDictation);
-        };
+        typedScreenQuestionRunner.StartDictation = parts.StartDictationIfNotListening;
+        pushToTalkKeyboardHook.DictationShortcutTransitioned += parts.HandleDictationShortcutTransition;
         if (!pushToTalkKeyboardHook.Start())
         {
             Console.WriteLine("Clicky couldn't install its push-to-talk keyboard hook.");
         }
 
-        clickyConfigurationStore.ConfigurationChanged += ApplyPushToTalkShortcutSetting;
-        clickyConfigurationStore.ConfigurationChanged += ApplyDictationSettings;
+        clickyConfigurationStore.ConfigurationChanged += parts.ApplyPushToTalkShortcutSetting;
+        clickyConfigurationStore.ConfigurationChanged += parts.ApplyDictationSettings;
 
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
         trayContextMenu = new TrayContextMenu(clickyConfigurationStore, askAboutScreenRequested: typedScreenQuestionRunner.Run,
-            testPointingRequested: pointingTestTour.Run, speakTestLineRequested: SpeakTestLine,
-            saveDebugScreenshotsRequested: SaveDebugScreenshots, quitRequested: Shutdown,
-            showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: ClearConversationHistory);
+            testPointingRequested: pointingTestTour.Run, speakTestLineRequested: parts.SpeakTestLine,
+            saveDebugScreenshotsRequested: parts.SaveDebugScreenshots, quitRequested: Shutdown,
+            showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory);
         trayIconManager = new TrayIconManager(trayContextMenu.ContextMenuStrip);
         trayIconManager.TrayIconLeftClicked += companionPanelWindow.TogglePanel;
         clickyConfigurationStore.WatchForHandEdits(Dispatcher);
         // Once startup has settled: pay the first press's one-time costs now (E12 T12.4).
         Dispatcher.BeginInvoke(async () => await StartupWarmUp.RunAsync(cursorOverlayManager, displayMonitorCatalog, microphoneRecorder),
-            System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            DispatcherPriority.ApplicationIdle);
     }
 
-    private void ApplyShowClickySetting(ClickyConfiguration clickyConfiguration)
+    [ExcludeFromCodeCoverage(Justification = "Runs only when the real WPF Application exits; the tray icon it removes can't exist in a test. " +
+        "Everything else it stops is ClickyAppParts.Shutdown, which is tested.")]
+    protected override void OnExit(ExitEventArgs exitEventArgs)
     {
-        cursorOverlayManager?.SetCursorAlwaysVisible(clickyConfiguration.IsClickyCursorAlwaysVisible);
+        clickyAppParts?.AppExitCancellation.Cancel();
+        // Tray icon first: Dispose hides it, so no ghost icon is left behind.
+        trayIconManager?.Dispose();
+        trayContextMenu?.Dispose();
+        clickyAppParts?.Shutdown();
+        singleInstanceMutex?.Dispose();
+        base.OnExit(exitEventArgs);
+    }
+}
+
+/// <summary>
+/// What <see cref="App.OnStartup"/> builds, and the handlers that keep it in step with the config, the shortcuts and the tray
+/// menu. Kept out of <see cref="Application"/> (one per process, and it owns the tray) so they can be tested; the
+/// <c>required</c> members are the parts that touch the registry, show dialogs, load models or read the clock.
+/// </summary>
+internal sealed class ClickyAppParts
+{
+    private readonly Dispatcher dispatcher;
+    private readonly PushToTalkGestureRecognizer pushToTalkGestureRecognizer = new();
+    private readonly DispatcherTimer handsFreeCapTimer;
+    private IDictationCorrector? dictationCorrector; // null when dictation polish is off
+
+    public ClickyAppParts(Dispatcher dispatcher)
+    {
+        this.dispatcher = dispatcher;
+        handsFreeCapTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher);
+        handsFreeCapTimer.Tick += (_, _) => ApplyGesture(pushToTalkGestureRecognizer.HandleTimeElapsed(GetGestureTime!()));
+    }
+
+    /// <summary>One line on the companion panel: a transcript, a model's progress, how a turn ended.</summary>
+    public required Action<string> ShowVoiceNote { get; init; }
+    public required Func<bool> IsStartWithWindowsRegistered { get; init; }
+    public required Action<bool> SetStartWithWindowsRegistered { get; init; }
+    public required Func<bool> ConfirmClearConversationHistory { get; init; }
+    public required Action<string> ShowErrorMessage { get; init; }
+    public required Func<IReadOnlyList<DisplayMonitor>, Task> SaveDebugScreenshotsAsync { get; init; }
+    public required Func<string, IDictationCorrector> CreateDictationCorrector { get; init; }
+    public required Action<string, string> ShowResultCard { get; init; }
+    /// <summary>A steady clock for the push-to-talk gesture timings.</summary>
+    public required Func<TimeSpan> GetGestureTime { get; init; }
+
+    public CancellationTokenSource AppExitCancellation { get; } = new();
+    public ClickyConfigurationStore? ClickyConfigurationStore { get; set; }
+    public Window? CompanionPanelWindow { get; set; }
+    public DisplayMonitorCatalog? DisplayMonitorCatalog { get; set; }
+    public CursorOverlayManager? CursorOverlayManager { get; set; }
+    public GlobalPushToTalkKeyboardHook? PushToTalkKeyboardHook { get; set; }
+    public ISpeechToTextTranscriber? SpeechToTextTranscriber { get; set; }
+    public PushToTalkDictation? PushToTalkDictation { get; set; }
+    public MicrophoneRecorder? MicrophoneRecorder { get; set; }
+    public DictationNotepadSession? DictationNotepadSession { get; set; }
+    public DictationSpeechToText? DictationSpeechToText { get; set; }
+    public ITextToSpeechSpeaker? TextToSpeechSpeaker { get; set; }
+    public CompanionInteractionStateMachine? InteractionStateMachine { get; set; }
+    public TypedScreenQuestionRunner? TypedScreenQuestionRunner { get; set; }
+    public GlobalMouseHook? GlobalMouseHook { get; set; }
+    public GuidedWalkthrough? GuidedWalkthrough { get; set; }
+    public HighlightGesture? HighlightGesture { get; set; }
+    public Clicky.Windows.Agents.AgentJobManager? AgentJobManager { get; set; }
+    public ConversationLog? ConversationLog { get; set; }
+    public HistoryPeekWindow? HistoryPeekWindow { get; set; }
+
+    internal bool IsHandsFreeCapTimerRunning => handsFreeCapTimer.IsEnabled;
+    internal TimeSpan HandsFreeCapTimerInterval => handsFreeCapTimer.Interval;
+
+    /// <summary>For status raised on a model's or the microphone's own thread.</summary>
+    public void ShowVoiceNoteFromAnyThread(string status) => dispatcher.BeginInvoke(() => ShowVoiceNote(status));
+
+    public static TimeSpan? GetWaitingPhraseDelay(VoiceSettings voiceSettings) =>
+        voiceSettings.WaitingPhraseDelaySeconds is > 0 and var seconds ? TimeSpan.FromSeconds(seconds) : null;
+
+    /// <summary>Every answered turn is saved (encrypted, text only) and shown in the history peek.</summary>
+    public void AddTurnToHistory(string question, string reply, bool isVoice, string backend)
+    {
+        try
+        {
+            (ConversationSession session, ConversationTurn turn) = ConversationLog!.Append(question, reply, isVoice, backend);
+            HistoryPeekWindow!.AddTurn(session, turn);
+        }
+        catch (Exception exception)
+        {
+            // The answer was already given; a history problem must not turn it into a failed turn.
+            Console.WriteLine($"Couldn't add the turn to the history: {exception}");
+        }
+    }
+
+    /// <summary>A finished background job is shown on a card, and said aloud when Clicky isn't talking.</summary>
+    public void AnnounceFinishedJob(Clicky.Windows.Agents.AgentJob job)
+    {
+        string headline = job.Status switch
+        {
+            Clicky.Windows.Agents.AgentJobStatus.Done => $"{job.Title} is done.",
+            Clicky.Windows.Agents.AgentJobStatus.NeedsYou => $"{job.Title} has a question for you.",
+            _ => $"{job.Title} didn't work out."
+        };
+        ShowResultCard(headline, $"{job.LastMessage}\n\n**Folder:** {job.Folder}");
+        if (InteractionStateMachine!.CurrentState == CompanionVoiceState.Idle) _ = TextToSpeechSpeaker!.SpeakAsync(headline, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Raised on the hook thread, which must return fast; the overlay lives on the UI thread. The time is taken here, when the
+    /// key moved: the UI thread can be busy for a while starting to listen, and a tap timed on arrival there would look like a hold.
+    /// </summary>
+    public void HandlePushToTalkShortcutTransition(PushToTalkShortcutTransition shortcutTransition)
+    {
+        TimeSpan transitionTime = GetGestureTime();
+        dispatcher.BeginInvoke(() =>
+        {
+            // While the dictation notepad listens, ctrl+alt (part of its own shortcut) is not a question.
+            if (DictationNotepadSession?.IsListening == true) return;
+            PushToTalkGestureAction? gestureAction = pushToTalkGestureRecognizer.Handle(shortcutTransition, transitionTime);
+            // Tap and gap timings vary by person and shortcut; this line is how they get tuned.
+            Console.WriteLine($"Push-to-talk {shortcutTransition} at {transitionTime.TotalMilliseconds:F0} ms -> " +
+                $"{gestureAction?.ToString() ?? (pushToTalkGestureRecognizer.IsHandsFree ? "hands-free" : "nothing")}");
+            ApplyGesture(gestureAction);
+        });
+    }
+
+    /// <summary>Hold to talk, or double-tap to listen hands-free until the next tap (E10 T10.9).</summary>
+    private void ApplyGesture(PushToTalkGestureAction? gestureAction)
+    {
+        switch (gestureAction)
+        {
+            case PushToTalkGestureAction.StartListening:
+                // Like the Mac: talking over Clicky cancels its answer and cuts its speech off.
+                TypedScreenQuestionRunner!.InterruptCurrentAnswer();
+                PushToTalkDictation!.HandleShortcutTransition(PushToTalkShortcutTransition.Pressed);
+                // While the microphone opens; the screen is captured while the user talks (E10 T10.2).
+                TypedScreenQuestionRunner.CaptureOnPress();
+                HighlightGesture!.Begin(); // Moving the mouse while talking highlights what "this" is (E11 T11.23).
+                break;
+            case PushToTalkGestureAction.StopAndAnswer:
+                TypedScreenQuestionRunner!.SetHighlightForNextVoiceTurn(HighlightGesture!.End());
+                PushToTalkDictation!.HandleShortcutTransition(PushToTalkShortcutTransition.Released);
+                break;
+            case PushToTalkGestureAction.StopAndDiscard:
+                HighlightGesture!.End();
+                PushToTalkDictation!.DiscardRecording();
+                break;
+        }
+        handsFreeCapTimer.Stop();
+        if (pushToTalkGestureRecognizer.HandsFreeDeadline is { } handsFreeDeadline)
+        {
+            if (gestureAction is null) ShowVoiceNote("Listening hands-free. Tap the shortcut again to send.");
+            handsFreeCapTimer.Interval = TimeSpan.FromTicks(Math.Max(1, (handsFreeDeadline - GetGestureTime()).Ticks));
+            handsFreeCapTimer.Start();
+        }
+    }
+
+    /// <summary>The dictation notepad's shortcut: starts it, and pressed again types the note into the app that was in front.</summary>
+    public void HandleDictationShortcutTransition(PushToTalkShortcutTransition shortcutTransition)
+    {
+        if (shortcutTransition == PushToTalkShortcutTransition.Pressed) dispatcher.BeginInvoke(StartOrFinishDictation);
+    }
+
+    /// <summary>A turn asked for the notepad: start it unless it's already listening.</summary>
+    public void StartDictationIfNotListening() => dispatcher.BeginInvoke(() => { if (!DictationNotepadSession!.IsListening) StartOrFinishDictation(); });
+
+    private async void StartOrFinishDictation()
+    {
+        try
+        {
+            if (DictationNotepadSession!.IsListening)
+            {
+                await DictationNotepadSession.StopAndInsertAsync();
+                return;
+            }
+            // ctrl+alt+space begins as a ctrl+alt press, which started a push-to-talk recording: drop it quietly.
+            pushToTalkGestureRecognizer.Cancel();
+            handsFreeCapTimer.Stop();
+            HighlightGesture!.End();
+            await PushToTalkDictation!.DiscardRecording();
+            TypedScreenQuestionRunner!.InterruptCurrentAnswer(); // Clicky stops talking, so the note can't pick up its voice.
+            await DictationNotepadSession.StartAsync();
+        }
+        catch (Exception exception)
+        {
+            Console.WriteLine($"Dictation notepad failed: {exception}");
+        }
+    }
+
+    /// <summary>The notepad's corrector, retrying a model that failed to load.</summary>
+    public IDictationCorrector? PrepareDictationCorrector()
+    {
+        dictationCorrector?.Prepare();
+        return dictationCorrector;
+    }
+
+    public void ApplyShowClickySetting(ClickyConfiguration clickyConfiguration)
+    {
+        CursorOverlayManager?.SetCursorAlwaysVisible(clickyConfiguration.IsClickyCursorAlwaysVisible);
     }
 
     /// <summary>The registry is the truth on start (the user may have removed the value, or moved the exe).</summary>
-    private void SyncStartWithWindowsFromRegistry()
+    public void SyncStartWithWindowsFromRegistry()
     {
         bool isRegistered;
         try
         {
-            isRegistered = WindowsStartupRegistration.IsEnabled();
+            isRegistered = IsStartWithWindowsRegistered();
         }
         catch (Exception exception)
         {
@@ -296,89 +401,87 @@ public partial class App : Application
             return;
         }
 
-        if (clickyConfigurationStore!.CurrentConfiguration.StartWithWindows != isRegistered)
-            clickyConfigurationStore.UpdateAndSave(configuration => configuration.StartWithWindows = isRegistered);
+        if (ClickyConfigurationStore!.CurrentConfiguration.StartWithWindows != isRegistered)
+            ClickyConfigurationStore.UpdateAndSave(configuration => configuration.StartWithWindows = isRegistered);
     }
 
-    private void ApplyStartWithWindowsSetting(ClickyConfiguration clickyConfiguration)
+    public void ApplyStartWithWindowsSetting(ClickyConfiguration clickyConfiguration)
     {
         try
         {
-            if (WindowsStartupRegistration.IsEnabled() == clickyConfiguration.StartWithWindows) return;
-            WindowsStartupRegistration.SetEnabled(clickyConfiguration.StartWithWindows);
+            if (IsStartWithWindowsRegistered() == clickyConfiguration.StartWithWindows) return;
+            SetStartWithWindowsRegistered(clickyConfiguration.StartWithWindows);
             Console.WriteLine($"Start with Windows turned {(clickyConfiguration.StartWithWindows ? "on" : "off")}.");
         }
         catch (Exception exception)
         {
             Console.WriteLine($"Couldn't change Start with Windows: {exception.Message}");
             // Put the toggle back to what the registry really says; that save finds them equal and stops.
-            Dispatcher.BeginInvoke(SyncStartWithWindowsFromRegistry);
+            dispatcher.BeginInvoke(SyncStartWithWindowsFromRegistry);
         }
     }
 
-    private void ApplyHistorySettings(ClickyConfiguration clickyConfiguration)
+    public void ApplyHistorySettings(ClickyConfiguration clickyConfiguration)
     {
-        if (conversationLog is not null) conversationLog.Keep = clickyConfiguration.History.Keep;
-        historyPeekWindow?.Apply(clickyConfiguration.History);
+        if (ConversationLog is not null) ConversationLog.Keep = clickyConfiguration.History.Keep;
+        HistoryPeekWindow?.Apply(clickyConfiguration.History);
     }
 
     /// <summary>Tray "Clear conversation history…": deletes every saved conversation after the user says yes.</summary>
-    private void ClearConversationHistory()
+    public void ClearConversationHistory()
     {
-        if (conversationLog is null) return;
-        MessageBoxResult answer = MessageBox.Show("This deletes every saved conversation on this PC. You can't undo it.",
-            "Clear conversation history?", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
-        if (answer != MessageBoxResult.Yes) return;
-        conversationLog.Clear();
-        historyPeekWindow?.Reload();
+        if (ConversationLog is null) return;
+        if (!ConfirmClearConversationHistory()) return;
+        ConversationLog.Clear();
+        HistoryPeekWindow?.Reload();
         Console.WriteLine("Conversation history cleared.");
     }
 
-    private void ApplyVoiceSettings(ClickyConfiguration clickyConfiguration)
+    public void ApplyVoiceSettings(ClickyConfiguration clickyConfiguration)
     {
-        speechToTextTranscriber?.Prepare(clickyConfiguration.Voice);
-        textToSpeechSpeaker?.Prepare(clickyConfiguration.Voice);
-        if (microphoneRecorder is not null) microphoneRecorder.KeepOpenAfterRecording = GetMicrophoneKeepOpenTime(clickyConfiguration.Voice);
+        SpeechToTextTranscriber?.Prepare(clickyConfiguration.Voice);
+        TextToSpeechSpeaker?.Prepare(clickyConfiguration.Voice);
+        if (MicrophoneRecorder is not null) MicrophoneRecorder.KeepOpenAfterRecording = GetMicrophoneKeepOpenTime(clickyConfiguration.Voice);
     }
 
     /// <summary>A follow-up within two minutes records at once instead of waiting 0.35–1.3 s for the device to open.</summary>
-    private static TimeSpan GetMicrophoneKeepOpenTime(VoiceSettings voiceSettings) =>
+    public static TimeSpan GetMicrophoneKeepOpenTime(VoiceSettings voiceSettings) =>
         voiceSettings.InstantListening ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(2);
 
     /// <summary>Tray debug item (E7 checkpoint): speaks a reply-length line; push-to-talk or a second click interrupts it.</summary>
-    private async void SpeakTestLine()
+    public async void SpeakTestLine()
     {
-        if (textToSpeechSpeaker is null) return;
+        if (TextToSpeechSpeaker is null) return;
         System.Diagnostics.Stopwatch speechStopwatch = System.Diagnostics.Stopwatch.StartNew();
-        await textToSpeechSpeaker.SpeakAsync("Hi, I'm Clicky. Hold control and alt, ask me about anything on your screen, " +
+        await TextToSpeechSpeaker.SpeakAsync("Hi, I'm Clicky. Hold control and alt, ask me about anything on your screen, " +
             "and I'll point you right to it.", CancellationToken.None);
         Console.WriteLine($"Speak test line finished after {speechStopwatch.ElapsedMilliseconds} ms");
     }
 
-    private async void SaveDebugScreenshots()
+    public async void SaveDebugScreenshots()
     {
-        if (displayMonitorCatalog is null) return;
+        if (DisplayMonitorCatalog is null) return;
         try
         {
-            await DebugScreenshotWriter.SaveAndOpenFolderAsync(displayMonitorCatalog.Monitors);
+            await SaveDebugScreenshotsAsync(DisplayMonitorCatalog.Monitors);
         }
         catch (Exception exception)
         {
-            MessageBox.Show($"Clicky couldn't save debug screenshots: {exception.Message}", "Clicky");
+            ShowErrorMessage($"Clicky couldn't save debug screenshots: {exception.Message}");
         }
     }
 
-    private void ApplyPushToTalkShortcutSetting(ClickyConfiguration clickyConfiguration)
+    public void ApplyPushToTalkShortcutSetting(ClickyConfiguration clickyConfiguration)
     {
         PushToTalkShortcut.TryParse(clickyConfiguration.PushToTalkShortcut, out PushToTalkShortcut pushToTalkShortcut);
-        pushToTalkKeyboardHook?.ChangeShortcut(pushToTalkShortcut);
+        PushToTalkKeyboardHook?.ChangeShortcut(pushToTalkShortcut);
     }
 
     /// <summary>
     /// The dictation shortcut (one with a non-modifier key; "" or an invalid one turns it off) and the correction model, which
     /// is replaced when its setting changes and loads on the next dictation.
     /// </summary>
-    private void ApplyDictationSettings(ClickyConfiguration clickyConfiguration)
+    public void ApplyDictationSettings(ClickyConfiguration clickyConfiguration)
     {
         DictationSettings settings = clickyConfiguration.Dictation;
         DictationPolish.LogText = settings.LogText;
@@ -386,31 +489,31 @@ public partial class App : Application
             && dictationShortcut.TriggerVirtualKeyCode is not null;
         if (!isShortcutValid && settings.Shortcut.Trim().Length > 0)
             Console.WriteLine($"Dictation shortcut \"{settings.Shortcut}\" needs a key besides the modifiers (like ctrl+alt+space); dictation shortcut off.");
-        pushToTalkKeyboardHook?.ChangeDictationShortcut(isShortcutValid ? dictationShortcut : null);
+        PushToTalkKeyboardHook?.ChangeDictationShortcut(isShortcutValid ? dictationShortcut : null);
 
         string speechModel = settings.SpeechModel.Trim().ToLowerInvariant();
         if (speechModel is not (DictationSettings.NemotronSpeechModel or DictationSettings.ParakeetSpeechModel or DictationSettings.ApiSpeechModel or ""))
             Console.WriteLine($"Dictation speechModel \"{settings.SpeechModel}\" isn't \"nemotron\", \"parakeet\" or \"api\"; using nemotron.");
-        dictationSpeechToText?.Use(settings);
+        DictationSpeechToText?.Use(settings);
 
         string? wantedModel = settings.Polish && settings.PolishModel.Trim().Length > 0 ? settings.PolishModel.Trim() : null;
         if (wantedModel == dictationCorrector?.Name) return;
         dictationCorrector?.Dispose();
-        dictationCorrector = wantedModel is null ? null : DictationCorrectors.Create(wantedModel);
+        dictationCorrector = wantedModel is null ? null : CreateDictationCorrector(wantedModel);
         // Loaded now, not on the first dictation: phrases spoken while it loads can't be corrected (13 Nov test).
         dictationCorrector?.Prepare();
         if (dictationCorrector is not null)
-            dictationCorrector.StatusChanged += status => Dispatcher.BeginInvoke(() => companionPanelWindow?.SetVoiceNote(status));
+            dictationCorrector.StatusChanged += ShowVoiceNoteFromAnyThread;
     }
 
     /// <summary>The panel follows the turn event log (from the start, so nothing is missed) and shows how each turn ended.</summary>
-    private async Task ShowAnswersInPanelAsync(System.Threading.Channels.ChannelReader<CompanionTurnEvent> turnEvents)
+    public async Task ShowAnswersInPanelAsync(System.Threading.Channels.ChannelReader<CompanionTurnEvent> turnEvents)
     {
         try
         {
             await foreach (CompanionTurnEvent turnEvent in turnEvents.ReadAllAsync())
             {
-                if (CompanionPanelText.GetTurnNote(turnEvent) is { } turnNote) companionPanelWindow?.SetVoiceNote(turnNote);
+                if (CompanionPanelText.GetTurnNote(turnEvent) is { } turnNote) ShowVoiceNote(turnNote);
             }
         }
         catch (OperationCanceledException)
@@ -418,40 +521,34 @@ public partial class App : Application
         }
     }
 
-    protected override void OnExit(ExitEventArgs exitEventArgs)
+    /// <summary>Clicky is quitting: stop the hooks, child processes and models, and close the windows.</summary>
+    public void Shutdown()
     {
-        appExitCancellation.Cancel();
-        // Tray icon first: Dispose hides it, so no ghost icon is left behind.
-        trayIconManager?.Dispose();
-        trayContextMenu?.Dispose();
-
-        if (clickyConfigurationStore is not null)
+        if (ClickyConfigurationStore is not null)
         {
-            clickyConfigurationStore.ConfigurationChanged -= ApplyShowClickySetting;
-            clickyConfigurationStore.ConfigurationChanged -= ApplyStartWithWindowsSetting;
-            clickyConfigurationStore.ConfigurationChanged -= ApplyPushToTalkShortcutSetting;
-            clickyConfigurationStore.ConfigurationChanged -= ApplyDictationSettings;
-            clickyConfigurationStore.ConfigurationChanged -= ApplyVoiceSettings;
-            clickyConfigurationStore.ConfigurationChanged -= ApplyHistorySettings;
-            clickyConfigurationStore.Dispose();
+            ClickyConfigurationStore.ConfigurationChanged -= ApplyShowClickySetting;
+            ClickyConfigurationStore.ConfigurationChanged -= ApplyStartWithWindowsSetting;
+            ClickyConfigurationStore.ConfigurationChanged -= ApplyPushToTalkShortcutSetting;
+            ClickyConfigurationStore.ConfigurationChanged -= ApplyDictationSettings;
+            ClickyConfigurationStore.ConfigurationChanged -= ApplyVoiceSettings;
+            ClickyConfigurationStore.ConfigurationChanged -= ApplyHistorySettings;
+            ClickyConfigurationStore.Dispose();
         }
 
-        pushToTalkKeyboardHook?.Dispose();
-        guidedWalkthrough?.Dispose();
-        agentJobManager?.Dispose(); // Background jobs are Clicky's children: they stop with it.
-        globalMouseHook?.Dispose();
-        typedScreenQuestionRunner?.Shutdown(); // A prestarted CLI process or the Claude session would outlive Clicky otherwise.
+        PushToTalkKeyboardHook?.Dispose();
+        GuidedWalkthrough?.Dispose();
+        AgentJobManager?.Dispose(); // Background jobs are Clicky's children: they stop with it.
+        GlobalMouseHook?.Dispose();
+        TypedScreenQuestionRunner?.Shutdown(); // A prestarted CLI process or the Claude session would outlive Clicky otherwise.
         dictationCorrector?.Dispose();
-        microphoneRecorder?.Dispose();
-        dictationSpeechToText?.Dispose();
-        speechToTextTranscriber?.Dispose();
-        textToSpeechSpeaker?.Dispose();
+        MicrophoneRecorder?.Dispose();
+        DictationSpeechToText?.Dispose();
+        SpeechToTextTranscriber?.Dispose();
+        TextToSpeechSpeaker?.Dispose();
 
-        companionPanelWindow?.Close();
-        historyPeekWindow?.Close();
-        cursorOverlayManager?.Dispose();
-        displayMonitorCatalog?.Dispose();
-        singleInstanceMutex?.Dispose();
-        base.OnExit(exitEventArgs);
+        CompanionPanelWindow?.Close();
+        HistoryPeekWindow?.Close();
+        CursorOverlayManager?.Dispose();
+        DisplayMonitorCatalog?.Dispose();
     }
 }

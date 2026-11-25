@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Clicky.Windows.Display;
 using Clicky.Windows.Overlay;
 using Clicky.Windows.ScreenCapture;
@@ -14,12 +15,19 @@ namespace Clicky.Windows.Companion;
 internal static class StartupWarmUp
 {
     /// <summary>Runs on the UI thread, after the window and models have started loading.</summary>
-    public static async Task RunAsync(CursorOverlayManager cursorOverlayManager, DisplayMonitorCatalog displayMonitorCatalog,
-        MicrophoneRecorder microphoneRecorder)
+    [ExcludeFromCodeCoverage(Justification = "Hands the real overlays, screen capture and microphone to the overload below, which the tests run with fakes.")]
+    public static Task RunAsync(CursorOverlayManager cursorOverlayManager, DisplayMonitorCatalog displayMonitorCatalog,
+        MicrophoneRecorder microphoneRecorder) =>
+        RunAsync(cursorOverlayManager.WarmUp,
+            () => CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, CancellationToken.None),
+            microphoneRecorder.WarmUpAsync);
+
+    /// <summary>The warm-up with each step passed in, so tests can run it without real windows, screens or a microphone.</summary>
+    internal static async Task RunAsync(Action warmUpOverlays, Func<Task> captureAllScreens, Func<Task> warmUpMicrophone)
     {
         try
         {
-            await WarmUpAsync(cursorOverlayManager, displayMonitorCatalog, microphoneRecorder);
+            await WarmUpAsync(warmUpOverlays, captureAllScreens, warmUpMicrophone);
         }
         catch (Exception exception)
         {
@@ -28,18 +36,17 @@ internal static class StartupWarmUp
         }
     }
 
-    private static async Task WarmUpAsync(CursorOverlayManager cursorOverlayManager, DisplayMonitorCatalog displayMonitorCatalog,
-        MicrophoneRecorder microphoneRecorder)
+    private static async Task WarmUpAsync(Action warmUpOverlays, Func<Task> captureAllScreens, Func<Task> warmUpMicrophone)
     {
         Stopwatch stopwatch = Stopwatch.StartNew();
-        cursorOverlayManager.WarmUp();
+        warmUpOverlays();
         double overlaysMs = stopwatch.Elapsed.TotalMilliseconds;
 
         // The capture path (and the cached Direct3D device, and the borderless-capture request) as the press runs it.
         stopwatch.Restart();
         try
         {
-            await CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, CancellationToken.None);
+            await captureAllScreens();
         }
         catch (Exception exception)
         {
@@ -48,7 +55,7 @@ internal static class StartupWarmUp
         double captureMs = stopwatch.Elapsed.TotalMilliseconds;
 
         stopwatch.Restart();
-        await microphoneRecorder.WarmUpAsync();
+        await warmUpMicrophone();
         Console.WriteLine($"Startup warm-up: overlays {overlaysMs:F0} ms, capture {captureMs:F0} ms, microphone {stopwatch.Elapsed.TotalMilliseconds:F0} ms");
     }
 }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AI.Foundry.Local;
@@ -137,14 +138,20 @@ internal static class DictationPolish
 }
 
 /// <summary>A Foundry Local chat model as the corrector, sharing the process's Foundry manager with the speech model.</summary>
-internal sealed class FoundryDictationCorrector(string modelAlias) : IDictationCorrector
+/// <remarks>Takes the catalog lookup and the chat session opener so tests run without Foundry Local's native runtime.</remarks>
+internal sealed class FoundryDictationCorrector(string modelAlias, Func<string, CancellationToken, Task<IModel?>> findCatalogModelAsync,
+    Func<IModel, FoundryCorrectionChat> openChat) : IDictationCorrector
 {
+    public FoundryDictationCorrector(string modelAlias) : this(modelAlias, FindCatalogModelAsync, FoundryCorrectionChat.Open)
+    {
+    }
+
     public string Name => modelAlias;
 
     private readonly CancellationTokenSource disposal = new();
     private readonly SemaphoreSlim oneAtATime = new(1, 1);
     private IModel? loadedModel;
-    private ChatSession? primedSession; // Holds the instructions and examples; each phrase is one turn, undone afterwards.
+    private FoundryCorrectionChat? primedSession; // Holds the instructions and examples; each phrase is one turn, undone afterwards.
     private int isLoadStarted;
 
     public event Action<string>? StatusChanged;
@@ -162,16 +169,16 @@ internal sealed class FoundryDictationCorrector(string modelAlias) : IDictationC
         await oneAtATime.WaitAsync(cancellationToken);
         try
         {
-            primedSession ??= await PrimeAsync(model, InstructionsFor(modelAlias), cancellationToken);
+            primedSession ??= await PrimeAsync(openChat(model), InstructionsFor(modelAlias), cancellationToken);
             try
             {
-                string reply = await RunTurnAsync(primedSession, [MessageItem.User(phrase)], cancellationToken);
+                string reply = await primedSession.RunTurnAsync([("user", phrase)], cancellationToken);
                 primedSession.UndoTurns(1); // Back to just the instructions and examples, already processed: the next phrase starts there.
                 return reply;
             }
             catch
             {
-                primedSession.Dispose(); // A turn cut off half-way: start the next phrase from a fresh session.
+                primedSession.Release(); // A turn cut off half-way: start the next phrase from a fresh session.
                 primedSession = null;
                 throw;
             }
@@ -190,48 +197,33 @@ internal sealed class FoundryDictationCorrector(string modelAlias) : IDictationC
     internal static string InstructionsFor(string alias) =>
         DictationPrompt.Instructions + (alias.StartsWith("qwen3-", StringComparison.OrdinalIgnoreCase) || alias.StartsWith("smollm3", StringComparison.OrdinalIgnoreCase) ? " /no_think" : "");
 
-    private static async Task<ChatSession> PrimeAsync(IModel model, string instructions, CancellationToken cancellationToken)
+    private static async Task<FoundryCorrectionChat> PrimeAsync(FoundryCorrectionChat session, string instructions, CancellationToken cancellationToken)
     {
-        ChatSession session = new(model);
         try
         {
-            session.SetStreaming(true);
-            List<Item> priming = [MessageItem.System(instructions)];
+            List<(string Role, string Text)> priming = [("system", instructions)];
             foreach ((string heard, string cleaned) in DictationPrompt.Examples[..^1])
             {
-                priming.Add(MessageItem.User(heard));
-                priming.Add(MessageItem.Assistant(cleaned));
+                priming.Add(("user", heard));
+                priming.Add(("assistant", cleaned));
             }
-            priming.Add(MessageItem.User(DictationPrompt.Examples[^1].Heard));
-            await RunTurnAsync(session, priming, cancellationToken);
+            priming.Add(("user", DictationPrompt.Examples[^1].Heard));
+            await session.RunTurnAsync(priming, cancellationToken);
             return session;
         }
         catch
         {
-            session.Dispose();
+            session.Release();
             throw;
         }
     }
 
-    private static async Task<string> RunTurnAsync(ChatSession session, IEnumerable<Item> items, CancellationToken cancellationToken)
+    [ExcludeFromCodeCoverage(Justification = "Starts Foundry Local's native manager and reads its catalog; tests pass a fake model.")]
+    private static async Task<IModel?> FindCatalogModelAsync(string modelAlias, CancellationToken cancellationToken)
     {
-        using Request request = new();
-        foreach (Item item in items) request.AddItem(item);
-        request.SetOptions(new RequestOptions
-        {
-            Search = new SearchOptions { Temperature = 0.0f, MaxOutputTokens = 2 * DictationTranscript.MaxPhraseWords + 40 },
-        });
-        StringBuilder reply = new();
-        await using var stream = session.ProcessStreamingRequestAsync(request, cancellationToken);
-        await foreach (var item in stream.WithCancellation(cancellationToken))
-        {
-            using (item)
-            {
-                if (item is TextItem { Type: TextItemType.Default } text) reply.Append(text.Text);
-            }
-        }
-        using var finalResponse = await stream.FinalResponse;
-        return reply.ToString();
+        await FoundryLocalRuntime.CreateManagerOnceAsync().WaitAsync(cancellationToken);
+        ICatalog catalog = await FoundryLocalManager.Instance.GetCatalogAsync(cancellationToken);
+        return await catalog.GetModelAsync(modelAlias, cancellationToken);
     }
 
     private async Task LoadAsync(CancellationToken cancellationToken)
@@ -239,9 +231,7 @@ internal sealed class FoundryDictationCorrector(string modelAlias) : IDictationC
         try
         {
             StatusChanged?.Invoke("Loading correction model...");
-            await FoundryLocalRuntime.CreateManagerOnceAsync().WaitAsync(cancellationToken);
-            ICatalog catalog = await FoundryLocalManager.Instance.GetCatalogAsync(cancellationToken);
-            IModel model = await catalog.GetModelAsync(modelAlias, cancellationToken)
+            IModel model = await findCatalogModelAsync(modelAlias, cancellationToken)
                 ?? throw new InvalidOperationException($"\"{modelAlias}\" isn't in the Foundry Local catalog.");
             // The CPU build: once a GPU build has been downloaded the catalog prefers it, and it fails to load without its
             // execution provider (OpenVINO needs Windows ML's ONNX Runtime; Foundry ships the stock one: 13 Nov 2026).
@@ -273,7 +263,7 @@ internal sealed class FoundryDictationCorrector(string modelAlias) : IDictationC
         await oneAtATime.WaitAsync();
         try
         {
-            primedSession?.Dispose();
+            primedSession?.Release();
             primedSession = null;
             IModel? model = loadedModel;
             loadedModel = null;
@@ -286,4 +276,49 @@ internal sealed class FoundryDictationCorrector(string modelAlias) : IDictationC
     }
 
     public void Dispose() => _ = UnloadAsync();
+}
+
+/// <summary>A Foundry Local chat session, reduced to what the corrector needs, so tests can stand in a fake.</summary>
+/// <param name="RunTurnAsync">("system" / "user" / "assistant", text) messages -> the reply to the last one.</param>
+internal sealed record FoundryCorrectionChat(Func<IReadOnlyList<(string Role, string Text)>, CancellationToken, Task<string>> RunTurnAsync,
+    Action<ulong> UndoTurns, Action Release)
+{
+    [ExcludeFromCodeCoverage(Justification = "Opens a native Foundry Local chat session; tests stand in a fake FoundryCorrectionChat.")]
+    public static FoundryCorrectionChat Open(IModel model)
+    {
+        ChatSession session = new(model);
+        try
+        {
+            session.SetStreaming(true);
+        }
+        catch
+        {
+            session.Dispose();
+            throw;
+        }
+        return new FoundryCorrectionChat((messages, cancellationToken) => RunSessionTurnAsync(session, messages, cancellationToken), session.UndoTurns, session.Dispose);
+    }
+
+    [ExcludeFromCodeCoverage(Justification = "Runs a turn in a native Foundry Local chat session.")]
+    private static async Task<string> RunSessionTurnAsync(ChatSession session, IReadOnlyList<(string Role, string Text)> messages, CancellationToken cancellationToken)
+    {
+        using Request request = new();
+        foreach ((string role, string text) in messages)
+            request.AddItem(role switch { "system" => MessageItem.System(text), "assistant" => MessageItem.Assistant(text), _ => MessageItem.User(text) });
+        request.SetOptions(new RequestOptions
+        {
+            Search = new SearchOptions { Temperature = 0.0f, MaxOutputTokens = 2 * DictationTranscript.MaxPhraseWords + 40 },
+        });
+        StringBuilder reply = new();
+        await using var stream = session.ProcessStreamingRequestAsync(request, cancellationToken);
+        await foreach (var item in stream.WithCancellation(cancellationToken))
+        {
+            using (item)
+            {
+                if (item is TextItem { Type: TextItemType.Default } text) reply.Append(text.Text);
+            }
+        }
+        using var finalResponse = await stream.FinalResponse;
+        return reply.ToString();
+    }
 }

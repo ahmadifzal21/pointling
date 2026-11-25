@@ -56,6 +56,8 @@ public sealed class ClickyConfigurationStore : IDisposable
     }
 
     /// <summary>Loads from the default location, writing a defaults file if none exists yet.</summary>
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification =
+        "Reads, and may write, the user's real config file; tests use LoadOrCreate and ResolveDefaultConfigurationFilePath(folders).")]
     public static ClickyConfigurationStore LoadOrCreateDefault()
     {
         return LoadOrCreate(ResolveDefaultConfigurationFilePath());
@@ -213,15 +215,17 @@ public sealed class ClickyConfigurationStore : IDisposable
         return configurationJson;
     }
 
-    internal static string ResolveDefaultConfigurationFilePath()
+    internal static string ResolveDefaultConfigurationFilePath() =>
+        ResolveDefaultConfigurationFilePath(AppContext.BaseDirectory, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+
+    internal static string ResolveDefaultConfigurationFilePath(string executableDirectoryPath, string applicationDataDirectoryPath)
     {
-        string configurationFilePathNextToExecutable = Path.Combine(AppContext.BaseDirectory, ConfigurationFileName);
+        string configurationFilePathNextToExecutable = Path.Combine(executableDirectoryPath, ConfigurationFileName);
         if (File.Exists(configurationFilePathNextToExecutable))
         {
             return configurationFilePathNextToExecutable;
         }
 
-        string applicationDataDirectoryPath = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         return Path.Combine(applicationDataDirectoryPath, "Clicky", ConfigurationFileName);
     }
 }

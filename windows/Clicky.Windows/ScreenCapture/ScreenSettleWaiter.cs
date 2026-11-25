@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Clicky.Windows.Display;
 
@@ -19,7 +19,7 @@ internal interface IScreenSampler
 /// never longer than 4 s.
 /// If the screen can't be sampled it just waits <c>fallback</c>.
 /// </summary>
-internal sealed class ScreenSettleWaiter(IScreenSampler screenSampler)
+internal sealed class ScreenSettleWaiter(IScreenSampler screenSampler, TimeProvider timeProvider)
 {
     public const int SampleWidth = 192;
     private const int ChangedPixelThreshold = 12;
@@ -36,41 +36,46 @@ internal sealed class ScreenSettleWaiter(IScreenSampler screenSampler)
     {
     }
 
+    public ScreenSettleWaiter(IScreenSampler screenSampler) : this(screenSampler, TimeProvider.System)
+    {
+    }
+
     public IScreenSampler Sampler => screenSampler;
 
     /// <summary>Waits for <paramref name="area"/> to settle; <paramref name="baseline"/> is the picture from the moment of the action, if taken.</summary>
     public async Task<(bool Changed, TimeSpan Waited)> WaitAsync(PixelRect area, byte[]? baseline, TimeSpan fallback, CancellationToken cancellationToken)
     {
-        Stopwatch stopwatch = Stopwatch.StartNew();
+        long startTimestamp = timeProvider.GetTimestamp();
+        TimeSpan Elapsed() => timeProvider.GetElapsedTime(startTimestamp);
         baseline ??= screenSampler.Sample(area);
         if (baseline is null)
         {
-            await Task.Delay(fallback, cancellationToken);
-            return (false, stopwatch.Elapsed);
+            await Task.Delay(fallback, timeProvider, cancellationToken);
+            return (false, Elapsed());
         }
-        await Task.Delay(HeadStart, cancellationToken);
+        await Task.Delay(HeadStart, timeProvider, cancellationToken);
         byte[] previous = baseline;
         bool changed = false;
         int sampleCount = 0;
-        while (stopwatch.Elapsed < HardCap)
+        while (Elapsed() < HardCap)
         {
             byte[]? sample = screenSampler.Sample(area);
             if (sample is null)
             {
-                TimeSpan remaining = fallback - stopwatch.Elapsed;
-                if (remaining > TimeSpan.Zero) await Task.Delay(remaining, cancellationToken);
-                return (changed, stopwatch.Elapsed);
+                TimeSpan remaining = fallback - Elapsed();
+                if (remaining > TimeSpan.Zero) await Task.Delay(remaining, timeProvider, cancellationToken);
+                return (changed, Elapsed());
             }
             if (ChangedFraction(sample, baseline) > StableFraction) changed = true;
             sampleCount++;
             // Stable means two samples in a row agree; the baseline from the moment of the action isn't one of them.
             bool isStable = sampleCount >= 2 && ChangedFraction(sample, previous) <= StableFraction;
             previous = sample;
-            if (isStable && ((changed && stopwatch.Elapsed >= MinimumAfterChange) || stopwatch.Elapsed >= UnchangedGiveUp))
-                return (changed, stopwatch.Elapsed);
-            await Task.Delay(SampleInterval, cancellationToken);
+            if (isStable && ((changed && Elapsed() >= MinimumAfterChange) || Elapsed() >= UnchangedGiveUp))
+                return (changed, Elapsed());
+            await Task.Delay(SampleInterval, timeProvider, cancellationToken);
         }
-        return (changed, stopwatch.Elapsed);
+        return (changed, Elapsed());
     }
 
     /// <summary>The share of pixels that moved more than 12 grey levels; 1 when the pictures can't be compared.</summary>
@@ -95,6 +100,21 @@ internal sealed class GdiScreenSampler : IScreenSampler
         if (area.Width <= 0 || area.Height <= 0) return null;
         int width = ScreenSettleWaiter.SampleWidth;
         int height = Math.Max(1, (int)Math.Round((double)area.Height * width / area.Width));
+        return CaptureGreyPixels(area, width, height);
+    }
+
+    /// <summary>One grey byte per BGRA pixel, weighted like the eye (29 blue, 150 green, 77 red, out of 256).</summary>
+    internal static byte[] ToGrey(byte[] pixels, int pixelCount)
+    {
+        byte[] grey = new byte[pixelCount];
+        for (int index = 0; index < grey.Length; index++)
+            grey[index] = (byte)((pixels[index * 4] * 29 + pixels[index * 4 + 1] * 150 + pixels[index * 4 + 2] * 77) >> 8);
+        return grey;
+    }
+
+    [ExcludeFromCodeCoverage(Justification = "GDI calls only: their failure returns (no screen DC, StretchBlt or GetDIBits failing) can't be forced in a test; Sample and ToGrey hold the logic and are tested.")]
+    private static byte[]? CaptureGreyPixels(PixelRect area, int width, int height)
+    {
         IntPtr screenDc = GetDC(IntPtr.Zero);
         if (screenDc == IntPtr.Zero) return null;
         IntPtr memoryDc = CreateCompatibleDC(screenDc);
@@ -112,10 +132,7 @@ internal sealed class GdiScreenSampler : IScreenSampler
             SelectObject(memoryDc, previousObject); // GetDIBits needs the bitmap deselected.
             previousObject = IntPtr.Zero;
             if (GetDIBits(memoryDc, bitmap, 0, (uint)height, pixels, ref header, DIB_RGB_COLORS) == 0) return null;
-            byte[] grey = new byte[width * height];
-            for (int index = 0; index < grey.Length; index++)
-                grey[index] = (byte)((pixels[index * 4] * 29 + pixels[index * 4 + 1] * 150 + pixels[index * 4 + 2] * 77) >> 8);
-            return grey;
+            return ToGrey(pixels, width * height);
         }
         finally
         {

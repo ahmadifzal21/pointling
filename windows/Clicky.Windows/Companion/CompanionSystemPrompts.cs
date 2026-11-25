@@ -14,7 +14,7 @@ public static class CompanionSystemPrompts
     /// </summary>
     public static readonly string CompanionVoiceResponseSystemPrompt = ReadEmbeddedPrompt("Clicky.Prompts.companion.md");
 
-    private static string ReadEmbeddedPrompt(string resourceName)
+    internal static string ReadEmbeddedPrompt(string resourceName)
     {
         using Stream stream = typeof(CompanionSystemPrompts).Assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException($"The prompt resource {resourceName} is missing from the build.");

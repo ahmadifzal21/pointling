@@ -14,8 +14,15 @@ internal readonly record struct PointingTestTarget(Point PhysicalPoint, string L
 /// scaling and layout without an AI round trip. Spots go through the same screenshot-pixel mapping the model's
 /// [POINT] tags will use, so that path is exercised too.
 /// </summary>
-internal sealed class PointingTestTour(CursorOverlayManager cursorOverlayManager, DisplayMonitorCatalog displayMonitorCatalog)
+/// <param name="waitBeforeCheckingAgain">The pause between checks for the buddy's landing; tests step frames instead.</param>
+internal sealed class PointingTestTour(CursorOverlayManager cursorOverlayManager, DisplayMonitorCatalog displayMonitorCatalog,
+    Func<Task> waitBeforeCheckingAgain)
 {
+    public PointingTestTour(CursorOverlayManager cursorOverlayManager, DisplayMonitorCatalog displayMonitorCatalog)
+        : this(cursorOverlayManager, displayMonitorCatalog, () => Task.Delay(100))
+    {
+    }
+
     private const int CornerInsetScreenshotPixels = 40;
     private bool isRunning;
 
@@ -56,7 +63,7 @@ internal sealed class PointingTestTour(CursorOverlayManager cursorOverlayManager
             {
                 cursorOverlayManager.PointAt(target.PhysicalPoint.X, target.PhysicalPoint.Y, target.Label);
                 // Continuations resume on the UI thread, where the manager lives.
-                while (cursorOverlayManager.IsPointing) await Task.Delay(100);
+                while (cursorOverlayManager.IsPointing) await waitBeforeCheckingAgain();
                 // "Show Clicky" turned off mid-tour hides the overlays; stop instead of pointing at nothing.
                 if (!cursorOverlayManager.IsOverlayVisible) return;
             }

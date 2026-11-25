@@ -22,11 +22,15 @@ internal sealed class CodexCliChatBackend(Func<CodexCliBackendSettings> getSetti
     public string DisplayName => "Codex CLI";
 
     /// <summary>What a prestarted run was started with; it suits a request with as many screenshots and the same settings.</summary>
-    private sealed record PrestartKey(int ScreenshotCount, string ExecutablePath, string? Model, string? ReasoningEffort)
+    internal sealed record PrestartKey(int ScreenshotCount, string ExecutablePath, string? Model, string? ReasoningEffort)
     {
         public bool Suits(IReadOnlyList<LabeledScreenshotImage> screenshots, CodexCliBackendSettings currentSettings) =>
             ExecutablePath == currentSettings.ExecutablePath && Model == currentSettings.Model &&
             ReasoningEffort == currentSettings.ReasoningEffort && ScreenshotCount == screenshots.Count;
+
+        /// <summary>Whether a held process's match key is a prestart that suits this request.</summary>
+        public static bool MatchKeySuits(object matchKey, IReadOnlyList<LabeledScreenshotImage> screenshots, CodexCliBackendSettings currentSettings) =>
+            matchKey is PrestartKey prestartKey && prestartKey.Suits(screenshots, currentSettings);
     }
 
     /// <summary>Screenshots with no bytes yet (a walkthrough step before its capture) only reserve their files.</summary>
@@ -57,7 +61,7 @@ internal sealed class CodexCliChatBackend(Func<CodexCliBackendSettings> getSetti
     {
         cancellationToken.ThrowIfCancellationRequested();
         using PrestartedCliProcess? prestarted = prestartedProcess.Take(matchKey =>
-            matchKey is PrestartKey prestartKey && prestartKey.Suits(companionChatRequest.LabeledScreenshotImages, settings));
+            PrestartKey.MatchKeySuits(matchKey, companionChatRequest.LabeledScreenshotImages, settings));
         string requestDirectory = prestarted?.WorkPath ?? NewRequestDirectory();
         // shortcut: a second agent message would be spoken too, though only the last is the answer; tools are off, so Codex sends
         // one. Upgrade if multi-message replies show up in the logs.
@@ -131,18 +135,23 @@ internal sealed class CodexCliChatBackend(Func<CodexCliBackendSettings> getSetti
     /// CliChatProcess waits for Codex itself, but after a cancel the rest of the killed tree can hold this folder (its working
     /// directory) for a moment longer, so retry briefly.
     /// </summary>
-    private static async Task DeleteRequestDirectoryAsync(string requestDirectory)
+    private static Task DeleteRequestDirectoryAsync(string requestDirectory) => DeleteRequestDirectoryAsync(requestDirectory, TimeProvider.System);
+
+    internal static async Task DeleteRequestDirectoryAsync(string requestDirectory, TimeProvider timeProvider)
     {
         for (int attempt = 1; ; attempt++)
         {
-            try { Directory.Delete(requestDirectory, recursive: true); break; }
-            catch (DirectoryNotFoundException) { break; }
+            try { Directory.Delete(requestDirectory, recursive: true); return; }
+            catch (DirectoryNotFoundException) { return; }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                if (attempt < 10) { await Task.Delay(200, CancellationToken.None).ConfigureAwait(false); continue; }
-                Trace.TraceWarning($"Could not delete Codex temp folder '{requestDirectory}': {exception.Message}");
-                break;
+                if (attempt == 10)
+                {
+                    Trace.TraceWarning($"Could not delete Codex temp folder '{requestDirectory}': {exception.Message}");
+                    return;
+                }
             }
+            await Task.Delay(TimeSpan.FromMilliseconds(200), timeProvider, CancellationToken.None).ConfigureAwait(false);
         }
     }
 }

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
@@ -121,7 +122,7 @@ internal sealed class HighlightGesture
             restStart = (point, milliseconds);
             restRecorded = false;
         }
-        if (points.Count > 0 && (point - points[^1]).Length < MinimumPointSpacing) return false;
+        if ((point - points[^1]).Length < MinimumPointSpacing) return false; // Never empty here: activating added the press point.
         points.Add(point);
         return true;
     }
@@ -205,7 +206,20 @@ internal sealed class HighlightGesture
     }
 
     /// <summary>The name or value of the control under the stroke's center, through UI Automation (300 ms at most), or null.</summary>
-    public static async Task<string?> ReadTextUnderAsync(HighlightStroke stroke)
+    [ExcludeFromCodeCoverage(Justification = "Asks UI Automation about the real control on screen, which a test can't fake; the overload below holds the rest.")]
+    public static Task<string?> ReadTextUnderAsync(HighlightStroke stroke) => ReadTextUnderAsync(stroke, [ExcludeFromCodeCoverage] (center) =>
+    {
+        AutomationElement? element = AutomationElement.FromPoint(center);
+        // Never Clicky's own windows, and never a password box: its value must not reach the model or the log.
+        if (element is null || element.Current.ProcessId == Environment.ProcessId || element.Current.IsPassword) return null;
+        string text = element.Current.Name;
+        if (string.IsNullOrWhiteSpace(text) && element.TryGetCurrentPattern(ValuePattern.Pattern, out object valuePattern))
+            text = ((ValuePattern)valuePattern).Current.Value;
+        return text;
+    }, TimeSpan.FromMilliseconds(300));
+
+    /// <summary>Tests pass their own reader and time limit; the real one asks UI Automation about whatever is on screen.</summary>
+    internal static async Task<string?> ReadTextUnderAsync(HighlightStroke stroke, Func<Point, string?> readControlText, TimeSpan timeLimit)
     {
         Rect bounds = BoundsOf(stroke.Points);
         Point center = stroke.Dwells.Count > 0 ? stroke.Dwells[^1] : new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
@@ -214,13 +228,7 @@ internal sealed class HighlightGesture
         {
             try
             {
-                AutomationElement? element = AutomationElement.FromPoint(center);
-                // Never Clicky's own windows, and never a password box: its value must not reach the model or the log.
-                if (element is null || element.Current.ProcessId == Environment.ProcessId || element.Current.IsPassword) { result.TrySetResult(null); return; }
-                string text = element.Current.Name;
-                if (string.IsNullOrWhiteSpace(text) && element.TryGetCurrentPattern(ValuePattern.Pattern, out object valuePattern))
-                    text = ((ValuePattern)valuePattern).Current.Value;
-                text = text?.Trim() ?? "";
+                string text = readControlText(center)?.Trim() ?? "";
                 result.TrySetResult(text.Length == 0 ? null : text.Length > 160 ? text[..160] + "…" : text);
             }
             catch (Exception exception)
@@ -231,6 +239,6 @@ internal sealed class HighlightGesture
         }) { IsBackground = true, Name = "Clicky highlight text" };
         reader.SetApartmentState(ApartmentState.MTA);
         reader.Start();
-        return await Task.WhenAny(result.Task, Task.Delay(300)) == result.Task ? await result.Task : null;
+        return await Task.WhenAny(result.Task, Task.Delay(timeLimit)) == result.Task ? await result.Task : null;
     }
 }
