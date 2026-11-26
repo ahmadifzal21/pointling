@@ -90,11 +90,13 @@ public partial class App : Application
         MicrophoneRecorder microphoneRecorder = new() { KeepOpenAfterRecording = ClickyAppParts.GetMicrophoneKeepOpenTime(clickyConfigurationStore.CurrentConfiguration.Voice) };
         parts.MicrophoneRecorder = microphoneRecorder;
         clickyConfigurationStore.ConfigurationChanged += parts.ApplyVoiceSettings;
+        parts.ApplyGestureTimings(clickyConfigurationStore.CurrentConfiguration.Voice);
         // One owner for the voice state and one answer path, shared by push-to-talk and the typed question.
         CompanionInteractionStateMachine companionInteractionStateMachine = new(cursorOverlayManager.SetVoiceState);
         parts.InteractionStateMachine = companionInteractionStateMachine;
         TypedScreenQuestionRunner typedScreenQuestionRunner = new(cursorOverlayManager, displayMonitorCatalog,
-            TypedScreenQuestionRunner.CreateRouter(clickyConfigurationStore), new CompanionConversationHistory(),
+            TypedScreenQuestionRunner.CreateRouter(clickyConfigurationStore),
+            new CompanionConversationHistory(() => clickyConfigurationStore.CurrentConfiguration.Ai.GetHistoryExchanges()),
             companionInteractionStateMachine, textToSpeechSpeaker);
         _ = parts.ShowAnswersInPanelAsync(typedScreenQuestionRunner.TurnEventLog.Follow(0, parts.AppExitCancellation.Token));
         // Guided walkthroughs (E11): the user's clicks and scrolls on screen move a step-by-step answer on.
@@ -109,7 +111,8 @@ public partial class App : Application
             HasDrawing = () => overlayManager.HasDrawing,
             InterruptTurn = typedScreenQuestionRunner.StopCurrentTurn,
             StartFollowUp = trigger => typedScreenQuestionRunner.AnswerFollowUpAsync(trigger),
-            IsTalkKeyHeld = () => companionInteractionStateMachine.CurrentState == CompanionVoiceState.Listening
+            IsTalkKeyHeld = () => companionInteractionStateMachine.CurrentState == CompanionVoiceState.Listening,
+            DrawingLifetimeSeconds = () => overlayManager.GetOverlaySettings().GetDrawingSeconds()
         });
         parts.GuidedWalkthrough = guidedWalkthrough;
         typedScreenQuestionRunner.Walkthrough = guidedWalkthrough;
@@ -119,6 +122,8 @@ public partial class App : Application
         typedScreenQuestionRunner.ShouldReadControlOutline = () => configurationStore.CurrentConfiguration.ReadControlOutline;
         typedScreenQuestionRunner.ShouldReadScreenText = () => configurationStore.CurrentConfiguration.ReadScreenText;
         ScreenTextReader.ShouldRead = () => configurationStore.CurrentConfiguration.ReadScreenText;
+        CompanionScreenCaptureLayout.GetScreenSettings = () => configurationStore.CurrentConfiguration.Screen;
+        overlayManager.GetOverlaySettings = () => configurationStore.CurrentConfiguration.Overlay;
         typedScreenQuestionRunner.ShouldSaveTurns = () => configurationStore.CurrentConfiguration.SaveTurns;
         typedScreenQuestionRunner.GetWaitingPhraseDelay = () => ClickyAppParts.GetWaitingPhraseDelay(configurationStore.CurrentConfiguration.Voice);
         // The history peek at the top of the screen: every answered turn is saved (encrypted, text only) and shown there.
@@ -168,6 +173,7 @@ public partial class App : Application
         parts.DictationNotepadSession = new DictationNotepadSession(microphoneRecorder, dictationSpeechToText, parts.PrepareDictationCorrector,
             targetWindow => new DictationNotepadWindow(targetWindow, clickyConfigurationStore), TextInsertion.ForegroundWindow, TextInsertion.InsertAsync,
             () => $"Press {clickyConfigurationStore.CurrentConfiguration.Dictation.Shortcut} to type it in, Esc to cancel.", TextInsertion.CopyPrivately);
+        parts.DictationNotepadSession.GetPauseBeforePolish = () => clickyConfigurationStore.CurrentConfiguration.Dictation.GetPauseBeforePolish();
         typedScreenQuestionRunner.StartDictation = parts.StartDictationIfNotListening;
         pushToTalkKeyboardHook.DictationShortcutTransitioned += parts.HandleDictationShortcutTransition;
         if (!pushToTalkKeyboardHook.Start())
@@ -443,6 +449,14 @@ internal sealed class ClickyAppParts
         SpeechToTextTranscriber?.Prepare(clickyConfiguration.Voice);
         TextToSpeechSpeaker?.Prepare(clickyConfiguration.Voice);
         if (MicrophoneRecorder is not null) MicrophoneRecorder.KeepOpenAfterRecording = GetMicrophoneKeepOpenTime(clickyConfiguration.Voice);
+        ApplyGestureTimings(clickyConfiguration.Voice);
+    }
+
+    /// <summary>voice.tapMaxMs and voice.doubleTapGapMs: what counts as a tap, and how quick a double-tap must be.</summary>
+    public void ApplyGestureTimings(VoiceSettings voiceSettings)
+    {
+        pushToTalkGestureRecognizer.TapMaximumDuration = voiceSettings.GetTapMaximumDuration();
+        pushToTalkGestureRecognizer.DoubleTapMaximumGap = voiceSettings.GetDoubleTapMaximumGap();
     }
 
     /// <summary>A follow-up within two minutes records at once instead of waiting 0.35–1.3 s for the device to open.</summary>

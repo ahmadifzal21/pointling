@@ -62,6 +62,15 @@ public sealed class ClickyConfiguration
     /// <summary>The conversation history peek at the top of the screen.</summary>
     public HistorySettings History { get; set; } = new();
 
+    /// <summary>How long the blue cursor's bubbles and drawings stay on screen.</summary>
+    public OverlaySettings Overlay { get; set; } = new();
+
+    /// <summary>How much of the screen is sent to the model: screenshot size and quality, and how much text is read.</summary>
+    public ScreenSettings Screen { get; set; } = new();
+
+    /// <summary>How much of the conversation is sent with each question.</summary>
+    public AiSettings Ai { get; set; } = new();
+
     /// <summary>
     /// Push-to-talk shortcut held down to talk, e.g. "ctrl+alt" (the Windows equivalent of the
     /// Mac's control+option). Modifier-only combinations are allowed.
@@ -116,6 +125,11 @@ public sealed class JobBackendRouting
     /// </summary>
     public ChatBackendKind? Complex { get; set; } = ChatBackendKind.CodexCli;
 
+    /// <summary>A question with more words than this counts as complex even without a keyword (1 to 200).</summary>
+    public int ComplexWordCount { get; set; } = Companion.QuestionComplexityRule.LongQuestionWordCount;
+
+    public int GetComplexWordCount() => Math.Clamp(ComplexWordCount, 1, 200);
+
     public ChatBackendKind GetBackendForJob(CompanionJobKind companionJobKind)
     {
         return companionJobKind switch
@@ -159,6 +173,11 @@ public sealed class ClaudeCodeCliBackendSettings
     public bool WebTools { get; set; } = true;
 
     public int ResponseTimeoutSeconds { get; set; } = 120;
+
+    /// <summary>A kept session idle this many minutes is replaced by a fresh one on the next question (1 to 240).</summary>
+    public double SessionIdleMinutes { get; set; } = 10;
+
+    public TimeSpan GetSessionIdleLimit() => TimeSpan.FromMinutes(Math.Clamp(SessionIdleMinutes, 1, 240));
 }
 
 public sealed class CodexCliBackendSettings
@@ -204,6 +223,9 @@ public sealed class HistorySettings
     /// <summary>How long the pointer must rest at the top centre before the history opens (0.3 to 5 seconds).</summary>
     public double RevealSeconds { get; set; } = 0.5;
 
+    /// <summary>How long the history stays open after the pointer leaves it (0.1 to 5 seconds).</summary>
+    public double HideSeconds { get; set; } = 0.5;
+
     /// <summary>Saved conversations older than this many days are deleted when Clicky starts; 0 keeps them all.</summary>
     public int RetentionDays { get; set; } = 30;
 }
@@ -236,6 +258,11 @@ public sealed class ApiEndpointSettings
     public string ApiKey { get; set; } = "";
 
     public int ResponseTimeoutSeconds { get; set; } = 120;
+
+    /// <summary>The longest reply the model may write, in tokens (64 to 32000).</summary>
+    public int MaxTokens { get; set; } = AI.AnthropicMessagesProtocol.MaximumResponseTokens;
+
+    public int GetMaxTokens() => Math.Clamp(MaxTokens, 64, 32000);
 }
 
 public sealed class DictationSettings
@@ -261,6 +288,11 @@ public sealed class DictationSettings
     /// the 2 s the stop allows for the last phrase. "qwen2.5-0.5b" (Foundry, 17 of 24, 0.3 s) is the choice for a slow PC.
     /// </summary>
     public string PolishModel { get; set; } = "qwen2.5-1.5b-gguf";
+
+    /// <summary>A pause this long in speaking ends a phrase, which is then corrected (0.3 to 5 seconds).</summary>
+    public double PauseBeforePolishSeconds { get; set; } = 1.2;
+
+    public TimeSpan GetPauseBeforePolish() => TimeSpan.FromSeconds(Math.Clamp(PauseBeforePolishSeconds, 0.3, 5));
 
     public const string NemotronSpeechModel = "nemotron";
     public const string ParakeetSpeechModel = "parakeet";
@@ -338,6 +370,60 @@ public sealed class VoiceSettings
     /// ("one moment."); 0 turns waiting phrases off.
     /// </summary>
     public double WaitingPhraseDelaySeconds { get; set; } = 2.0;
+
+    /// <summary>A push-to-talk press shorter than this is a tap (two quick taps listen hands-free); longer is a hold (100 to 1000 ms).</summary>
+    public int TapMaxMs { get; set; } = 400;
+
+    /// <summary>The second tap of a double-tap must come within this long of the first (100 to 1500 ms).</summary>
+    public int DoubleTapGapMs { get; set; } = 500;
+
+    public TimeSpan GetTapMaximumDuration() => TimeSpan.FromMilliseconds(Math.Clamp(TapMaxMs, 100, 1000));
+
+    public TimeSpan GetDoubleTapMaximumGap() => TimeSpan.FromMilliseconds(Math.Clamp(DoubleTapGapMs, 100, 1500));
+}
+
+public sealed class OverlaySettings
+{
+    /// <summary>Seconds the pointing bubble ("right here!") stays after it is typed out (0.5 to 30).</summary>
+    public double BubbleHoldSeconds { get; set; } = 3.0;
+
+    /// <summary>Seconds the reply bubble stays after the reply has finished (1 to 120).</summary>
+    public double AnswerBubbleHoldSeconds { get; set; } = 6.0;
+
+    /// <summary>Seconds a drawing (rings, arrows, highlights) stays on screen; a walkthrough step waits as long (3 to 600).</summary>
+    public double DrawingSeconds { get; set; } = Clicky.Windows.Overlay.CursorOverlayManager.DrawingLifetimeSeconds;
+
+    public double GetBubbleHoldSeconds() => Math.Clamp(BubbleHoldSeconds, 0.5, 30);
+
+    public double GetAnswerBubbleHoldSeconds() => Math.Clamp(AnswerBubbleHoldSeconds, 1, 120);
+
+    public double GetDrawingSeconds() => Math.Clamp(DrawingSeconds, 3, 600);
+}
+
+public sealed class ScreenSettings
+{
+    /// <summary>Longest side of each screenshot sent to the model, in pixels (640 to 3840). Bigger is sharper but slower and costlier.</summary>
+    public int MaxDimension { get; set; } = 1280;
+
+    /// <summary>JPEG quality of each screenshot (0.3 to 1.0).</summary>
+    public double JpegQuality { get; set; } = 0.8;
+
+    /// <summary>Most characters of screen text (OCR) and of a browser page sent with a question (500 to 50000).</summary>
+    public int MaxTextChars { get; set; } = 4000;
+
+    public int GetMaxDimension() => Math.Clamp(MaxDimension, 640, 3840);
+
+    public float GetJpegQuality() => (float)Math.Clamp(JpegQuality, 0.3, 1.0);
+
+    public int GetMaxTextChars() => Math.Clamp(MaxTextChars, 500, 50000);
+}
+
+public sealed class AiSettings
+{
+    /// <summary>How many earlier questions and answers are sent with each new question (0 to 50); more remembers more, but costs more.</summary>
+    public int HistoryExchanges { get; set; } = 10;
+
+    public int GetHistoryExchanges() => Math.Clamp(HistoryExchanges, 0, 50);
 }
 
 public enum KokoroFirstChunk

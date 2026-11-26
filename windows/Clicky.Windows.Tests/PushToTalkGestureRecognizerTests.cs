@@ -20,6 +20,20 @@ public sealed class PushToTalkGestureRecognizerTests
     }
 
     [Fact]
+    public void TapAndDoubleTapTimings_FollowTheSettings()
+    {
+        PushToTalkGestureRecognizer recognizer = new() { TapMaximumDuration = Ms(150), DoubleTapMaximumGap = Ms(200) };
+
+        recognizer.Handle(Press, Ms(0));
+        Assert.Equal(PushToTalkGestureAction.StopAndAnswer, recognizer.Handle(Release, Ms(200))); // 200 ms is a hold now.
+        recognizer.Handle(Press, Ms(1000));
+        Assert.Equal(PushToTalkGestureAction.StopAndDiscard, recognizer.Handle(Release, Ms(1100))); // A tap.
+        recognizer.Handle(Press, Ms(1400)); // 300 ms later: too slow for a double-tap.
+        Assert.Equal(PushToTalkGestureAction.StopAndDiscard, recognizer.Handle(Release, Ms(1450)));
+        Assert.False(recognizer.IsHandsFree);
+    }
+
+    [Fact]
     public void SingleQuickTap_IsDropped()
     {
         PushToTalkGestureRecognizer recognizer = new();

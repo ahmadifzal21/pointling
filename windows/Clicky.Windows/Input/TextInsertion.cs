@@ -68,11 +68,23 @@ internal static class TextInsertion
     /// <summary>The window the user is typing in now: where a dictation started is where its note goes.</summary>
     public static IntPtr ForegroundWindow() => GetForegroundWindow();
 
+    /// <summary>The foreground window, or zero when there is none or it is Clicky's own (the panel): never a paste target.</summary>
+    [ExcludeFromCodeCoverage(Justification = "Reads the user's real foreground window; tests pass their own.")]
+    public static IntPtr ForegroundWindowOfAnotherApp()
+    {
+        IntPtr window = GetForegroundWindow();
+        int processId = Companion.ForegroundAppInfo.ProcessIdOf(window);
+        return processId != 0 && processId != Environment.ProcessId ? window : IntPtr.Zero;
+    }
+
     /// <summary>Consoles and Windows Terminal paste with Shift+Insert (Ctrl+V is a control character in some shells).</summary>
     internal static PasteKey PasteKeyFor(string windowClassName) =>
         windowClassName is "ConsoleWindowClass" or "CASCADIA_HOSTING_WINDOW_CLASS" or "PseudoConsoleWindow" ? PasteKey.ShiftInsert : PasteKey.ControlV;
 
     internal enum PasteKey { ControlV, ShiftInsert }
+
+    /// <summary>A console or terminal window, where a pasted line can run as a command.</summary>
+    public static bool IsTerminalWindow(IntPtr window) => PasteKeyFor(WindowClassName(window)) == PasteKey.ShiftInsert;
 
     private static TextInsertionResult CopyOnly(ITextInsertionPlatform platform, string text, TextInsertionResult result)
     {

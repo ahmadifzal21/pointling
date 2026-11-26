@@ -70,6 +70,8 @@ file sealed class WalkthroughRig
     /// <summary>Runs inside the settle wait, i.e. while the walkthrough is checking the screen.</summary>
     public Action? DuringSettle { get; set; }
 
+    public double DrawingSeconds { get; set; } = CursorOverlayManager.DrawingLifetimeSeconds;
+
     public GuidedWalkthrough Walkthrough { get; }
 
     public WalkthroughRig()
@@ -85,7 +87,8 @@ file sealed class WalkthroughRig
             IsTalkKeyHeld = () => false,
             ForegroundProcessId = () => ForegroundProcess,
             IsClickyWindowAt = (_, _) => false,
-            CursorPosition = () => Cursor
+            CursorPosition = () => Cursor,
+            DrawingLifetimeSeconds = () => DrawingSeconds
         }, Clock, (_, _, _) =>
         {
             SettleWaits++;
@@ -122,10 +125,20 @@ public sealed class CompanionWalkthroughCoverageTests
         };
 
         Point cursor = host.CursorPosition();
+        Assert.Equal(CursorOverlayManager.DrawingLifetimeSeconds, host.DrawingLifetimeSeconds());
 
         System.Drawing.Rectangle virtualScreen = System.Windows.Forms.SystemInformation.VirtualScreen;
         Assert.InRange(cursor.X, virtualScreen.Left, virtualScreen.Right);
         Assert.InRange(cursor.Y, virtualScreen.Top, virtualScreen.Bottom);
+    }
+
+    [Fact]
+    public void TheWalkthroughStopsWaitingWhenItsCircleHasFaded_FollowingTheDrawingTime()
+    {
+        WalkthroughRig rig = new() { DrawingSeconds = 10 };
+
+        Assert.Equal(TimeSpan.FromSeconds(10), rig.Walkthrough.StepWatchLifetime);
+        Assert.Equal(GuidedWalkthrough.RingDelay + TimeSpan.FromSeconds(10), rig.Walkthrough.TargetLifetime); // The ring is drawn after RingDelay.
     }
 
     [Fact]
@@ -143,7 +156,7 @@ public sealed class CompanionWalkthroughCoverageTests
         Assert.Equal(ScreenMarkKind.TargetRing, ring.Kind);
         Assert.Equal(SaveTarget().RingRadius, ring.Radius);
 
-        rig.Clock.Advance(GuidedWalkthrough.TargetLifetime);
+        rig.Clock.Advance(rig.Walkthrough.TargetLifetime);
         rig.Tick(1);
 
         Assert.False(rig.Walkthrough.HasTarget);
@@ -195,7 +208,7 @@ public sealed class CompanionWalkthroughCoverageTests
         rig.Walkthrough.ArmStepWatch(Monitor, step: 2);
         rig.Tick(1);
         Assert.True(rig.Walkthrough.IsWatchingForAStep);
-        rig.Clock.Advance(GuidedWalkthrough.StepWatchLifetime);
+        rig.Clock.Advance(rig.Walkthrough.StepWatchLifetime);
         rig.Tick(1);
 
         Assert.False(rig.Walkthrough.IsWatchingForAStep);

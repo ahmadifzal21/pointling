@@ -32,6 +32,8 @@ public class AnthropicMessagesProtocolTests
         Assert.Equal(1024, root.GetProperty("max_tokens").GetInt32());
         Assert.True(root.GetProperty("stream").GetBoolean());
         Assert.Equal("You are Clicky.", root.GetProperty("system").GetString());
+        using JsonDocument shortReply = JsonDocument.Parse(AnthropicMessagesProtocol.BuildRequestJson(SampleRequest, "claude-test", maxTokens: 300));
+        Assert.Equal(300, shortReply.RootElement.GetProperty("max_tokens").GetInt32()); // apiEndpoint.maxTokens
 
         JsonElement[] messages = root.GetProperty("messages").EnumerateArray().ToArray();
         Assert.Equal(["user", "assistant", "user"], messages.Select(message => message.GetProperty("role").GetString()));

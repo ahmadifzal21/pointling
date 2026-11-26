@@ -70,6 +70,18 @@ public class HoverDwellTests
     }
 
     [Fact]
+    public void Open_ClosesAfterTheHideDelayInForceNow()
+    {
+        HoverDwell dwell = new(TimeSpan.Zero, HideDelay) { HideDelay = Seconds(2) }; // history.hideSeconds
+        dwell.Tick(Seconds(0), true, false, false);
+        Assert.Equal(HoverDwellState.Open, dwell.Tick(Seconds(0), true, false, false).State);
+        dwell.Tick(Seconds(0), true, false, false);
+
+        Assert.Equal(HoverDwellState.Open, dwell.Tick(Seconds(1.9), false, false, false).State);
+        Assert.Equal(HoverDwellState.Hidden, dwell.Tick(Seconds(2), false, false, false).State);
+    }
+
+    [Fact]
     public void Hidden_StaysHiddenWhileThePointerIsElsewhere()
     {
         HoverDwell dwell = new(Reveal, HideDelay);

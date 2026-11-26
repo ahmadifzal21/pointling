@@ -113,8 +113,8 @@ internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettin
         bool isAnthropicFormat, bool useMaxCompletionTokens)
     {
         string body = isAnthropicFormat
-            ? AnthropicMessagesProtocol.BuildRequestJson(companionChatRequest, requestSettings.Model)
-            : OpenAiChatProtocol.BuildRequestJson(companionChatRequest, requestSettings.Model, useMaxCompletionTokens);
+            ? AnthropicMessagesProtocol.BuildRequestJson(companionChatRequest, requestSettings.Model, requestSettings.GetMaxTokens())
+            : OpenAiChatProtocol.BuildRequestJson(companionChatRequest, requestSettings.Model, useMaxCompletionTokens, requestSettings.GetMaxTokens());
         HttpRequestMessage httpRequest = new(HttpMethod.Post, requestUri) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         string apiKey = requestSettings.ApiKey?.Trim() ?? "";
         if (isAnthropicFormat)

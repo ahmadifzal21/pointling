@@ -17,7 +17,8 @@ internal sealed class ReplyProgramReader
     {
         "step", "say", "seen", "screen", "clear",
         "point", "ring", "box", "underline", "highlight", "arrow", "trace", "label", "card", "scrollhint", "click", "hover",
-        "remember", "forget", "copy", "result", "open", "agent", "agent_send", "agent_stop", "figure3d", "dictate"
+        "remember", "forget", "copy", "result", "open", "agent", "agent_send", "agent_stop", "figure3d", "dictate",
+        "suggest", "replace"
     };
 
     private readonly StringBuilder pendingText = new();
@@ -207,7 +208,7 @@ internal sealed class ReplyProgramReader
             currentScreenNumber = call.Number(0) is { } screenNumber && screenNumber >= 1 ? (int)screenNumber : null;
             return;
         }
-        if (call.Name == "say")
+        if (call.Name is "say" or "suggest") // A suggested edit is said and shown like a line.
         {
             string? spokenText = call.Text(0)?.Trim();
             if (string.IsNullOrEmpty(spokenText)) return;

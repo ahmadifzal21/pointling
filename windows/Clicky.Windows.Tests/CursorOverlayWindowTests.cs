@@ -228,6 +228,23 @@ public sealed class CursorOverlayWindowTests
     }
 
     [Fact]
+    public void ReplyBubble_StaysForTheConfiguredHoldTime()
+    {
+        RunOnStaThread(() =>
+        {
+            BlueCursorView blueCursorView = new() { GetOverlaySettings = () => new Configuration.OverlaySettings { AnswerBubbleHoldSeconds = 2 } };
+            blueCursorView.FollowMouse(new Point(100, 100), true, false, 0);
+            blueCursorView.ShowResponseText("open settings");
+            blueCursorView.FinishResponse();
+
+            blueCursorView.FollowMouse(new Point(100, 100), true, false, 1.9);
+            Assert.Equal(1, blueCursorView.ResponseBubble.Opacity);
+            blueCursorView.FollowMouse(new Point(100, 100), true, false, 0.6);
+            Assert.Equal(Visibility.Hidden, blueCursorView.ResponseBubble.Visibility);
+        });
+    }
+
+    [Fact]
     public void ReturnFlight_YieldsWhenTheMouseMovesAndOtherOverlaysHideWhileOnePoints()
     {
         RunOnStaThread(() =>

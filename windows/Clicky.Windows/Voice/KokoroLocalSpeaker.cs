@@ -475,7 +475,10 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
                     return isFirstSynthesizedLine ? SplitFirstLine(tokens, firstChunk, KokoroLangCodeHelper.GetLangCode(kokoroVoice))
                         : SegmentationSystem.SplitToSegments(tokens, new DefaultSegmentationConfig());
                 }, speechCancellationToken);
-                if (!hasStartedPlaying) segmentMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - segmentStartMs;
+                double tokenizeMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - segmentStartMs;
+                if (!hasStartedPlaying) segmentMs = tokenizeMs;
+                // After a waiting phrase the first-sound line above already went out: this one times the answer's own start.
+                bool isAnswerAfterPhrase = isFirstSynthesizedLine && hasStartedPlaying;
                 foreach (int[] tokenChunk in tokenChunks)
                 {
                     double synthStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
@@ -494,6 +497,14 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
                     {
                         synthMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - synthStartMs;
                         await StartPlayingAsync($"tokenize {segmentMs:F0}, synth {synthMs:F0} for {tokenChunk.Length} tokens");
+                    }
+                    else if (isAnswerAfterPhrase)
+                    {
+                        isAnswerAfterPhrase = false;
+                        // Synth includes waiting for the inference lock; set against the audio length it shows a busy CPU.
+                        Console.WriteLine($"Kokoro answer after the waiting phrase: first chunk ready {firstSoundStopwatch.Elapsed.TotalMilliseconds - segmentStartMs:F0} ms " +
+                            $"after its line arrived (tokenize {tokenizeMs:F0}, synth {firstSoundStopwatch.Elapsed.TotalMilliseconds - synthStartMs:F0} for " +
+                            $"{tokenChunk.Length} tokens, {chunkSamples.Length / (double)KokoroPlayback.waveFormat.SampleRate:F1} s of audio)");
                     }
                 }
                 lineInProgress = null;

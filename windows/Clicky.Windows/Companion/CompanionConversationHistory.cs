@@ -3,13 +3,17 @@ using Clicky.Windows.AI;
 namespace Clicky.Windows.Companion;
 
 /// <summary>
-/// The last <see cref="MaximumExchangeCount"/> question/answer pairs sent with each request, like the Mac's
+/// The last <see cref="CurrentMaximumExchangeCount"/> question/answer pairs sent with each request, like the Mac's
 /// CompanionManager.conversationHistory. Not thread-safe: the app only touches it on the UI thread.
 /// </summary>
-public sealed class CompanionConversationHistory
+/// <param name="getMaximumExchangeCount">ai.historyExchanges, read live; null keeps the Mac's 10.</param>
+public sealed class CompanionConversationHistory(Func<int>? getMaximumExchangeCount = null)
 {
-    /// <summary>Same cap as the Mac, so context (and per-request cost) stays bounded.</summary>
+    /// <summary>Same cap as the Mac, so context (and per-request cost) stays bounded; the default for ai.historyExchanges.</summary>
     public const int MaximumExchangeCount = 10;
+
+    /// <summary>The cap in force now.</summary>
+    public int CurrentMaximumExchangeCount => getMaximumExchangeCount?.Invoke() ?? MaximumExchangeCount;
 
     /// <summary>How many seen notes from exchanges that fell out of the window are kept, as a cheap memory of earlier on.</summary>
     public const int MaximumEarlierNotes = 12;
@@ -34,8 +38,9 @@ public sealed class CompanionConversationHistory
     {
         exchanges.Add(new ConversationExchange(userTranscript, PointTagParser.ParsePointingCoordinates(fullResponseText).SpokenText));
         Version++;
-        if (exchanges.Count <= MaximumExchangeCount) return;
-        int dropCount = exchanges.Count - MaximumExchangeCount;
+        int maximumExchangeCount = CurrentMaximumExchangeCount;
+        if (exchanges.Count <= maximumExchangeCount) return;
+        int dropCount = exchanges.Count - maximumExchangeCount;
         foreach (ConversationExchange dropped in exchanges.Take(dropCount))
             foreach (string line in dropped.AssistantResponse.Split('\n'))
                 if (line.StartsWith("[seen: ", StringComparison.Ordinal) && line.EndsWith(']')) earlierNotes.Add(line[7..^1]);

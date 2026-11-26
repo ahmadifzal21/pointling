@@ -1,5 +1,6 @@
 using System.Windows;
 using Clicky.Windows.Companion;
+using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
 using Clicky.Windows.Overlay;
 using Xunit.Abstractions;
@@ -43,6 +44,25 @@ public sealed class DrawingPresenceTests(ITestOutputHelper output)
     });
 
     [Fact]
+    public void AMarkLeavesTheScreenAtTheConfiguredDrawingTime() => StaTestThread.Run(() =>
+    {
+        using DisplayMonitorCatalog displayMonitorCatalog = new();
+        using CursorOverlayManager cursorOverlayManager = new(displayMonitorCatalog, isCursorAlwaysVisible: false)
+        {
+            GetOverlaySettings = () => new OverlaySettings { DrawingSeconds = 5 } // overlay.drawingSeconds
+        };
+        DisplayMonitor monitor = displayMonitorCatalog.Monitors[0];
+        Point middle = new(monitor.Bounds.Left + monitor.Bounds.Width / 2, monitor.Bounds.Top + monitor.Bounds.Height / 2);
+        cursorOverlayManager.ShowTransiently();
+        cursorOverlayManager.Draw(new ScreenMark(ScreenMarkKind.Ring, [middle]) { Radius = 30 });
+
+        cursorOverlayManager.AdvanceFrame(middle.X, middle.Y, 4.9);
+        Assert.True(cursorOverlayManager.HasDrawing);
+        cursorOverlayManager.AdvanceFrame(middle.X, middle.Y, 0.2);
+        Assert.False(cursorOverlayManager.HasDrawing);
+    });
+
+    [Fact]
     public void ANewMarkRestartsTheClock() => StaTestThread.Run(() =>
     {
         using DisplayMonitorCatalog displayMonitorCatalog = new();
@@ -71,12 +91,4 @@ public sealed class DrawingPresenceTests(ITestOutputHelper output)
         layer.SetMarksOpacity(1);
         Assert.All(layer.Children.Cast<UIElement>(), mark => Assert.Equal(1, mark.Opacity));
     });
-
-    [Fact]
-    public void TheWalkthroughStopsWaitingWhenItsCircleHasFaded()
-    {
-        TimeSpan drawingLifetime = TimeSpan.FromSeconds(CursorOverlayManager.DrawingLifetimeSeconds);
-        Assert.Equal(GuidedWalkthrough.RingDelay + drawingLifetime, GuidedWalkthrough.TargetLifetime); // The ring is drawn after RingDelay.
-        Assert.Equal(drawingLifetime, GuidedWalkthrough.StepWatchLifetime);
-    }
 }

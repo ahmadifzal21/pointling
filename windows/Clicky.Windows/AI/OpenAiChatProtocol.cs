@@ -17,7 +17,8 @@ internal static class OpenAiChatProtocol
     /// <param name="useMaxCompletionTokens">
     /// Send the reply cap as <c>max_completion_tokens</c>: OpenAI's reasoning models reject <c>max_tokens</c> (E12 T12.7).
     /// </param>
-    public static string BuildRequestJson(CompanionChatRequest companionChatRequest, string model, bool useMaxCompletionTokens = false)
+    public static string BuildRequestJson(CompanionChatRequest companionChatRequest, string model, bool useMaxCompletionTokens = false,
+        int maxTokens = AnthropicMessagesProtocol.MaximumResponseTokens)
     {
         var messages = new List<object> { new { role = "system", content = companionChatRequest.SystemPrompt } };
         foreach (ConversationExchange exchange in companionChatRequest.ConversationHistory)
@@ -39,7 +40,7 @@ internal static class OpenAiChatProtocol
 
         var body = new Dictionary<string, object>
         {
-            [useMaxCompletionTokens ? "max_completion_tokens" : "max_tokens"] = AnthropicMessagesProtocol.MaximumResponseTokens,
+            [useMaxCompletionTokens ? "max_completion_tokens" : "max_tokens"] = maxTokens,
             ["stream"] = true,
             ["messages"] = messages
         };

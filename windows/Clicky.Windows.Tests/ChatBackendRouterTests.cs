@@ -164,6 +164,18 @@ public class ChatBackendRouterTests
         Assert.Equal(expected, router.ChooseBackendForQuestion(question));
     }
 
+    [Fact]
+    public void ChooseBackendForQuestion_CountsWordsAgainstTheConfiguredLength()
+    {
+        var router = new ChatBackendRouter(() => new JobBackendRouting
+        {
+            Answer = ChatBackendKind.ClaudeCodeCli, Complex = ChatBackendKind.CodexCli, ComplexWordCount = 3
+        }, AllBackends());
+
+        Assert.Equal(ChatBackendKind.CodexCli, router.ChooseBackendForQuestion("where is the save button"));
+        Assert.Equal(ChatBackendKind.ClaudeCodeCli, router.ChooseBackendForQuestion("open settings"));
+    }
+
     [Theory]
     [InlineData(null, "why is this broken")] // Routing off.
     [InlineData(ChatBackendKind.ClaudeCodeCli, "why is this broken")] // Complex is the Answer backend: nothing to choose.

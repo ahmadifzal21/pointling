@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Clicky.Windows.Companion;
+using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
 
 namespace Clicky.Windows.Overlay;
@@ -216,7 +217,7 @@ internal sealed class CursorOverlayManager : IDisposable
         if (hasDrawing)
         {
             drawingAgeSeconds += elapsedSeconds;
-            double secondsLeft = DrawingLifetimeSeconds - drawingAgeSeconds;
+            double secondsLeft = GetOverlaySettings().GetDrawingSeconds() - drawingAgeSeconds;
             if (secondsLeft <= 0)
             {
                 ClearDrawing();
@@ -272,9 +273,14 @@ internal sealed class CursorOverlayManager : IDisposable
     /// <summary>
     /// Drawings, a guided step's target ring included, fade out this long after the last mark (over the last
     /// <see cref="DrawingFadeSeconds"/>) when nothing happened meanwhile; the walkthrough stops waiting for that step then too.
-    /// Tune here; DrawingPresenceTests measures it.
+    /// The default; overlay.drawingSeconds changes it. DrawingPresenceTests measures it.
     /// </summary>
     internal const double DrawingLifetimeSeconds = 30;
+
+    private static readonly OverlaySettings DefaultOverlaySettings = new();
+
+    /// <summary>Bubble and drawing times, read every frame so a config edit applies at once; the app reads the live config.</summary>
+    public Func<OverlaySettings> GetOverlaySettings { get; set; } = () => DefaultOverlaySettings;
     internal const double DrawingFadeSeconds = 0.5;
     private double drawingAgeSeconds;
 
@@ -396,6 +402,7 @@ internal sealed class CursorOverlayManager : IDisposable
             foreach (DisplayMonitor displayMonitor in readMonitors())
             {
                 CursorOverlayWindow cursorOverlayWindow = createOverlayWindow(displayMonitor, displayMonitorCatalog.RequestRefresh);
+                cursorOverlayWindow.BlueCursorView.GetOverlaySettings = () => GetOverlaySettings();
                 cursorOverlayWindow.BlueCursorView.SetVoiceState(currentVoiceState);
                 if (currentResponseText is not null) cursorOverlayWindow.BlueCursorView.ShowResponseText(currentResponseText);
                 replacementWindows.Add(cursorOverlayWindow);

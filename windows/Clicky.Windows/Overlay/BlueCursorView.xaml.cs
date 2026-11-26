@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using Clicky.Windows.Companion;
+using Clicky.Windows.Configuration;
 
 namespace Clicky.Windows.Overlay;
 
@@ -16,8 +17,12 @@ public partial class BlueCursorView : UserControl
     private static readonly string[] PointerPhrases =
         ["right here!", "this one!", "over here!", "click this!", "here it is!", "found it!"];
 
-    private const double BubbleHoldSeconds = 3.0;
     private const double BubbleFadeSeconds = 0.5;
+
+    /// <summary>How long the bubbles stay (overlay.bubbleHoldSeconds / answerBubbleHoldSeconds); the overlay manager sets it.</summary>
+    internal Func<OverlaySettings> GetOverlaySettings { get; set; } = () => DefaultOverlaySettings;
+
+    private static readonly OverlaySettings DefaultOverlaySettings = new();
     /// <summary>Only the return flight yields to the user, and only once the mouse has clearly moved on.</summary>
     private const double ReturnFlightCancelDistanceDips = 100;
 
@@ -36,7 +41,6 @@ public partial class BlueCursorView : UserControl
     private Point mouseWhenReturnFlightStarted;
 
     private static readonly double[] ListeningBarProfile = [0.4, 0.7, 1.0, 0.7, 0.4];
-    private const double ResponseBubbleHoldSeconds = 6.0;
     private const double ResponseBubbleFadeSeconds = 0.4;
     private CompanionVoiceState voiceState = CompanionVoiceState.Idle;
     private double viewClockSeconds;
@@ -82,7 +86,7 @@ public partial class BlueCursorView : UserControl
     /// <summary>Keeps the finished reply up long enough to read the last chunk, then fades it out.</summary>
     internal void FinishResponse()
     {
-        if (responseText is not null) responseBubbleFadeStartsAtSeconds = viewClockSeconds + ResponseBubbleHoldSeconds;
+        if (responseText is not null) responseBubbleFadeStartsAtSeconds = viewClockSeconds + GetOverlaySettings().GetAnswerBubbleHoldSeconds();
     }
 
     internal void HideResponse()
@@ -313,7 +317,7 @@ public partial class BlueCursorView : UserControl
             nextBubbleCharacterDueSeconds += 0.03 + Random.Shared.NextDouble() * 0.03;
         }
         if (bubbleFadeStartsAtSeconds is null && PointingBubbleText.Text.Length == bubblePhrase.Length)
-            bubbleFadeStartsAtSeconds = nextBubbleCharacterDueSeconds + BubbleHoldSeconds;
+            bubbleFadeStartsAtSeconds = nextBubbleCharacterDueSeconds + GetOverlaySettings().GetBubbleHoldSeconds();
 
         double bubbleScale = bubbleScaleSpring.Step(new Point(1, 0), elapsedSeconds).X;
         PointingBubbleScale.ScaleX = PointingBubbleScale.ScaleY = bubbleScale;

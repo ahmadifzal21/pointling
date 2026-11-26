@@ -107,10 +107,11 @@ internal sealed partial class HistoryPeekWindow : Window
 
     internal IReadOnlyList<PeekTurn> Turns => TurnsPanel.Children.OfType<PeekTurn>().ToArray();
 
-    /// <summary>Applies the history settings: the reveal time and whether hovering opens the peek at all.</summary>
+    /// <summary>Applies the history settings: the reveal and hide times and whether hovering opens the peek at all.</summary>
     public void Apply(HistorySettings historySettings)
     {
         hoverDwell.RevealTime = TimeSpan.FromSeconds(Math.Clamp(historySettings.RevealSeconds, 0.3, 5));
+        hoverDwell.HideDelay = TimeSpan.FromSeconds(Math.Clamp(historySettings.HideSeconds, 0.1, 5));
         if (historySettings.HoverReveal)
         {
             pointerTimer.Start();

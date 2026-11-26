@@ -1,3 +1,4 @@
+using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
 
 namespace Clicky.Windows.ScreenCapture;
@@ -8,11 +9,16 @@ namespace Clicky.Windows.ScreenCapture;
 /// </summary>
 internal static class CompanionScreenCaptureLayout
 {
-    /// <summary>Longest side of every screenshot sent to the model (Mac: maxDimension = 1280).</summary>
-    public const int ScreenshotMaximumDimensionPixels = 1280;
+    private static readonly ScreenSettings DefaultScreenSettings = new();
 
-    /// <summary>JPEG quality, the Mac's compressionFactor 0.8.</summary>
-    public const float JpegQuality = 0.8f;
+    /// <summary>The screen settings in force; the app reads the live config (like ScreenTextReader.ShouldRead), tests keep the defaults.</summary>
+    public static Func<ScreenSettings> GetScreenSettings { get; set; } = () => DefaultScreenSettings;
+
+    /// <summary>Longest side of every screenshot sent to the model (screen.maxDimension; Mac: maxDimension = 1280).</summary>
+    public static int ScreenshotMaximumDimensionPixels => GetScreenSettings().GetMaxDimension();
+
+    /// <summary>JPEG quality (screen.jpegQuality; the Mac's compressionFactor 0.8).</summary>
+    public static float JpegQuality => GetScreenSettings().GetJpegQuality();
 
     /// <summary>
     /// Mac sizing: the longest side becomes 1280 and the other side is truncated from the aspect ratio, so a
@@ -23,12 +29,13 @@ internal static class CompanionScreenCaptureLayout
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(monitorWidthPixels);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(monitorHeightPixels);
         double aspectRatio = (double)monitorWidthPixels / monitorHeightPixels;
+        int maximumDimension = ScreenshotMaximumDimensionPixels;
         if (monitorWidthPixels >= monitorHeightPixels)
         {
-            return (ScreenshotMaximumDimensionPixels, Math.Max(1, (int)(ScreenshotMaximumDimensionPixels / aspectRatio)));
+            return (maximumDimension, Math.Max(1, (int)(maximumDimension / aspectRatio)));
         }
 
-        return (Math.Max(1, (int)(ScreenshotMaximumDimensionPixels * aspectRatio)), ScreenshotMaximumDimensionPixels);
+        return (Math.Max(1, (int)(maximumDimension * aspectRatio)), maximumDimension);
     }
 
     /// <summary>The monitor under the cursor first, the rest in catalog order (the Mac's stable sort).</summary>
