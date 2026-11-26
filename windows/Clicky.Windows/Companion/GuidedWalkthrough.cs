@@ -62,6 +62,8 @@ internal sealed class GuidedWalkthroughHost
     public Func<int> ForegroundProcessId { get; init; } = ForegroundAppInfo.ReadProcessId;
     public Func<int, int, bool> IsClickyWindowAt { get; init; } = ForegroundAppInfo.IsClickyWindowAt;
     public Func<Point> CursorPosition { get; init; } = ReadCursorPosition;
+    /// <summary>How long a drawing stays on screen (overlay.drawingSeconds): a step waits as long as its ring is visible.</summary>
+    public Func<double> DrawingLifetimeSeconds { get; init; } = () => Overlay.CursorOverlayManager.DrawingLifetimeSeconds;
 
     private static Point ReadCursorPosition() =>
         System.Windows.Forms.Cursor.Position is var position ? new Point(position.X, position.Y) : default;
@@ -92,9 +94,9 @@ internal sealed partial class GuidedWalkthrough : IDisposable
     public const int MaximumSteps = 15;
     internal static readonly TimeSpan RingDelay = TimeSpan.FromMilliseconds(450);
     // Without a click, the target stops waiting when its ring has faded from the overlay (the ring is drawn after RingDelay).
-    internal static readonly TimeSpan TargetLifetime = RingDelay + TimeSpan.FromSeconds(Overlay.CursorOverlayManager.DrawingLifetimeSeconds);
+    internal TimeSpan TargetLifetime => RingDelay + StepWatchLifetime;
     internal static readonly TimeSpan HoverRest = TimeSpan.FromSeconds(2);
-    internal static readonly TimeSpan StepWatchLifetime = TimeSpan.FromSeconds(Overlay.CursorOverlayManager.DrawingLifetimeSeconds);
+    internal TimeSpan StepWatchLifetime => TimeSpan.FromSeconds(host.DrawingLifetimeSeconds());
     internal const double StepChangeFraction = 0.03;
     private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(120);
     private static readonly TimeSpan AfterClickFallback = TimeSpan.FromMilliseconds(900);

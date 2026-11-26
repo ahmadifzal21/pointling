@@ -373,7 +373,11 @@ public sealed class AiBackendCoverageTests
         Assert.Equal("32 screenshots, compacting", ClaudeCodeCliChatBackend.DescribeWhy(session, matchKey, 3));
         session.ScreenshotCount = 0;
 
-        clock.Advance(ClaudeCodeCliChatBackend.SessionIdleLimit);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.False(ClaudeCodeCliChatBackend.IsWornOut(session));
+        Assert.True(ClaudeCodeCliChatBackend.IsWornOut(session, TimeSpan.FromMinutes(2))); // claudeCodeCli.sessionIdleMinutes = 2
+        Assert.Equal("idle 2 min", ClaudeCodeCliChatBackend.DescribeWhy(session, matchKey, 3, TimeSpan.FromMinutes(2)));
+        clock.Advance(ClaudeCodeCliChatBackend.SessionIdleLimit - TimeSpan.FromMinutes(2));
         Assert.True(ClaudeCodeCliChatBackend.IsWornOut(session));
         Assert.Equal("idle 10 min", ClaudeCodeCliChatBackend.DescribeWhy(session, matchKey, 3));
 

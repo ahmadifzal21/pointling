@@ -20,7 +20,7 @@ internal static class AnthropicMessagesProtocol
     /// Messages body, matching ClaudeAPI.analyzeImageStreaming: history as plain text turns, then images + labels + question.
     /// An empty <paramref name="model"/> is left out (some local servers use their loaded model; Anthropic itself needs one).
     /// </summary>
-    public static string BuildRequestJson(CompanionChatRequest companionChatRequest, string model)
+    public static string BuildRequestJson(CompanionChatRequest companionChatRequest, string model, int maxTokens = MaximumResponseTokens)
     {
         var messages = new List<object>();
         foreach (ConversationExchange exchange in companionChatRequest.ConversationHistory)
@@ -31,7 +31,7 @@ internal static class AnthropicMessagesProtocol
         messages.Add(new { role = "user", content = ClaudeCodeCliProtocol.BuildCurrentUserContentBlocks(companionChatRequest) });
         var body = new Dictionary<string, object>();
         if (!string.IsNullOrWhiteSpace(model)) body["model"] = model.Trim();
-        body["max_tokens"] = MaximumResponseTokens;
+        body["max_tokens"] = maxTokens;
         body["stream"] = true;
         body["system"] = companionChatRequest.SystemPrompt;
         body["messages"] = messages;

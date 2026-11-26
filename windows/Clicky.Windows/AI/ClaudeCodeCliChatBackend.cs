@@ -35,7 +35,7 @@ internal sealed class ClaudeCodeCliChatBackend(Func<ClaudeCodeCliBackendSettings
             lock (sessionGate)
             {
                 // A live session with this prompt is already warm; otherwise start one now so the next turn skips start-up.
-                if (session is { IsAlive: true } liveSession && liveSession.MatchKey.Equals(GetMatchKey(systemPrompt)) && !IsWornOut(liveSession)) return;
+                if (session is { IsAlive: true } liveSession && liveSession.MatchKey.Equals(GetMatchKey(systemPrompt)) && !IsWornOut(liveSession, settings.GetSessionIdleLimit())) return;
                 try { ReplaceSession(StartSession(systemPrompt)); }
                 catch (Exception exception)
                 {
@@ -112,10 +112,10 @@ internal sealed class ClaudeCodeCliChatBackend(Func<ClaudeCodeCliBackendSettings
         {
             object requestMatchKey = GetMatchKey(companionChatRequest.SystemPrompt);
             bool canContinue = session is { IsAlive: true, IsInTurn: false } liveSession && liveSession.MatchKey.Equals(requestMatchKey)
-                && !IsWornOut(liveSession) && (!liveSession.HasConversation || liveSession.HistoryVersion == historyVersion);
+                && !IsWornOut(liveSession, settings.GetSessionIdleLimit()) && (!liveSession.HasConversation || liveSession.HistoryVersion == historyVersion);
             if (!canContinue)
             {
-                if (session is not null) Trace.WriteLine($"Claude session replaced ({DescribeWhy(session, requestMatchKey, historyVersion)}).");
+                if (session is not null) Trace.WriteLine($"Claude session replaced ({DescribeWhy(session, requestMatchKey, historyVersion, settings.GetSessionIdleLimit())}).");
                 ReplaceSession(StartSession(companionChatRequest.SystemPrompt));
             }
             turnSession = session!;
@@ -171,15 +171,16 @@ internal sealed class ClaudeCodeCliChatBackend(Func<ClaudeCodeCliBackendSettings
     }
 
     /// <summary>Too old or too big to keep going: the next turn starts a fresh session from the text history (compaction).</summary>
-    internal static bool IsWornOut(ClaudeSessionProcess candidate) =>
-        candidate.HasConversation && (candidate.IdleTime >= SessionIdleLimit || candidate.ScreenshotCount >= SessionScreenshotLimit
+    /// <param name="idleLimit">claudeCodeCli.sessionIdleMinutes; tests leave the default.</param>
+    internal static bool IsWornOut(ClaudeSessionProcess candidate, TimeSpan? idleLimit = null) =>
+        candidate.HasConversation && (candidate.IdleTime >= (idleLimit ?? SessionIdleLimit) || candidate.ScreenshotCount >= SessionScreenshotLimit
             || candidate.LastInputTokens >= SessionInputTokenLimit);
 
-    internal static string DescribeWhy(ClaudeSessionProcess old, object requestMatchKey, long historyVersion) =>
+    internal static string DescribeWhy(ClaudeSessionProcess old, object requestMatchKey, long historyVersion, TimeSpan? idleLimit = null) =>
         !old.IsAlive ? "it had exited" :
         old.IsInTurn ? "it was still answering" :
         !old.MatchKey.Equals(requestMatchKey) ? "the prompt or settings changed" :
-        old.IdleTime >= SessionIdleLimit ? $"idle {old.IdleTime.TotalMinutes:0} min" :
+        old.IdleTime >= (idleLimit ?? SessionIdleLimit) ? $"idle {old.IdleTime.TotalMinutes:0} min" :
         old.ScreenshotCount >= SessionScreenshotLimit ? $"{old.ScreenshotCount} screenshots, compacting" :
         old.LastInputTokens >= SessionInputTokenLimit ? $"{old.LastInputTokens / 1000}k input tokens, compacting" :
         $"conversation moved on (session {old.HistoryVersion}, request {historyVersion})";

@@ -20,8 +20,10 @@ internal static partial class QuestionComplexityRule
     /// When loaded, it decides questions without a keyword instead of the word count (on 11 Nov the word count sent 22 % of
     /// unseen complex questions to the fast backend).
     /// </param>
+    /// <param name="longQuestionWordCount">More words than this is complex (jobRouting.complexWordCount).</param>
     /// <returns>Whether the question is complex, and why (the keyword, the embedding score or the word count) for the log line.</returns>
-    public static (bool IsComplex, string Reason) Classify(string question, QuestionEmbeddingClassifier? embeddingClassifier = null)
+    public static (bool IsComplex, string Reason) Classify(string question, QuestionEmbeddingClassifier? embeddingClassifier = null,
+        int longQuestionWordCount = LongQuestionWordCount)
     {
         Match keyword = ComplexWords().Match(question);
         if (keyword.Success) return (true, $"\"{keyword.Value.ToLowerInvariant()}\"");
@@ -31,6 +33,6 @@ internal static partial class QuestionComplexityRule
             return (isComplex, $"embedding {score:+0.000;-0.000}");
         }
         int wordCount = question.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
-        return wordCount > LongQuestionWordCount ? (true, $"{wordCount} words") : (false, $"{wordCount} words, no keyword");
+        return wordCount > longQuestionWordCount ? (true, $"{wordCount} words") : (false, $"{wordCount} words, no keyword");
     }
 }

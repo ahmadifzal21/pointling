@@ -26,6 +26,9 @@ internal sealed class DictationNotepadSession
     /// <summary>The live speech model sends words about every 0.55 s while someone talks, so a longer gap is a pause.</summary>
     public static readonly TimeSpan PauseBeforePolish = TimeSpan.FromSeconds(1.2);
 
+    /// <summary>dictation.pauseBeforePolishSeconds, read at each new word; the app reads the live config.</summary>
+    public Func<TimeSpan> GetPauseBeforePolish { get; set; } = () => PauseBeforePolish;
+
     /// <summary>How long the last phrases may take to correct after the stop before the note is typed in as it is.</summary>
     public static readonly TimeSpan FinishPolishBudget = TimeSpan.FromSeconds(2);
 
@@ -202,6 +205,7 @@ internal sealed class DictationNotepadSession
         transcript.SetHeardText(heardText);
         Refresh();
         pauseTimer.Stop();
+        pauseTimer.Interval = GetPauseBeforePolish();
         pauseTimer.Start();
         PolishNextPhrase(atPause: false);
     }

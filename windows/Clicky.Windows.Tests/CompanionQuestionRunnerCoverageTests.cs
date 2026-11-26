@@ -111,6 +111,9 @@ file sealed class RunnerHarness : IDisposable
     public int ScreenTextReads { get; private set; }
     public List<string> SavedTurns { get; } = [];
     public int DictationStarts { get; private set; }
+    public IntPtr TargetWindow { get; set; } = 42;
+    public TextInsertionResult InsertResult { get; set; } = TextInsertionResult.Inserted;
+    public List<(IntPtr Window, string Text)> Pasted { get; } = [];
 
     public RunnerHarness(Func<CompanionChatRequest, CancellationToken, Action<string>?, Task<string>> reply, bool withSpeaker = true)
     {
@@ -131,6 +134,8 @@ file sealed class RunnerHarness : IDisposable
             ReadTextUnderHighlight = _ => Task.FromResult(TextUnderHighlight),
             SnapToControl = (box, _) => Snap(box),
             CopyText = text => { CopiedTexts.Add(text); return true; },
+            GetTargetWindow = () => TargetWindow,
+            InsertText = (window, text) => { Pasted.Add((window, text)); return Task.FromResult(InsertResult); },
             OpenLink = link => { OpenedLinks.Add(link); return OpenSucceeds; },
             ShowResultCard = (title, body, actionLabel, action) => Cards.Add((title, body, actionLabel, action)),
             SaveTurn = (turnId, request, replyText, backend, timingLine) => SavedTurns.Add($"{turnId}|{replyText}|{backend}")
@@ -431,6 +436,114 @@ public sealed class CompanionQuestionRunnerCoverageTests : IDisposable
         Assert.Equal(["some text"], harness.CopiedTexts);
         Assert.Equal(["Start a background job: Site?", "Send this to job j1?"], harness.Cards.Select(card => card.Title));
         Assert.Empty(jobs.Jobs);
+    });
+
+    [Fact]
+    public void AHeldCopy_KeepsItsCardOverALaterResult_AndTheModelIsToldCopyWaitsForTheClick() => StaTestThread.Run(() =>
+    {
+        using RunnerHarness harness = RunnerHarness.Replying(Program("say(\"ok.\")", "copy(\"new text\")", "result(\"Rewrite\", \"**new** text\")"));
+
+        harness.Ask("rephrase this");
+        harness.PageLine = "[page] example.com: some text";
+        harness.Ask("rephrase this");
+
+        Assert.DoesNotContain(TypedScreenQuestionRunner.HeldCopyNote, harness.Backend.Requests[0].TurnContext);
+        Assert.Contains(TypedScreenQuestionRunner.HeldCopyNote, harness.Backend.Requests[1].TurnContext);
+        Assert.Equal(["new text"], harness.CopiedTexts);
+        Assert.Equal([("Rewrite", "**new** text"), ("Copy this?", "new text")], harness.Cards.Select(card => (card.Title, card.Body)));
+    });
+
+    [Fact]
+    public void ASuggestedEdit_IsReadOut_CountedAcrossNos_AndPastedOnTheUsersYes() => StaTestThread.Run(() =>
+    {
+        string nextReply = "";
+        using RunnerHarness harness = new((_, _, _) => Task.FromResult(nextReply));
+
+        nextReply = Program("say(\"how about this:\")", "suggest(\"first version\")", "say(\"is that a good edit?\")");
+        harness.Ask("rephrase this");
+        nextReply = Program("suggest(\"second version\")");
+        harness.Ask("no, make it shorter");
+        nextReply = Program("replace()");
+        string answer = harness.Ask("yes, perfect");
+
+        Assert.Equal(["how about this:", "first version", "is that a good edit?", "second version", TypedScreenQuestionRunner.ReplacedLine],
+            harness.Speaker!.SpokenTexts);
+        Assert.DoesNotContain("[edit]", harness.Backend.Requests[0].TurnContext);
+        Assert.Contains(TypedScreenQuestionRunner.EditNote(new("first version", 1, 42)), harness.Backend.Requests[1].TurnContext);
+        Assert.Contains(TypedScreenQuestionRunner.EditNote(new("second version", 2, 42)), harness.Backend.Requests[2].TurnContext);
+        Assert.Equal([((IntPtr)42, "second version")], harness.Pasted);
+        Assert.Equal(TypedScreenQuestionRunner.ReplacedLine, answer);
+        Assert.Equal(TypedScreenQuestionRunner.ReplacedLine, harness.History.GetExchanges()[2].AssistantResponse);
+        Assert.Equal("how about this:\nfirst version\nis that a good edit?", harness.History.GetExchanges()[0].AssistantResponse);
+
+        harness.Ask("thanks"); // Pasted: nothing waits any more.
+        Assert.DoesNotContain("[edit]", harness.Backend.Requests[3].TurnContext);
+    });
+
+    [Fact]
+    public void AfterThreeVersions_TheNoteSaysStop()
+    {
+        Assert.Contains("suggest() a different version", TypedScreenQuestionRunner.EditNote(new("v", 2, 0)));
+        Assert.Contains("that was the last one", TypedScreenQuestionRunner.EditNote(new("v", TypedScreenQuestionRunner.MaximumSuggestions, 0)));
+    }
+
+    [Theory]
+    [InlineData("yes", true)]
+    [InlineData("Yeah, that's perfect!", true)]
+    [InlineData("go ahead", true)]
+    [InlineData("no", false)]
+    [InlineData("yes, but shorter", false)]
+    [InlineData("not good", false)]
+    [InlineData("what does this button do", false)]
+    public void OnlyAPlainYes_CountsAsAgreeing(string userWords, bool isAYes) =>
+        Assert.Equal(isAYes, TypedScreenQuestionRunner.IsAYes(userWords));
+
+    [Fact]
+    public void Replace_NeedsAWaitingEditAndTheUsersOwnYes_AndOnlyCopiesWhereItCanNotPasteSafely() => StaTestThread.Run(() =>
+    {
+        string nextReply = "";
+        using RunnerHarness harness = new((_, _, _) => Task.FromResult(nextReply));
+        string suggest = Program("suggest(\"new words\")"), replace = Program("replace()");
+        string Turn(string reply, string question, TurnTrigger? trigger = null)
+        {
+            nextReply = reply;
+            return harness.Ask(question, trigger);
+        }
+
+        Turn(replace, "yes"); // Nothing was suggested.
+        Turn(suggest, "rephrase this");
+        Turn(replace, "", new TurnTrigger(TurnTriggerKind.DidStep, 2, "[App] They did the step.")); // Not the user's answer...
+        Assert.Contains("[edit]", harness.Backend.Requests[^1].TurnContext); // ...and it leaves the edit waiting.
+        Turn(replace, "yes, but shorter"); // Not a yes; the turn moved on, so the edit is dropped.
+        Turn(replace, "yes");
+        Assert.Empty(harness.Pasted);
+        Assert.Empty(harness.CopiedTexts);
+        Assert.DoesNotContain("[edit]", harness.Backend.Requests[^1].TurnContext);
+
+        harness.Runner.IsTerminalWindow = _ => true; // A pasted line could run as a command.
+        Turn(suggest, "rephrase this");
+        Assert.Equal(TypedScreenQuestionRunner.PasteItYourselfLine, Turn(replace, "yes"));
+        harness.Runner.IsTerminalWindow = _ => false;
+        harness.TargetWindow = IntPtr.Zero; // Asked from Clicky's own panel.
+        Turn(suggest, "rephrase this");
+        Assert.Equal(TypedScreenQuestionRunner.PasteItYourselfLine, Turn(replace, "sure"));
+        Assert.Equal(["new words", "new words"], harness.CopiedTexts);
+
+        harness.TargetWindow = 42;
+        harness.InsertResult = TextInsertionResult.FocusMoved; // TextInsertion left it on the clipboard.
+        Turn(suggest, "rephrase this");
+        Assert.Equal(TypedScreenQuestionRunner.PasteItYourselfLine, Turn(replace, "ok"));
+        Assert.Equal([((IntPtr)42, "new words")], harness.Pasted);
+    });
+
+    [Fact]
+    public void WithoutAVoice_TheReplacedLineIsShownOnly() => StaTestThread.Run(() =>
+    {
+        string nextReply = Program("suggest(\"new words\")");
+        using RunnerHarness harness = new((_, _, _) => Task.FromResult(nextReply), withSpeaker: false);
+        harness.Ask("rephrase this");
+        nextReply = Program("replace()");
+        Assert.Equal(TypedScreenQuestionRunner.ReplacedLine, harness.Ask("yes"));
     });
 
     [Fact]

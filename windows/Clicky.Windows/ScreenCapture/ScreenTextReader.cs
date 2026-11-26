@@ -12,7 +12,8 @@ namespace Clicky.Windows.ScreenCapture;
 /// </summary>
 internal static class ScreenTextReader
 {
-    internal const int MaximumScreenTextCharacters = 4000;
+    /// <summary>screen.maxTextChars.</summary>
+    internal static int MaximumScreenTextCharacters => CompanionScreenCaptureLayout.GetScreenSettings().GetMaxTextChars();
     private static readonly TimeSpan Budget = TimeSpan.FromMilliseconds(1500);
 
     /// <summary>Whether captures read their text (config readScreenText); off until App wires it, so tests never OCR.</summary>
@@ -66,9 +67,10 @@ internal static class ScreenTextReader
         }
         if (screens.Count == 0) return null;
         string joined = string.Join(" · ", screens);
-        if (joined.Length > MaximumScreenTextCharacters)
+        int maximum = MaximumScreenTextCharacters;
+        if (joined.Length > maximum)
         {
-            int cut = char.IsHighSurrogate(joined[MaximumScreenTextCharacters - 1]) ? MaximumScreenTextCharacters - 1 : MaximumScreenTextCharacters;
+            int cut = char.IsHighSurrogate(joined[maximum - 1]) ? maximum - 1 : maximum;
             joined = joined[..cut] + "…"; // never half an emoji: a lone surrogate breaks the request's JSON
         }
         return $"[screen text] {joined}";

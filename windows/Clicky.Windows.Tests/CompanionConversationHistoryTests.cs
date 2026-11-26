@@ -30,6 +30,20 @@ public class CompanionConversationHistoryTests
     }
 
     [Fact]
+    public void Record_KeepsAsManyExchangesAsTheSettingSays_ReadLive()
+    {
+        int maximum = 3; // ai.historyExchanges
+        var history = new CompanionConversationHistory(() => maximum);
+        for (int index = 1; index <= 5; index++) history.Record($"q{index}", $"a{index}");
+        Assert.Equal(["q3", "q4", "q5"], history.GetExchanges().Select(exchange => exchange.UserTranscript));
+
+        maximum = 0;
+        history.Record("q6", "a6");
+        Assert.Empty(history.GetExchanges());
+        Assert.Equal(0, history.CurrentMaximumExchangeCount);
+    }
+
+    [Fact]
     public void Version_CountsEveryExchangeEver_AndDroppedOnesLeaveTheirSeenNotes()
     {
         var history = new CompanionConversationHistory();

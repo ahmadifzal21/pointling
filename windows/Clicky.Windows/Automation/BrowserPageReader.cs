@@ -13,7 +13,8 @@ namespace Clicky.Windows.Automation;
 /// </summary>
 internal static class BrowserPageReader
 {
-    internal const int MaximumPageCharacters = 4000;
+    /// <summary>screen.maxTextChars.</summary>
+    internal static int MaximumPageCharacters => ScreenCapture.CompanionScreenCaptureLayout.GetScreenSettings().GetMaxTextChars();
     private static readonly TimeSpan Budget = TimeSpan.FromMilliseconds(400);
     private static readonly HashSet<string> BrowserProcessNames = new(StringComparer.OrdinalIgnoreCase) { "chrome", "msedge", "brave", "vivaldi", "opera" };
 
@@ -62,13 +63,14 @@ internal static class BrowserPageReader
         AutomationElement? document = window.FindFirst(TreeScope.Descendants,
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
         string text = "";
+        int maximum = MaximumPageCharacters;
         if (document?.TryGetCurrentPattern(TextPattern.Pattern, out object textPattern) == true)
         {
             TextPatternRange range = ((TextPattern)textPattern).DocumentRange;
-            text = range.GetText(MaximumPageCharacters + 1);
+            text = range.GetText(maximum + 1);
         }
         text = string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        if (text.Length > MaximumPageCharacters) text = text[..MaximumPageCharacters] + "…";
+        if (text.Length > maximum) text = text[..maximum] + "…";
         if (address.Length == 0 && text.Length == 0) return null;
         string title = windowTitle.Length > 120 ? windowTitle[..120] + "…" : windowTitle;
         return $"[page] {address} \"{title}\" — {text}";

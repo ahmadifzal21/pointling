@@ -29,7 +29,7 @@ internal sealed class ChatBackendRouter(Func<JobBackendRouting> getCurrentRoutin
     {
         JobBackendRouting routing = getCurrentRouting();
         if (routing.Complex is not { } complexBackendKind || complexBackendKind == routing.Answer || string.IsNullOrWhiteSpace(question)) return null;
-        (bool isComplex, string reason) = Companion.QuestionComplexityRule.Classify(question, getEmbeddingClassifier?.Invoke());
+        (bool isComplex, string reason) = Companion.QuestionComplexityRule.Classify(question, getEmbeddingClassifier?.Invoke(), routing.GetComplexWordCount());
         ChatBackendKind chosenBackendKind = isComplex ? complexBackendKind : routing.Answer;
         Console.WriteLine($"Route: {(isComplex ? "complex" : "simple")} ({reason}) -> {chosenBackendKind}");
         return chosenBackendKind;

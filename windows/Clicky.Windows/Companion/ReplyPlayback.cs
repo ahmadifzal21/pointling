@@ -73,6 +73,9 @@ internal sealed class ReplyPlayback(
     /// <summary>The reply as the bubble shows it: the spoken lines only.</summary>
     public string VisibleText => replyProgramReader.VisibleText;
 
+    /// <summary>The reply wrote <c>replace()</c>: put the waiting suggested edit over the user's selection.</summary>
+    public bool IsReplaceAsked { get; private set; }
+
     /// <summary>The last <c>step(n)</c> of the reply, or null.</summary>
     public int? Step { get; private set; }
 
@@ -92,8 +95,24 @@ internal sealed class ReplyPlayback(
     {
         HasReceivedText = true;
         foreach (ProgramCall call in replyProgramReader.Add(textDelta)) Handle(call);
-        if (!cancellationToken.IsCancellationRequested) showText(replyProgramReader.VisibleText);
+        // With a voice, a sentence shows when it starts playing (ShowWhenHeard), so the text never runs ahead of the speech.
+        if (!cancellationToken.IsCancellationRequested)
+            showText(textToSpeechSpeaker is null ? replyProgramReader.VisibleText : heardText.ToString());
     }
+
+    /// <summary>The spoken lines that have started playing, joined the way <see cref="VisibleText"/> joins them.</summary>
+    private readonly StringBuilder heardText = new();
+
+    private Action ShowWhenHeard(string text, bool continuesLine, Action? onStarted) => () =>
+    {
+        if (!cancellationToken.IsCancellationRequested)
+        {
+            if (heardText.Length > 0) heardText.Append(continuesLine ? ' ' : '\n');
+            heardText.Append(text);
+            showText(heardText.ToString());
+        }
+        onStarted?.Invoke();
+    };
 
     /// <summary>The reply is complete; <paramref name="fullReplyText"/> is used when nothing was streamed.</summary>
     public void Finish(string fullReplyText)
@@ -127,6 +146,12 @@ internal sealed class ReplyPlayback(
             case "seen":
                 if (call.Text(0) is { Length: > 0 } seenNote) seenNotes.Add(seenNote);
                 return;
+            case "replace":
+                IsReplaceAsked = true; // Done once the whole reply is in (the runner), not as a line plays.
+                return;
+            case "suggest":
+                StartLine(call); // Said like a line; the runner keeps its text when the line plays (below).
+                break;
         }
         if (call.Label is { Length: > 0 } label && call.Name is "point" or "click" or "hover" or "ring" or "box" or "underline" or "highlight")
             markedLabels.Add(label);
@@ -185,7 +210,7 @@ internal sealed class ReplyPlayback(
             onSpeechStarting();
         }
         StartSpeakerOnce();
-        spokenLines.Writer.TryWrite(new SpokenLine(text, onStarted));
+        spokenLines.Writer.TryWrite(new SpokenLine(text, ShowWhenHeard(text, continuesLine: onStarted is null, onStarted)));
     }
 
     /// <summary>

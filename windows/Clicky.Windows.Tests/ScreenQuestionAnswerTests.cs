@@ -637,9 +637,9 @@ public class ScreenQuestionAnswerTests
 
         Assert.Equal(40, visibleWhileSpeaking.Count);
         Assert.All(visibleWhileSpeaking, Assert.True);
-        cursorOverlayManager.AdvanceFrame(0, 0, 0.9);
-        Assert.True(cursorOverlayManager.IsOverlayVisible); // Inside the 1 s pause.
-        for (int frame = 0; frame < 10 && cursorOverlayManager.IsOverlayVisible; frame++) cursorOverlayManager.AdvanceFrame(0, 0, 0.2);
+        cursorOverlayManager.AdvanceFrame(0, 0, 5.5);
+        Assert.True(cursorOverlayManager.IsOverlayVisible); // The answer's bubble holds 6 s from the end of the speech.
+        for (int frame = 0; frame < 30 && cursorOverlayManager.IsOverlayVisible; frame++) cursorOverlayManager.AdvanceFrame(0, 0, 0.2);
         Assert.False(cursorOverlayManager.IsOverlayVisible);
     });
 }

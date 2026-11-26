@@ -47,6 +47,7 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
     private string sessionStatus = "";
     private readonly ScrollViewer noteScroller;
     private readonly Border card;
+    private bool isExpanded;
     private readonly IntPtr targetWindowHandle;
     private List<string> shownWords = [];
 
@@ -306,7 +307,8 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
         });
         StackPanel buttons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         Button expandButton = ChromeButton("", "Taller or shorter"); // Segoe MDL2 "Maximize".
-        expandButton.Click += (_, _) => AnimateHeight(card.Height < ExpandedHeight ? ExpandedHeight : CompactHeight);
+        // Toggles what was asked, not the height now: mid-animation the card is still short of where it's going.
+        expandButton.Click += (_, _) => AnimateHeight((isExpanded = !isExpanded) ? ExpandedHeight : CompactHeight);
         Button closeButton = ChromeButton("", "Stop without typing"); // Segoe MDL2 "ChromeClose".
         closeButton.Click += (_, _) => CancelRequested?.Invoke();
         buttons.Children.Add(expandButton);

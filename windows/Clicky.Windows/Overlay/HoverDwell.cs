@@ -30,6 +30,8 @@ internal sealed class HoverDwell(TimeSpan revealTime, TimeSpan hideDelay)
 
     public TimeSpan RevealTime { get; set; } = revealTime;
 
+    public TimeSpan HideDelay { get; set; } = hideDelay;
+
     public HoverDwellStep Tick(TimeSpan now, bool isInZone, bool isOnPanel, bool isBlocked)
     {
         switch (State)
@@ -50,7 +52,7 @@ internal sealed class HoverDwell(TimeSpan revealTime, TimeSpan hideDelay)
             case HoverDwellState.Open when isInZone || isOnPanel:
                 lastInsideAt = now;
                 break;
-            case HoverDwellState.Open when now - lastInsideAt >= hideDelay:
+            case HoverDwellState.Open when now - lastInsideAt >= HideDelay:
                 State = HoverDwellState.Hidden;
                 break;
         }

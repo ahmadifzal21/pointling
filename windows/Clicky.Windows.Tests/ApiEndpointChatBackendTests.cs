@@ -70,6 +70,8 @@ public class ApiEndpointChatBackendTests
         Assert.Equal("qwen2.5vl:7b", root.GetProperty("model").GetString());
         Assert.True(root.GetProperty("stream").GetBoolean());
         Assert.Equal(1024, root.GetProperty("max_tokens").GetInt32());
+        using JsonDocument shortReply = JsonDocument.Parse(OpenAiChatProtocol.BuildRequestJson(SampleRequest, "", maxTokens: 300));
+        Assert.Equal(300, shortReply.RootElement.GetProperty("max_tokens").GetInt32()); // apiEndpoint.maxTokens
         JsonElement[] messages = root.GetProperty("messages").EnumerateArray().ToArray();
         Assert.Equal(["system", "user", "assistant", "user"], messages.Select(message => message.GetProperty("role").GetString()));
         Assert.Equal("You are Clicky.", messages[0].GetProperty("content").GetString());

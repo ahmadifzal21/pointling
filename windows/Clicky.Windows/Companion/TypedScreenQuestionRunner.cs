@@ -4,6 +4,7 @@ using System.Windows;
 using Clicky.Windows.AI;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
+using Clicky.Windows.Input;
 using Clicky.Windows.Overlay;
 using Clicky.Windows.ScreenCapture;
 using Clicky.Windows.Voice;
@@ -101,6 +102,47 @@ internal sealed class TypedScreenQuestionRunner(
     internal Func<HighlightStroke, Task<string?>> ReadTextUnderHighlight { get; set; } = HighlightGesture.ReadTextUnderAsync;
     internal Func<Rect, Rect, Task<Rect?>> SnapToControl { get; set; } = Automation.UiaControlSnapper.SnapAsync;
     internal Func<string, bool> CopyText { get; set; } = CompanionActions.Copy;
+
+    /// <summary>Tells the model, on a turn where copy() can only offer a card, not to say the text is already copied.</summary>
+    internal const string HeldCopyNote = "Copy: text from a page or an app reached you recently, so copy() shows its text on a card " +
+        "and copies only when the user clicks Copy there. Say \"click copy on the card\", never that it's already copied.";
+
+    /// <summary>A rephrasing offered with suggest() and read out, waiting for the user's yes or no.</summary>
+    /// <param name="Number">1 for the first version offered, counting up while the user turns versions down.</param>
+    /// <param name="Window">The app window it was suggested over (where replace() pastes), or zero when that was Clicky's own.</param>
+    internal sealed record SuggestedEdit(string Text, int Number, IntPtr Window);
+
+    /// <summary>Versions offered before Clicky stops suggesting and asks the user for their own wording.</summary>
+    internal const int MaximumSuggestions = 3;
+
+    internal const string ReplacedLine = "Done, the new version is in.";
+    internal const string PasteItYourselfLine = "I couldn't paste it there, so it's on your clipboard. Press Control V to paste it.";
+
+    /// <summary>The suggested edit waiting for an answer; a turn without a new one (walkthrough steps aside) drops it.</summary>
+    private SuggestedEdit? waitingEdit;
+
+    internal Func<IntPtr> GetTargetWindow { get; set; } = TextInsertion.ForegroundWindowOfAnotherApp;
+    internal Func<IntPtr, string, Task<TextInsertionResult>> InsertText { get; set; } = TextInsertion.InsertAsync;
+    internal Func<IntPtr, bool> IsTerminalWindow { get; set; } = TextInsertion.IsTerminalWindow;
+
+    private static readonly string[] YesWords = ["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "good", "great", "perfect", "fine", "do it", "go ahead", "that works", "use it", "replace it"];
+    private static readonly string[] NoWords = ["no", "nope", "nah", "not", "don't", "dont", "isn't", "another", "different", "instead", "but", "try", "again", "change", "shorter", "longer", "more", "less"];
+
+    // shortcut: a word list, not a classifier; "not bad" reads as a no. Upgrade if real answers get misread.
+    /// <summary>Whether the user's own words agree: a yes word or phrase, and nothing that turns it down.</summary>
+    internal static bool IsAYes(string userWords)
+    {
+        string words = " " + string.Join(' ', userWords.ToLowerInvariant().Split([' ', ',', '.', '!', '?', ';', ':'], StringSplitOptions.RemoveEmptyEntries)) + " ";
+        return YesWords.Any(yes => words.Contains($" {yes} ")) && !NoWords.Any(no => words.Contains($" {no} "));
+    }
+
+    /// <summary>The [edit] note: what is waiting, how to accept it, and whether another version may be offered.</summary>
+    internal static string EditNote(SuggestedEdit edit) =>
+        $"[edit] Your suggested edit {edit.Number} of {MaximumSuggestions} is waiting for their answer: \"{edit.Text}\". If they agree, " +
+        "reply with replace() and nothing else: the app puts it over their selection and tells them how that went. If they don't, " +
+        (edit.Number < MaximumSuggestions
+            ? "suggest() a different version and ask again."
+            : "that was the last one: don't suggest again, ask them to say the wording they want.");
     internal Func<string, bool> OpenLink { get; set; } = CompanionActions.Open;
     internal Action<string, string, string?, Action?> ShowResultCard { get; set; } =
         (title, body, actionLabel, action) => ResultCardWindow.Show(title, body, actionLabel, action);
@@ -245,6 +287,9 @@ internal sealed class TypedScreenQuestionRunner(
         latestTurnId = thisTurnId;
         if (!trigger.IsWalkthrough) walkthroughStep = 0;
         IReadOnlyList<string> appNotes = Walkthrough?.TakeNotes() ?? [];
+        SuggestedEdit? editWaitingAtStart = waitingEdit; // replace() pastes only a version the user heard before this turn.
+        string editNote = editWaitingAtStart is null ? "" : EditNote(editWaitingAtStart);
+        bool suggestedThisTurn = false;
         bool isVoice = trigger.IsWalkthrough ? lastQuestionWasVoice : screenCapturesTask is not null || turnId is not null;
         if (!trigger.IsWalkthrough) lastQuestionWasVoice = isVoice;
         ForegroundAppInfo? frontApp = screenCapturesTask is not null ? frontAppFromPress : ReadFrontApp();
@@ -262,14 +307,15 @@ internal sealed class TypedScreenQuestionRunner(
         string userPrompt = CompanionScreenQuestion.BuildUserPrompt(userQuestion, trigger);
         string historyUserText = userQuestion.Length > 0 ? userQuestion : trigger.AppFact ?? "";
         bool armedATargetThisTurn = false;
+        bool isCopyHeld = false; // copy() became a "Copy this?" card waiting for the user's click.
         bool isDictationAsked = false; // dictate(): the notepad starts listening once the reply is spoken, so it can't hear Clicky.
         string? openedPage = null; // "The ... page", once opened: the walkthrough carries on from it after the reply.
         bool replyPlayed = false;
         int armedTargetLine = -1;
         // Untrusted text reached the model this turn (a page's text, web results): side effects need the user's own click.
-        // The tainted exchange is recorded as version+1; it stays in the history for 10 exchanges and its seen note in [earlier]
-        // for 12 more. When that has passed, the live Claude session (which still holds the text) is replaced too.
-        const int untrustedWindow = CompanionConversationHistory.MaximumExchangeCount + CompanionConversationHistory.MaximumEarlierNotes;
+        // The tainted exchange is recorded as version+1; it stays in the history for ai.historyExchanges exchanges and its seen
+        // note in [earlier] for 12 more. When that has passed, the live Claude session (which still holds the text) is replaced too.
+        int untrustedWindow = conversationHistory.CurrentMaximumExchangeCount + CompanionConversationHistory.MaximumEarlierNotes;
         bool turnHasUntrustedText = untrustedTextAtVersion is { } taintedVersion && conversationHistory.Version - taintedVersion <= untrustedWindow;
         if (untrustedTextAtVersion is not null && !turnHasUntrustedText)
         {
@@ -396,8 +442,21 @@ internal sealed class TypedScreenQuestionRunner(
                     Memory?.Forget(words);
                     break;
                 case "copy" when call.Text(0) is { } textToCopy:
-                    if (turnHasUntrustedText) ShowResultCard("Copy this?", textToCopy, null, null); // The user's click copies it.
+                    if (turnHasUntrustedText)
+                    {
+                        isCopyHeld = true;
+                        Trace.WriteLine("copy() held for the user's click: page or app text was read recently.");
+                        ShowResultCard("Copy this?", textToCopy, null, null); // The user's click copies it.
+                    }
                     else CopyText(textToCopy);
+                    break;
+                case "suggest": // Its line is playing: the user is hearing this version now.
+                    waitingEdit = new SuggestedEdit(call.Text(0)!, (editWaitingAtStart?.Number ?? 0) + 1, GetTargetWindow());
+                    suggestedThisTurn = true;
+                    break;
+                // One card at a time: a later result() would close the held copy's card, and with it the only way to copy.
+                case "result" when isCopyHeld:
+                    Trace.WriteLine("result() card not shown: the held copy's card stays up.");
                     break;
                 case "open" when call.Text(0) is { } link:
                     // Settings pages open at once; a web link waits for the user's click: text on the screen, a page or the web
@@ -489,8 +548,9 @@ internal sealed class TypedScreenQuestionRunner(
                     appNotes = [.. appNotes, outlineForTurn.ContextLine];
                     turnHasUntrustedText = turnReadUntrustedText = true;
                 }
+                if (turnHasUntrustedText) appNotes = [.. appNotes, HeldCopyNote];
                 string turnContext = CompanionTurnContext.Build(DateTime.Now, frontApp, isVoice, trigger.WalkthroughStep,
-                    [.. appNotes, highlightLine ?? "", pageLine ?? "", conversationHistory.EarlierSummary ?? "", .. TurnContextSources.SelectMany(source => source())]);
+                    [.. appNotes, editNote, highlightLine ?? "", pageLine ?? "", conversationHistory.EarlierSummary ?? "", .. TurnContextSources.SelectMany(source => source())]);
                 if (screenTextLine is not null) turnContext += "\n" + screenTextLine;
                 CompanionChatRequest request = CompanionScreenQuestion.BuildChatRequest(userPrompt, screenCaptures, conversationHistory.GetExchanges())
                     with { TurnContext = turnContext, HistoryVersion = conversationHistory.Version, OnWebContent = () => turnHasUntrustedText = turnReadUntrustedText = true };
@@ -519,15 +579,20 @@ internal sealed class TypedScreenQuestionRunner(
             Trace.WriteLine($"Reply text ({routedResponse.AnsweringBackendKind}): {routedResponse.ResponseText.ReplaceLineEndings(" | ")}");
 
             replyPlayback.Finish(routedResponse.ResponseText);
-            conversationHistory.Record(historyUserText, replyPlayback.HistoryText);
-            bubbleText = replyPlayback.VisibleText;
+            string? replaceLine = replyPlayback.IsReplaceAsked ? await ReplaceTheSelectionAsync(editWaitingAtStart, trigger, userQuestion) : null;
+            conversationHistory.Record(historyUserText, $"{replyPlayback.HistoryText}\n{replaceLine}".Trim());
+            bubbleText = $"{replyPlayback.VisibleText}\n{replaceLine}".Trim();
             TurnFinished?.Invoke(userQuestion, bubbleText, isVoice, routedResponse.AnsweringBackendKind.ToString());
             // Responding (or Idle) before pointing: both draw the triangle, which the spinner would hide during the flight.
             if (!replyPlayback.HasStartedSpeaking) interactionStateMachine.Apply(CompanionInteractionTrigger.InteractionEnded);
-            ShowFinishedResponse(bubbleText);
+            // Spoken: the bubble grows line by line as each is heard, and holds once the last has played.
+            if (!replyPlayback.HasStartedSpeaking) ShowFinishedResponse(bubbleText);
             walkthroughStep = replyPlayback.Step ?? trigger.WalkthroughStep ?? walkthroughStep;
             await replyPlayback.WaitUntilPlayedAsync();
             replyPlayed = true;
+            if (replyPlayback.HasStartedSpeaking && !cancellationToken.IsCancellationRequested) ShowFinishedResponse(bubbleText);
+            if (replaceLine is not null && textToSpeechSpeaker is not null) await SpeakLineAsync(textToSpeechSpeaker, replaceLine, cancellationToken);
+            if (!trigger.IsWalkthrough && !suggestedThisTurn) waitingEdit = null; // They moved on (or it was just pasted).
             // Checked again here: web results can arrive in the same reply after dictate() was read.
             if (isDictationAsked && turnHasUntrustedText) Trace.WriteLine("dictate() refused: page or web text was read in this turn.");
             else if (isDictationAsked && !cancellationToken.IsCancellationRequested) StartDictation?.Invoke();
@@ -653,15 +718,44 @@ internal sealed class TypedScreenQuestionRunner(
         chatBackendRouter.Prestart(CompanionJobKind.Answer, CompanionSystemPrompts.CompanionVoiceResponseSystemPrompt,
             displayMonitorCatalog.Monitors.Select(_ => new LabeledScreenshotImage([], "")).ToArray());
 
-    private static async Task SpeakErrorLineAsync(ITextToSpeechSpeaker textToSpeechSpeaker, CancellationToken cancellationToken)
+    /// <summary>
+    /// replace(): pastes the suggested edit the user heard over their selection, or copies it when it can't (another window in
+    /// front, an admin app, Clicky's own panel). Allowed after page or app text too: only the version the user just heard and
+    /// agreed to can go in, and Ctrl+Z takes it out. Returns the line telling them which happened.
+    /// </summary>
+    private async Task<string?> ReplaceTheSelectionAsync(SuggestedEdit? edit, TurnTrigger trigger, string userWords)
+    {
+        // The user's own words must say yes: text on screen or a page can steer the model's reply, not the transcript.
+        if (trigger.IsWalkthrough || edit is null || !IsAYes(userWords))
+        {
+            Trace.WriteLine("replace() skipped: it only follows the user's own yes to a suggested edit.");
+            return null;
+        }
+        waitingEdit = null;
+        // A terminal runs pasted lines as commands: there the user pastes it themselves.
+        if (edit.Window == IntPtr.Zero || IsTerminalWindow(edit.Window))
+        {
+            CopyText(edit.Text);
+            Trace.WriteLine("replace(): no app window to paste into safely; copied instead.");
+            return PasteItYourselfLine;
+        }
+        TextInsertionResult result = await InsertText(edit.Window, edit.Text);
+        Trace.WriteLine($"replace(): {result}.");
+        return result == TextInsertionResult.Inserted ? ReplacedLine : PasteItYourselfLine;
+    }
+
+    private static Task SpeakErrorLineAsync(ITextToSpeechSpeaker textToSpeechSpeaker, CancellationToken cancellationToken) =>
+        SpeakLineAsync(textToSpeechSpeaker, SpokenErrorLine, cancellationToken);
+
+    private static async Task SpeakLineAsync(ITextToSpeechSpeaker textToSpeechSpeaker, string line, CancellationToken cancellationToken)
     {
         try
         {
-            await textToSpeechSpeaker.SpeakAsync(SpokenErrorLine, cancellationToken);
+            await textToSpeechSpeaker.SpeakAsync(line, cancellationToken);
         }
         catch (Exception exception)
         {
-            if (exception is not OperationCanceledException) Trace.TraceWarning($"Couldn't speak the error line: {exception.Message}");
+            if (exception is not OperationCanceledException) Trace.TraceWarning($"Couldn't speak \"{line}\": {exception.Message}");
         }
     }
 

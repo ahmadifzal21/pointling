@@ -26,8 +26,11 @@ public enum PushToTalkGestureAction
 /// </summary>
 public sealed class PushToTalkGestureRecognizer
 {
-    public static readonly TimeSpan TapMaximumDuration = TimeSpan.FromMilliseconds(400);
-    public static readonly TimeSpan DoubleTapMaximumGap = TimeSpan.FromMilliseconds(500);
+    /// <summary>voice.tapMaxMs; the app sets it from the config.</summary>
+    public TimeSpan TapMaximumDuration { get; set; } = TimeSpan.FromMilliseconds(400);
+
+    /// <summary>voice.doubleTapGapMs; the app sets it from the config.</summary>
+    public TimeSpan DoubleTapMaximumGap { get; set; } = TimeSpan.FromMilliseconds(500);
     public static readonly TimeSpan HandsFreeMaximumDuration = TimeSpan.FromSeconds(60);
 
     private enum GestureState { Idle, Holding, HandsFree, WaitingForReleaseAfterHandsFree }

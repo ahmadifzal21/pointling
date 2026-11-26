@@ -36,9 +36,56 @@ file sealed class PlaybackLineSpeaker : ITextToSpeechSpeaker
     public void Dispose() { }
 }
 
+/// <summary>Starts each line only when the test says, even after the turn was cancelled (as a line already playing would).</summary>
+file sealed class HeldLineSpeaker : ITextToSpeechSpeaker
+{
+    public List<SpokenLine> QueuedLines { get; } = [];
+    public event Action<string>? StatusChanged { add { } remove { } }
+    public event Action? SoundStarted { add { } remove { } }
+    public bool IsSpeaking => false;
+    public void Prepare(VoiceSettings voiceSettings) { }
+    public Task SpeakAsync(string text, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async Task SpeakLinesAsync(ChannelReader<SpokenLine> spokenLines, CancellationToken cancellationToken)
+    {
+        await foreach (SpokenLine spokenLine in spokenLines.ReadAllAsync(CancellationToken.None)) QueuedLines.Add(spokenLine);
+    }
+
+    public void StopSpeaking() { }
+    public void Dispose() { }
+}
+
 /// <summary>The pacer's less common paths: marks with no line, steps, seen notes, spreads, late marks and cancellation.</summary>
 public sealed class CompanionReplyPlaybackCoverageTests
 {
+    [Fact]
+    public void WithAVoice_TheBubbleShowsEachLineWhenItStartsPlaying_AndNotOnceTheTurnIsCancelled() => StaTestThread.Run(() =>
+    {
+        List<string> shownTexts = [];
+        HeldLineSpeaker speaker = new();
+        using CancellationTokenSource turn = new();
+        ReplyPlayback playback = CreatePlayback(speaker, [], turn.Token, shownTexts: shownTexts);
+
+        playback.AddText("first line. second sentence.\nthird line.\nlast line.\n");
+        playback.Finish("");
+        StaTestThread.WaitFor(playback.WaitUntilPlayedAsync());
+        Assert.Equal([""], shownTexts); // Written, queued, not yet heard.
+
+        speaker.QueuedLines[0].OnStarted!();
+        speaker.QueuedLines[1].OnStarted!();
+        speaker.QueuedLines[2].OnStarted!();
+        Assert.Equal(["", "first line.", "first line. second sentence.", "first line. second sentence.\nthird line."], shownTexts);
+
+        turn.Cancel();
+        speaker.QueuedLines[3].OnStarted!();
+        Assert.Equal(4, shownTexts.Count);
+        Assert.Equal("first line. second sentence.\nthird line.\nlast line.", playback.VisibleText);
+
+        List<string> silentTexts = []; // No voice: nothing to wait for, so each line shows as it arrives.
+        CreatePlayback(null, [], CancellationToken.None, shownTexts: silentTexts).AddText("first line.\n");
+        Assert.Equal(["first line."], silentTexts);
+    });
+
     private static ReplyPlayback CreatePlayback(ITextToSpeechSpeaker? speaker, List<string> performedCalls,
         CancellationToken cancellationToken, Action<ProgramCall>? afterPerform = null, List<string>? shownTexts = null) =>
         new(speaker, () => { }, text => shownTexts?.Add(text), (call, lineIndex) =>
