@@ -615,6 +615,25 @@ public sealed class AiBackendCoverageTests
     }
 
     [Fact]
+    public async Task Codex_AFallbackRequest_StartsItsOwnRunWithoutSearch_LeavingThePrestartedOne()
+    {
+        using FakeCliFolder folder = new();
+        string script = folder.WriteScript("codex.cmd", ["@echo %1>> \"%~dp0first-arguments.log\"", .. AnsweringCodex("fallback answer")]);
+        CodexCliChatBackend backend = new(() => new CodexCliBackendSettings
+        {
+            ExecutablePath = script, Model = null, ReasoningEffort = null, WebSearch = true, ResponseTimeoutSeconds = 20
+        });
+
+        backend.Prestart("system", []);
+        string reply = await backend.GetResponseTextAsync(new CompanionChatRequest("system", [], [], "hello") { IsFallback = true }, CancellationToken.None);
+
+        Assert.Equal("fallback answer", reply);
+        await WaitUntil(() => folder.CountLines("first-arguments.log") >= 2, "both runs started");
+        backend.DiscardPrestarted();
+        Assert.Equal(["--search", "exec"], File.ReadAllLines(Path.Combine(folder.FolderPath, "first-arguments.log")).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task Codex_WithoutAPrestart_RunsOnce_AndANoAnswerRunIsAnError()
     {
         using FakeCliFolder folder = new();

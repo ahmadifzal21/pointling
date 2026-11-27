@@ -47,6 +47,8 @@ public class ChatBackendRouterTests
 
         Assert.Equal(ChatBackendKind.CodexCli, response.AnsweringBackendKind);
         Assert.Equal([1, 1, 0], backends.Select(backend => backend.CallCount));
+        Assert.False(backends[0].LastRequest!.IsFallback);
+        Assert.True(backends[1].LastRequest!.IsFallback); // So Codex answers without web search.
     }
 
     [Fact]
@@ -242,6 +244,7 @@ public class ChatBackendRouterTests
     private sealed class FakeChatBackend(ChatBackendKind backendKind) : ICompanionChatBackend
     {
         public int CallCount { get; private set; }
+        public CompanionChatRequest? LastRequest { get; private set; }
         public Action? OnCall { get; set; }
         public Action<Action<string>?>? OnCallWithDelta { get; set; }
         public int PrestartCount { get; private set; }
@@ -255,6 +258,7 @@ public class ChatBackendRouterTests
             Action<string>? onTextDelta = null)
         {
             CallCount++;
+            LastRequest = companionChatRequest;
             OnCall?.Invoke();
             OnCallWithDelta?.Invoke(onTextDelta);
             return Task.FromResult($"reply from {backendKind}");
