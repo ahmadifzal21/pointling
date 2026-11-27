@@ -258,9 +258,17 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
     private void HandleForegroundChanged(IntPtr eventHook, uint eventType, IntPtr windowHandle,
         int objectId, int childId, uint eventThreadId, uint eventTimeMilliseconds)
     {
-        RaiseShortcutTransition(shortcutStateMachine.ResetHeldKeys());
-        RaiseDictationTransition(dictationStateMachine?.ResetHeldKeys() ?? PushToTalkShortcutTransition.None);
-        isSwallowingDictationTriggerKey = false;
+        // Called straight from user32: an exception escaping it ends Clicky (0xC000041D).
+        try
+        {
+            RaiseShortcutTransition(shortcutStateMachine.ResetHeldKeys());
+            RaiseDictationTransition(dictationStateMachine?.ResetHeldKeys() ?? PushToTalkShortcutTransition.None);
+            isSwallowingDictationTriggerKey = false;
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Push-to-talk focus hook failed: {exception.Message}");
+        }
     }
 
     private void RaiseShortcutTransition(PushToTalkShortcutTransition shortcutTransition)
@@ -282,43 +290,51 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
 
     private IntPtr HandleLowLevelKeyboardEvent(int hookCode, IntPtr keyboardMessage, IntPtr keyboardHookStructPointer)
     {
-        if (hookCode >= 0)
+        // An exception escaping into user32 ends Clicky (0xC000041D); on any failure the key is passed on untouched.
+        try
         {
-            int message = keyboardMessage.ToInt32();
-            // Alt (alone or with ctrl) turns key messages into WM_SYS*, so both families count.
-            bool isKeyDown = message is WM_KEYDOWN or WM_SYSKEYDOWN;
-            bool isKeyUp = message is WM_KEYUP or WM_SYSKEYUP;
-            if (isKeyDown || isKeyUp)
+            if (hookCode >= 0)
             {
-                uint virtualKeyCode = (uint)Marshal.ReadInt32(keyboardHookStructPointer); // KBDLLHOOKSTRUCT.vkCode is first
-                LowLevelKeyboardEvent keyboardEvent = new(virtualKeyCode, isKeyDown);
-                try
+                int message = keyboardMessage.ToInt32();
+                // Alt (alone or with ctrl) turns key messages into WM_SYS*, so both families count.
+                bool isKeyDown = message is WM_KEYDOWN or WM_SYSKEYDOWN;
+                bool isKeyUp = message is WM_KEYUP or WM_SYSKEYUP;
+                if (isKeyDown || isKeyUp)
                 {
-                    KeyboardEventObserved?.Invoke(keyboardEvent);
-                }
-                catch (Exception exception)
-                {
-                    // An exception escaping into user32 would crash the process; keep typing alive instead.
-                    System.Diagnostics.Debug.WriteLine($"Push-to-talk keyboard handler failed: {exception}");
-                }
-
-                RaiseShortcutTransition(shortcutStateMachine.HandleKeyboardEvent(keyboardEvent));
-                if (dictationStateMachine is { } dictation)
-                {
-                    PushToTalkShortcutTransition dictationTransition = dictation.HandleKeyboardEvent(keyboardEvent);
-                    RaiseDictationTransition(dictationTransition);
-                    if (virtualKeyCode == dictation.Shortcut.TriggerVirtualKeyCode)
+                    uint virtualKeyCode = (uint)Marshal.ReadInt32(keyboardHookStructPointer); // KBDLLHOOKSTRUCT.vkCode is first
+                    LowLevelKeyboardEvent keyboardEvent = new(virtualKeyCode, isKeyDown);
+                    try
                     {
-                        // Swallow the trigger from the press until its key-up, auto-repeats included.
-                        if (dictationTransition == PushToTalkShortcutTransition.Pressed) isSwallowingDictationTriggerKey = true;
-                        if (isSwallowingDictationTriggerKey)
+                        KeyboardEventObserved?.Invoke(keyboardEvent);
+                    }
+                    catch (Exception exception)
+                    {
+                        // An exception escaping into user32 would crash the process; keep typing alive instead.
+                        System.Diagnostics.Debug.WriteLine($"Push-to-talk keyboard handler failed: {exception}");
+                    }
+
+                    RaiseShortcutTransition(shortcutStateMachine.HandleKeyboardEvent(keyboardEvent));
+                    if (dictationStateMachine is { } dictation)
+                    {
+                        PushToTalkShortcutTransition dictationTransition = dictation.HandleKeyboardEvent(keyboardEvent);
+                        RaiseDictationTransition(dictationTransition);
+                        if (virtualKeyCode == dictation.Shortcut.TriggerVirtualKeyCode)
                         {
-                            if (isKeyUp) isSwallowingDictationTriggerKey = false;
-                            return 1;
+                            // Swallow the trigger from the press until its key-up, auto-repeats included.
+                            if (dictationTransition == PushToTalkShortcutTransition.Pressed) isSwallowingDictationTriggerKey = true;
+                            if (isSwallowingDictationTriggerKey)
+                            {
+                                if (isKeyUp) isSwallowingDictationTriggerKey = false;
+                                return 1;
+                            }
                         }
                     }
                 }
             }
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Push-to-talk keyboard hook failed: {exception.Message}");
         }
 
         return nativeMethods.CallNextHook(hookCode, keyboardMessage, keyboardHookStructPointer);

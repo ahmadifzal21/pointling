@@ -376,20 +376,28 @@ public partial class CompanionPanelWindow : Window
 
     private IntPtr HandleLowLevelMouseEvent(int hookCode, IntPtr mouseMessage, IntPtr mouseHookStructPointer)
     {
-        int message = mouseMessage.ToInt32();
-        bool isButtonDown = message is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN;
-        if (hookCode >= 0 && isButtonDown)
+        // An exception escaping into user32 ends Clicky (0xC000041D), so nothing here may throw past the hook.
+        try
         {
-            NativePoint clickPoint = Marshal.PtrToStructure<LowLevelMouseHookStruct>(mouseHookStructPointer).Point;
-            if (GetWindowRect(panelWindowHandle, out NativeRect panelRect) && !panelRect.Contains(clickPoint))
+            int message = mouseMessage.ToInt32();
+            bool isButtonDown = message is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN;
+            if (hookCode >= 0 && isButtonDown)
             {
-                // Never do real work inside a low-level hook (Windows drops slow hooks); hide on the dispatcher.
-                Dispatcher.BeginInvoke(() =>
+                NativePoint clickPoint = Marshal.PtrToStructure<LowLevelMouseHookStruct>(mouseHookStructPointer).Point;
+                if (GetWindowRect(panelWindowHandle, out NativeRect panelRect) && !panelRect.Contains(clickPoint))
                 {
-                    lastOutsideClickHideTimeUtc = TimeProvider.GetUtcNow().UtcDateTime;
-                    HidePanel();
-                });
+                    // Never do real work inside a low-level hook (Windows drops slow hooks); hide on the dispatcher.
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        lastOutsideClickHideTimeUtc = TimeProvider.GetUtcNow().UtcDateTime;
+                        HidePanel();
+                    });
+                }
             }
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Panel mouse hook failed: {exception.Message}");
         }
 
         return CallNextHookEx(IntPtr.Zero, hookCode, mouseMessage, mouseHookStructPointer);

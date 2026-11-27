@@ -109,6 +109,46 @@ public sealed class InputKeyboardHookCoverageTests
         Assert.Equal(0, nativeMethods.KeyboardInstallCount);
     }
 
+    [Fact]
+    public void AKeyHookCallThatThrows_IsTraced_AndTheKeyIsStillPassedOn()
+    {
+        FakeKeyboardHookNativeMethods nativeMethods = new();
+        using GlobalPushToTalkKeyboardHook keyboardHook = new(PushToTalkShortcut.Default, NoReinstall, nativeMethods);
+        Assert.True(keyboardHook.Start());
+        using ThreadTraceCapture traceCapture = new();
+
+        // No key data to read: reading it throws, as running out of memory would.
+        Assert.Equal(KeyboardHookTestNative.ChainedResult, nativeMethods.SendKeyWithoutData(WM_KEYDOWN));
+
+        Assert.Equal(1, nativeMethods.ChainedCallCount);
+        Assert.Single(traceCapture.Messages, message => message.Contains("Push-to-talk keyboard hook failed"));
+    }
+
+    [Fact]
+    public void AFocusChangeThatThrows_IsTraced_AndTheHookThreadCarriesOn()
+    {
+        FakeKeyboardHookNativeMethods nativeMethods = new();
+        using GlobalPushToTalkKeyboardHook keyboardHook = new(PushToTalkShortcut.Default, NoReinstall, nativeMethods);
+        // Even reporting the handler's failure fails, as building the message would with no memory left.
+        keyboardHook.ShortcutTransitioned += _ => throw new ExceptionThatCannotBeDescribed();
+        Assert.True(keyboardHook.Start());
+        nativeMethods.SendKey(VK_LCONTROL, WM_KEYDOWN);
+        using ThreadTraceCapture traceCapture = new();
+
+        nativeMethods.SendKey(VK_LMENU, WM_SYSKEYDOWN); // The press: its handler fails inside the key hook.
+        nativeMethods.RaiseForegroundChange(); // The release: its handler fails inside the focus hook.
+
+        Assert.Single(traceCapture.Messages, message => message.Contains("Push-to-talk keyboard hook failed"));
+        Assert.Single(traceCapture.Messages, message => message.Contains("Push-to-talk focus hook failed"));
+        Assert.Equal(2, nativeMethods.ChainedCallCount); // Both keys still went on to the next hook.
+    }
+
+    /// <summary>Its description throws; the hook writes it with Debug.WriteLine, which the Debug test build keeps.</summary>
+    private sealed class ExceptionThatCannotBeDescribed : Exception
+    {
+        public override string ToString() => throw new OutOfMemoryException();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -362,6 +402,8 @@ file sealed class FakeKeyboardHookNativeMethods : GlobalPushToTalkKeyboardHook.I
         RemovedWinEventHooks.Enqueue(eventHook);
         return true;
     }
+
+    public IntPtr SendKeyWithoutData(int keyboardMessage) => keyboardCallback!(0, keyboardMessage, IntPtr.Zero);
 
     /// <summary>Calls the keyboard hook callback the way Windows would, with a KBDLLHOOKSTRUCT holding the key.</summary>
     public IntPtr SendKey(uint virtualKeyCode, int keyboardMessage, int hookCode = 0)

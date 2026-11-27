@@ -233,6 +233,21 @@ public sealed class TrayCompanionPanelWindowCoverageTests
     });
 
     [Fact]
+    public void AHookCallThatThrows_IsTraced_AndStillPassedOn() => RunWithPanel(rig =>
+    {
+        rig.Panel.TogglePanel(new System.Drawing.Point(100, 100));
+        using ThreadTraceCapture traceCapture = new();
+
+        // No mouse data to read: reading it throws, as running out of memory would.
+        IntPtr result = rig.HookCallback!(0, new IntPtr(LeftButtonDown), IntPtr.Zero);
+
+        Assert.Equal(IntPtr.Zero, result); // CallNextHookEx's answer with no hook handle.
+        Assert.Single(traceCapture.Messages, message => message.Contains("Panel mouse hook failed"));
+        Assert.True(rig.Panel.IsVisible);
+        rig.Panel.HidePanel();
+    });
+
+    [Fact]
     public void ClicksInsideThePanel_MovesAndSkippedHookCalls_KeepItOpen() => RunWithPanel(rig =>
     {
         rig.Panel.TogglePanel(new System.Drawing.Point(100, 100));
