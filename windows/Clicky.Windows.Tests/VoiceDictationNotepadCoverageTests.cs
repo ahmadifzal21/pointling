@@ -242,6 +242,8 @@ public sealed class VoiceDictationNotepadCoverageTests
     [Theory]
     [InlineData((int)TextInsertionResult.FocusMoved, "Another window came to the front")]
     [InlineData((int)TextInsertionResult.Failed, "Couldn't type the note in.")]
+    [InlineData((int)TextInsertionResult.ModifiersHeld, "A key was still held down")]
+    [InlineData((int)TextInsertionResult.PasswordField, "Not typed into a password field.")]
     public void ANoteThatCantBeTypedIn_StaysOpen_UntilTheXOrTheNextDictation(int result, string expectedStatus) => StaTestThread.Run(() =>
     {
         FakeLiveTranscription live = Live("hello");

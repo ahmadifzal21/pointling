@@ -40,11 +40,18 @@ public class PushToTalkDictationTests
                 CreatedWaveIns.Add(fakeWaveIn);
                 return fakeWaveIn;
             }, () => inputDeviceCount);
+            StateMachine = new CompanionInteractionStateMachine(CursorOverlayManager.SetVoiceState); // As the app builds it.
             PushToTalkDictation = new PushToTalkDictation(CursorOverlayManager,
                 new FakeSpeechToTextTranscriber(transcribe) { BeginLive = beginLiveTranscription },
-                VoiceNotes.Add, Dispatcher.CurrentDispatcher, microphoneRecorder, answerTranscriptAsync: answerTranscriptAsync,
-                turnEventLog: turnEventLog, onReleaseWithoutQuestion: hasReleaseCallback ? () => ReleasesWithoutQuestion++ : null);
+                VoiceNotes.Add, Dispatcher.CurrentDispatcher, microphoneRecorder, StateMachine, answerTranscriptAsync: answerTranscriptAsync,
+                turnEventLog: turnEventLog, onReleaseWithoutQuestion: hasReleaseCallback ? () => ReleasesWithoutQuestion++ : null)
+            { TimeProvider = Clock };
         }
+
+        public CompanionInteractionStateMachine StateMachine { get; }
+
+        /// <summary>How long the shortcut is held: it only moves when a test says so.</summary>
+        public ManualPressClock Clock { get; } = new();
 
         /// <summary>How often the press's prestarted answer would have been thrown away.</summary>
         public int ReleasesWithoutQuestion { get; private set; }
@@ -57,6 +64,7 @@ public class PushToTalkDictationTests
         {
             Press();
             CreatedWaveIns[^1].Feed(samples);
+            StaTestThread.DrainDispatcher(); // The samples arrive, and the overlay shows Listening.
             StaTestThread.WaitFor(Release());
             StaTestThread.DrainDispatcher();
         }
@@ -230,7 +238,7 @@ public class PushToTalkDictationTests
 
         Assert.False(wasTranscribed);
         Assert.Empty(harness.VoiceNotes);
-        Assert.Equal([CompanionVoiceState.Listening, CompanionVoiceState.Idle], harness.VoiceStates);
+        Assert.Empty(harness.VoiceStates); // Dropped before the samples' Listening ran: it no longer shows.
         Assert.Equal(1, harness.ReleasesWithoutQuestion);
     });
 
@@ -256,7 +264,7 @@ public class PushToTalkDictationTests
     });
 
     [Fact]
-    public void MissingMicrophone_IsShownOnPress_AndListeningEnds() => StaTestThread.Run(() =>
+    public void MissingMicrophone_IsShownOnPress_AndListeningNeverShows() => StaTestThread.Run(() =>
     {
         using DictationHarness harness = new(_ => Task.FromResult("x"), inputDeviceCount: 0);
 
@@ -265,29 +273,48 @@ public class PushToTalkDictationTests
         StaTestThread.DrainDispatcher();
 
         Assert.Contains("can't find a microphone", Assert.Single(harness.VoiceNotes));
-        // Listening shows before the device is tried, then ends with the note.
-        Assert.Equal([CompanionVoiceState.Listening, CompanionVoiceState.Idle], harness.VoiceStates);
+        Assert.Empty(harness.VoiceStates); // No samples ever came, so it never claimed to listen.
     });
 
     [Fact]
-    public void Press_ShowsListeningBeforeTheMicrophoneHasOpened() => StaTestThread.Run(() =>
+    public void Press_ShowsListeningOnlyOnceTheFirstSamplesArrive() => StaTestThread.Run(() =>
     {
         using ManualResetEventSlim openGate = new();
         using DictationHarness harness = new(_ => Task.FromResult("where is save"), startGate: openGate);
 
         Task press = harness.PushToTalkDictation.HandleShortcutTransition(PushToTalkShortcutTransition.Pressed);
         StaTestThread.DrainDispatcher();
-
         Assert.False(press.IsCompleted); // The device is still opening on a worker thread...
-        Assert.Equal([CompanionVoiceState.Listening], harness.VoiceStates); // ...and the overlay already listens.
+        Assert.Empty(harness.VoiceStates); // ...and words said now would be lost, so it doesn't show Listening...
+        Assert.Equal(CompanionVoiceState.Listening, harness.StateMachine.CurrentState); // ...though the press counts as held.
 
-        // Released before the device opened: the release waits for it, then ends quietly as a tap.
-        Task release = harness.Release();
+        openGate.Set();
+        StaTestThread.WaitFor(press);
+        StaTestThread.DrainDispatcher();
+        Assert.Empty(harness.VoiceStates); // Open, but nothing recorded yet.
+
+        harness.CreatedWaveIns.Single().Feed(VoiceTestAudio.Tone(1, 0.3f));
+        StaTestThread.DrainDispatcher();
+        Assert.Equal([CompanionVoiceState.Listening], harness.VoiceStates);
+        StaTestThread.WaitFor(harness.Release());
+    });
+
+    [Fact]
+    public void AHeldPressReleasedBeforeTheMicrophoneOpened_SaysItWasStillStarting() => StaTestThread.Run(() =>
+    {
+        using ManualResetEventSlim openGate = new();
+        using DictationHarness harness = new(_ => Task.FromResult("x"), startGate: openGate);
+
+        Task press = harness.PushToTalkDictation.HandleShortcutTransition(PushToTalkShortcutTransition.Pressed);
+        harness.Clock.Advance(TimeSpan.FromSeconds(0.7));
+        Task release = harness.Release(); // The release waits for the device, which then has nothing.
         openGate.Set();
         StaTestThread.WaitFor(press);
         StaTestThread.WaitFor(release);
         StaTestThread.DrainDispatcher();
-        Assert.Equal(CompanionVoiceState.Idle, harness.VoiceStates[^1]);
+
+        Assert.Equal([PushToTalkDictation.MicrophoneStillStartingNote], harness.VoiceNotes);
+        Assert.Empty(harness.VoiceStates);
         Assert.True(harness.CreatedWaveIns.Single().IsDisposed);
     });
 
@@ -334,7 +361,7 @@ public class PushToTalkDictationTests
         StaTestThread.DrainDispatcher();
 
         Assert.Empty(harness.VoiceNotes);
-        Assert.Equal(CompanionVoiceState.Listening, harness.VoiceStates[^1]);
+        Assert.Equal(CompanionVoiceState.Idle, harness.VoiceStates[^1]); // The old spinner went; Listening waits for samples.
 
         harness.CreatedWaveIns[1].Feed(VoiceTestAudio.Tone(1, 0.3f));
         StaTestThread.WaitFor(harness.Release());
@@ -357,8 +384,10 @@ public class PushToTalkDictationTests
 
         Assert.False(wasTranscribed);
         Assert.Empty(harness.VoiceNotes);
-        Assert.Equal(CompanionVoiceState.Listening, harness.VoiceStates[^1]);
         Assert.Equal(2, harness.CreatedWaveIns.Count);
+        harness.CreatedWaveIns[1].Feed(VoiceTestAudio.Tone(1, 0.3f));
+        StaTestThread.DrainDispatcher();
+        Assert.Equal(CompanionVoiceState.Listening, harness.VoiceStates[^1]); // The new press's samples are its own.
     });
 
     [Fact]
@@ -373,7 +402,9 @@ public class PushToTalkDictationTests
         });
 
         harness.Press();
-        harness.Press(); // A release the hook missed: the new press starts over.
+        harness.CreatedWaveIns[0].Feed(VoiceTestAudio.Tone(0.1, 0.3f));
+        harness.Press(); // A release the hook missed: the new press starts over...
+        Assert.Empty(harness.VoiceStates); // ...and the first press's late Listening is dropped.
         harness.CreatedWaveIns[0].Feed(VoiceTestAudio.Tone(1, 0.3f));
         StaTestThread.WaitFor(harness.Release());
         StaTestThread.DrainDispatcher();
@@ -397,7 +428,7 @@ public class PushToTalkDictationTests
         Assert.True(live.IsDisposed);
         Assert.False(live.IsFinished);
         Assert.Contains("can't find a microphone", Assert.Single(harness.VoiceNotes));
-        Assert.Equal(CompanionVoiceState.Idle, harness.VoiceStates[^1]);
+        Assert.Empty(harness.VoiceStates);
     });
 
     [Fact]
@@ -414,7 +445,7 @@ public class PushToTalkDictationTests
         StaTestThread.DrainDispatcher();
 
         Assert.Single(harness.VoiceNotes); // The older press leaves the state to the newer one.
-        Assert.Equal(CompanionVoiceState.Idle, harness.VoiceStates[^1]);
+        Assert.Empty(harness.VoiceStates); // Never Listening: the microphone never sent a sample.
     });
 
     [Fact]
@@ -428,4 +459,15 @@ public class PushToTalkDictationTests
         Assert.Equal(CompanionVoiceState.Idle, harness.VoiceStates[^1]);
         Assert.Equal(0, harness.ReleasesWithoutQuestion);
     });
+}
+
+internal sealed class ManualPressClock : TimeProvider
+{
+    private long timestamp;
+
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+    public override long GetTimestamp() => timestamp;
+
+    public void Advance(TimeSpan time) => timestamp += time.Ticks;
 }

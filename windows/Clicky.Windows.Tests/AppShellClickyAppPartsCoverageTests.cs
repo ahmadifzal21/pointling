@@ -235,6 +235,23 @@ public sealed class AppShellClickyAppPartsCoverageTests
     });
 
     [Fact]
+    public void AFinishedJob_IsNotSpoken_WhileAPressWaitsForTheMicrophonesFirstSound() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WirePushToTalk();
+        RecordingSpeaker speaker = new();
+        rig.Parts.TextToSpeechSpeaker = speaker;
+
+        rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0); // The fake microphone sends nothing yet.
+        rig.Parts.AnnounceFinishedJob(new AgentJob("job-1", "Report", "task", @"C:\jobs\Report") { Status = AgentJobStatus.Done, LastMessage = "All set." });
+
+        Assert.Empty(speaker.Spoken); // The press is under way, so Clicky keeps quiet...
+        Assert.NotEqual(CompanionVoiceState.Listening, rig.VoiceStates[^1]); // ...though it doesn't show Listening yet.
+        Assert.Equal("Report is done.", Assert.Single(rig.ResultCards).Headline);
+        rig.HearSomething();
+    });
+
+    [Fact]
     public void PushToTalkShortcutSetting_ReachesTheHook_AndABadValueFallsBackInsteadOfThrowing() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();
@@ -343,7 +360,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
 
         rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0);
         Assert.Equal(1, rig.Mouse.ActiveLeases);
-        Assert.Equal(CompanionVoiceState.Listening, rig.VoiceStates[^1]);
+        rig.HearSomething();
         Assert.NotNull(rig.Parts.TypedScreenQuestionRunner!.TakeCaptureFromPress()); // The screen was captured at the press.
 
         rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 1);
@@ -381,7 +398,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
         Assert.True(rig.Parts.IsHandsFreeCapTimerRunning);
         Assert.Equal(TimeSpan.FromSeconds(0.2) + PushToTalkGestureRecognizer.HandsFreeMaximumDuration - TimeSpan.FromSeconds(0.3),
             rig.Parts.HandsFreeCapTimerInterval);
-        Assert.Equal(CompanionVoiceState.Listening, rig.VoiceStates[^1]);
+        rig.HearSomething(); // Still recording after the second tap's release.
 
         rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 5);
         Assert.False(rig.Parts.IsHandsFreeCapTimerRunning);
@@ -608,7 +625,12 @@ public sealed class AppShellClickyAppPartsCoverageTests
 
         public MicrophoneRecorder CreateMicrophoneRecorder()
         {
-            MicrophoneRecorder microphoneRecorder = new(() => new FakeWaveIn(), () => 1);
+            MicrophoneRecorder microphoneRecorder = new(() =>
+            {
+                FakeWaveIn waveIn = new();
+                lock (waveIns) waveIns.Add(waveIn);
+                return waveIn;
+            }, () => 1);
             disposables.Add(microphoneRecorder);
             return microphoneRecorder;
         }
@@ -630,16 +652,18 @@ public sealed class AppShellClickyAppPartsCoverageTests
         {
             WireOverlay();
             Parts.MicrophoneRecorder = CreateMicrophoneRecorder();
+            Parts.InteractionStateMachine = new CompanionInteractionStateMachine(Parts.CursorOverlayManager!.SetVoiceState); // One owner, as in OnStartup.
             ChatBackendRouter router = new(() => new JobBackendRouting { Answer = ChatBackendKind.ClaudeCodeCli, Fallback = null, Complex = null },
                 [new SilentBackend()]);
             Parts.TypedScreenQuestionRunner = new TypedScreenQuestionRunner(Parts.CursorOverlayManager!, Parts.DisplayMonitorCatalog!, router,
-                new CompanionConversationHistory())
+                new CompanionConversationHistory(), Parts.InteractionStateMachine)
             {
                 ShouldReadBrowserPage = () => false,
                 ShouldReadScreenText = () => false
             };
             Parts.PushToTalkDictation = new PushToTalkDictation(Parts.CursorOverlayManager!,
-                new FakeSpeechToTextTranscriber(_ => Task.FromResult("")), VoiceNotes.Add, Dispatcher.CurrentDispatcher, Parts.MicrophoneRecorder);
+                new FakeSpeechToTextTranscriber(_ => Task.FromResult("")), VoiceNotes.Add, Dispatcher.CurrentDispatcher, Parts.MicrophoneRecorder,
+                Parts.InteractionStateMachine);
             Parts.HighlightGesture = new HighlightGesture(Mouse, _ => { }, () => { });
         }
 
@@ -669,6 +693,16 @@ public sealed class AppShellClickyAppPartsCoverageTests
         }
 
         /// <summary>The hook thread reports a key moving at this time; the UI thread then handles it.</summary>
+        private readonly List<FakeWaveIn> waveIns = [];
+
+        /// <summary>The microphone sends sound until Listening shows (it opens on a worker thread; earlier buffers are pre-roll).</summary>
+        public void HearSomething() => Assert.True(SpinWait.SpinUntil(() =>
+        {
+            lock (waveIns) waveIns.LastOrDefault()?.Feed(VoiceTestAudio.Tone(0.05, 0.3f));
+            StaTestThread.DrainDispatcher();
+            return VoiceStates.LastOrDefault() == CompanionVoiceState.Listening;
+        }, TimeSpan.FromSeconds(5)));
+
         public void Transition(PushToTalkShortcutTransition shortcutTransition, double atSeconds)
         {
             GestureTime = TimeSpan.FromSeconds(atSeconds);

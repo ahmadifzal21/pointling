@@ -99,6 +99,12 @@ public sealed class ClickyConfiguration
     public bool LogText { get; set; }
 
     /// <summary>
+    /// saveTurns records only until this local date and time (e.g. "2026-12-12"), so a trial can't be left recording by mistake.
+    /// With no end date nothing is recorded.
+    /// </summary>
+    public DateTime? SaveTurnsUntil { get; set; }
+
+    /// <summary>
     /// "Start with Windows" (a per-user Run registry value). On start the app sets this from the registry, which is the
     /// truth; changing it here (panel, tray or the file) writes or removes the registry value.
     /// </summary>

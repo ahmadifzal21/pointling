@@ -1,9 +1,11 @@
 using System.Windows;
+using System.Windows.Threading;
 using Clicky.Windows.Companion;
 using Clicky.Windows.Display;
 using Clicky.Windows.Input;
 using Clicky.Windows.Overlay;
 using Clicky.Windows.ScreenCapture;
+using Clicky.Windows.Voice;
 
 namespace Clicky.Windows.Tests;
 
@@ -71,6 +73,7 @@ file sealed class WalkthroughRig
     public Action? DuringSettle { get; set; }
 
     public double DrawingSeconds { get; set; } = CursorOverlayManager.DrawingLifetimeSeconds;
+    public Func<bool> TalkKeyHeld { get; set; } = () => false;
 
     public GuidedWalkthrough Walkthrough { get; }
 
@@ -84,7 +87,7 @@ file sealed class WalkthroughRig
             HasDrawing = () => HasDrawing,
             InterruptTurn = () => Interrupts++,
             StartFollowUp = trigger => { FollowUps.Add(trigger); return Task.CompletedTask; },
-            IsTalkKeyHeld = () => false,
+            IsTalkKeyHeld = () => TalkKeyHeld(),
             ForegroundProcessId = () => ForegroundProcess,
             IsClickyWindowAt = (_, _) => false,
             CursorPosition = () => Cursor,
@@ -368,6 +371,34 @@ public sealed class CompanionWalkthroughCoverageTests
             Assert.True(rig.FollowUps.Count == 0, name);
             Assert.True(rig.Interrupts == 0, name);
         }
+    });
+
+    [Fact]
+    public void AClick_WhileTheTalkKeyIsHeldAndTheMicrophoneIsStillOpening_IsNotAStep() => StaTestThread.Run(() =>
+    {
+        using DisplayMonitorCatalog displayMonitorCatalog = new();
+        using CursorOverlayManager cursorOverlayManager = new(displayMonitorCatalog, isCursorAlwaysVisible: false);
+        CompanionInteractionStateMachine interactionStateMachine = new(cursorOverlayManager.SetVoiceState);
+        using ManualResetEventSlim openGate = new();
+        using MicrophoneRecorder microphoneRecorder = new(() => new FakeWaveIn { StartGate = openGate }, () => 1);
+        PushToTalkDictation pushToTalkDictation = new(cursorOverlayManager, new FakeSpeechToTextTranscriber(_ => Task.FromResult("")),
+            _ => { }, Dispatcher.CurrentDispatcher, microphoneRecorder, interactionStateMachine);
+        // The same check OnStartup wires up.
+        WalkthroughRig rig = new() { TalkKeyHeld = () => interactionStateMachine.CurrentState == CompanionVoiceState.Listening };
+        byte[] sharedPicture = [1, 2, 3];
+        rig.Screen.Picture = () => sharedPicture;
+        rig.Walkthrough.ArmStepWatch(Monitor, step: 3);
+        rig.DuringSettle = () => rig.Screen.Picture = () => [200, 200, 200];
+
+        Task press = pushToTalkDictation.HandleShortcutTransition(PushToTalkShortcutTransition.Pressed);
+        rig.Walkthrough.HandleMouseEvent(Click(500, 500));
+        StaTestThread.DrainDispatcher();
+
+        Assert.Equal(0, rig.SettleWaits); // Not checked as a step: the user is talking.
+        Assert.Empty(rig.FollowUps);
+        openGate.Set();
+        StaTestThread.WaitFor(press);
+        StaTestThread.WaitFor(pushToTalkDictation.DiscardRecording());
     });
 
     [Fact]
