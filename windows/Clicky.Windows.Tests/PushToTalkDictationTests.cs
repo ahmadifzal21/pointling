@@ -39,12 +39,15 @@ public class PushToTalkDictationTests
                 CreatedWaveIns.Add(fakeWaveIn);
                 return fakeWaveIn;
             }, () => inputDeviceCount);
+            StateMachine = new CompanionInteractionStateMachine(CursorOverlayManager.SetVoiceState); // As the app builds it.
             PushToTalkDictation = new PushToTalkDictation(CursorOverlayManager,
                 new FakeSpeechToTextTranscriber(transcribe) { BeginLive = beginLiveTranscription },
-                VoiceNotes.Add, Dispatcher.CurrentDispatcher, microphoneRecorder, answerTranscriptAsync: answerTranscriptAsync,
+                VoiceNotes.Add, Dispatcher.CurrentDispatcher, microphoneRecorder, StateMachine, answerTranscriptAsync: answerTranscriptAsync,
                 turnEventLog: turnEventLog, onReleaseWithoutQuestion: hasReleaseCallback ? () => ReleasesWithoutQuestion++ : null)
             { TimeProvider = Clock };
         }
+
+        public CompanionInteractionStateMachine StateMachine { get; }
 
         /// <summary>How long the shortcut is held: it only moves when a test says so.</summary>
         public ManualPressClock Clock { get; } = new();
@@ -256,7 +259,8 @@ public class PushToTalkDictationTests
         Task press = harness.PushToTalkDictation.HandleShortcutTransition(PushToTalkShortcutTransition.Pressed);
         StaTestThread.DrainDispatcher();
         Assert.False(press.IsCompleted); // The device is still opening on a worker thread...
-        Assert.Empty(harness.VoiceStates); // ...and words said now would be lost, so it doesn't say Listening.
+        Assert.Empty(harness.VoiceStates); // ...and words said now would be lost, so it doesn't show Listening...
+        Assert.Equal(CompanionVoiceState.Listening, harness.StateMachine.CurrentState); // ...though the press counts as held.
 
         openGate.Set();
         StaTestThread.WaitFor(press);

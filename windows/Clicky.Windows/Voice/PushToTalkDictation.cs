@@ -92,8 +92,8 @@ internal sealed class PushToTalkDictation
     public Task DiscardRecording() => StopRecordingAndTranscribeAsync(isDiscarded: true);
 
     /// <summary>
-    /// Shows Listening once the first samples arrive, not at the press: a closed microphone takes 0.35–1.4 s to open, and words
-    /// said before then are lost (the way Handy times its start chime).
+    /// The state is Listening from the press, but the overlay and panel show it only once the first samples arrive: a closed
+    /// microphone takes 0.35–1.4 s to open, and words said before then are lost (the way Handy times its start chime).
     /// </summary>
     private async Task StartRecordingAsync()
     {
@@ -102,7 +102,9 @@ internal sealed class PushToTalkDictation
         cursorOverlayManager.ShowTransiently();
         liveTranscription?.Dispose();
         liveTranscription = speechToTextTranscriber.BeginLiveTranscription(); // Before the microphone, so no buffer is missed.
-        interactionStateMachine.Apply(CompanionInteractionTrigger.InteractionEnded); // The press ends whatever was showing.
+        // Pressed from now on for everything that reads the state; only the visible cue waits for the first samples.
+        cursorOverlayManager.HoldListeningCue(true);
+        interactionStateMachine.Apply(CompanionInteractionTrigger.ShortcutPressed);
         Volatile.Write(ref generationAwaitingFirstSamples, thisDictationGeneration);
         try
         {
@@ -162,9 +164,8 @@ internal sealed class PushToTalkDictation
                     return;
             }
 
-            // The samples' Listening may still be queued behind this release; the turn must pass through Listening.
-            interactionStateMachine.Apply(CompanionInteractionTrigger.ShortcutPressed);
             interactionStateMachine.Apply(CompanionInteractionTrigger.RecordingFinished);
+            cursorOverlayManager.HoldListeningCue(false); // Processing now; a queued cue no longer matters.
             Stopwatch transcriptionStopwatch = Stopwatch.StartNew();
             string voiceNote;
             string transcript = "";
@@ -223,8 +224,7 @@ internal sealed class PushToTalkDictation
     /// <summary>The press's first samples are in; ignored once it was released or a newer press began.</summary>
     private void ShowListening(int pressGeneration)
     {
-        if (pressGeneration == dictationGeneration && microphoneRecorder.IsRecording)
-            interactionStateMachine.Apply(CompanionInteractionTrigger.ShortcutPressed);
+        if (pressGeneration == dictationGeneration && microphoneRecorder.IsRecording) cursorOverlayManager.HoldListeningCue(false);
     }
 
     private void FinishWithNote(string? voiceNote)
@@ -236,6 +236,7 @@ internal sealed class PushToTalkDictation
         }
 
         interactionStateMachine.Apply(CompanionInteractionTrigger.InteractionEnded);
+        cursorOverlayManager.HoldListeningCue(false);
         cursorOverlayManager.ScheduleTransientHide();
     }
 }

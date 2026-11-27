@@ -234,6 +234,23 @@ public sealed class AppShellClickyAppPartsCoverageTests
     });
 
     [Fact]
+    public void AFinishedJob_IsNotSpoken_WhileAPressWaitsForTheMicrophonesFirstSound() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WirePushToTalk();
+        RecordingSpeaker speaker = new();
+        rig.Parts.TextToSpeechSpeaker = speaker;
+
+        rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0); // The fake microphone sends nothing yet.
+        rig.Parts.AnnounceFinishedJob(new AgentJob("job-1", "Report", "task", @"C:\jobs\Report") { Status = AgentJobStatus.Done, LastMessage = "All set." });
+
+        Assert.Empty(speaker.Spoken); // The press is under way, so Clicky keeps quiet...
+        Assert.NotEqual(CompanionVoiceState.Listening, rig.VoiceStates[^1]); // ...though it doesn't show Listening yet.
+        Assert.Equal("Report is done.", Assert.Single(rig.ResultCards).Headline);
+        rig.HearSomething();
+    });
+
+    [Fact]
     public void PushToTalkShortcutSetting_ReachesTheHook_AndABadValueFallsBackInsteadOfThrowing() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();
@@ -630,16 +647,18 @@ public sealed class AppShellClickyAppPartsCoverageTests
         {
             WireOverlay();
             Parts.MicrophoneRecorder = CreateMicrophoneRecorder();
+            Parts.InteractionStateMachine = new CompanionInteractionStateMachine(Parts.CursorOverlayManager!.SetVoiceState); // One owner, as in OnStartup.
             ChatBackendRouter router = new(() => new JobBackendRouting { Answer = ChatBackendKind.ClaudeCodeCli, Fallback = null, Complex = null },
                 [new SilentBackend()]);
             Parts.TypedScreenQuestionRunner = new TypedScreenQuestionRunner(Parts.CursorOverlayManager!, Parts.DisplayMonitorCatalog!, router,
-                new CompanionConversationHistory())
+                new CompanionConversationHistory(), Parts.InteractionStateMachine)
             {
                 ShouldReadBrowserPage = () => false,
                 ShouldReadScreenText = () => false
             };
             Parts.PushToTalkDictation = new PushToTalkDictation(Parts.CursorOverlayManager!,
-                new FakeSpeechToTextTranscriber(_ => Task.FromResult("")), VoiceNotes.Add, Dispatcher.CurrentDispatcher, Parts.MicrophoneRecorder);
+                new FakeSpeechToTextTranscriber(_ => Task.FromResult("")), VoiceNotes.Add, Dispatcher.CurrentDispatcher, Parts.MicrophoneRecorder,
+                Parts.InteractionStateMachine);
             Parts.HighlightGesture = new HighlightGesture(Mouse, _ => { }, () => { });
         }
 

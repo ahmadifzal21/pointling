@@ -169,7 +169,7 @@ internal sealed class CursorOverlayManager : IDisposable
         // Per-frame like the Mac's 16 ms tracking timer, but synced to WPF's own render so motion never tears.
         // Subscribed only while visible: a hidden Clicky should cost nothing.
         CompositionTarget.Rendering += FollowMouseForRenderedFrame;
-        CompanionStatusChanged?.Invoke(true, currentVoiceState);
+        CompanionStatusChanged?.Invoke(true, DisplayedVoiceState);
     }
 
     private void HideOverlays()
@@ -185,7 +185,7 @@ internal sealed class CursorOverlayManager : IDisposable
         if (!IsOverlayVisible) return;
         IsOverlayVisible = false;
         CompositionTarget.Rendering -= FollowMouseForRenderedFrame;
-        CompanionStatusChanged?.Invoke(false, currentVoiceState);
+        CompanionStatusChanged?.Invoke(false, DisplayedVoiceState);
     }
 
     private void FollowMouseForRenderedFrame(object? sender, EventArgs eventArgs)
@@ -359,11 +359,35 @@ internal sealed class CursorOverlayManager : IDisposable
     private CompanionVoiceState currentVoiceState = CompanionVoiceState.Idle;
     private string? currentResponseText;
 
+    /// <summary>While true, Listening is drawn (and reported to the panel) as Idle; the voice state itself is unchanged.</summary>
+    private bool isListeningCueHeld;
+
+    /// <summary>What the overlay and panel show: the voice state, except a held Listening cue.</summary>
+    private CompanionVoiceState DisplayedVoiceState =>
+        isListeningCueHeld && currentVoiceState == CompanionVoiceState.Listening ? CompanionVoiceState.Idle : currentVoiceState;
+
     public void SetVoiceState(CompanionVoiceState voiceState)
     {
         currentVoiceState = voiceState;
-        ForEachCompanionView(blueCursorView => blueCursorView.SetVoiceState(voiceState));
-        CompanionStatusChanged?.Invoke(IsOverlayVisible, voiceState);
+        ShowVoiceState();
+    }
+
+    /// <summary>
+    /// Holds back the Listening cue while a press waits for the microphone's first samples (words said before then are lost),
+    /// without changing the voice state that the walkthrough and announcements read.
+    /// </summary>
+    public void HoldListeningCue(bool isHeld)
+    {
+        if (isListeningCueHeld == isHeld) return;
+        isListeningCueHeld = isHeld;
+        ShowVoiceState();
+    }
+
+    private void ShowVoiceState()
+    {
+        CompanionVoiceState displayedVoiceState = DisplayedVoiceState;
+        ForEachCompanionView(blueCursorView => blueCursorView.SetVoiceState(displayedVoiceState));
+        CompanionStatusChanged?.Invoke(IsOverlayVisible, displayedVoiceState);
     }
 
     public void SetAudioPowerLevel(double audioPowerLevel) =>
@@ -407,7 +431,7 @@ internal sealed class CursorOverlayManager : IDisposable
                 CursorOverlayWindow cursorOverlayWindow = createOverlayWindow(displayMonitor, displayMonitorCatalog.RequestRefresh);
                 cursorOverlayWindow.BlueCursorView.GetOverlaySettings = () => GetOverlaySettings();
                 cursorOverlayWindow.BlueCursorView.LandedAtTarget += () => PointerLanded?.Invoke();
-                cursorOverlayWindow.BlueCursorView.SetVoiceState(currentVoiceState);
+                cursorOverlayWindow.BlueCursorView.SetVoiceState(DisplayedVoiceState);
                 if (currentResponseText is not null) cursorOverlayWindow.BlueCursorView.ShowResponseText(currentResponseText);
                 replacementWindows.Add(cursorOverlayWindow);
                 if (!IsOverlayVisible) continue;
