@@ -407,7 +407,7 @@ public class ScreenQuestionAnswerTests
     }
 
     [Fact]
-    public void AfterReadingWebText_AReplyCanNotStopABackgroundJob() =>
+    public void AfterReadingWebText_AReplyStopsABackgroundJobOnlyFromItsCard() =>
         StaTestThread.Run(() =>
         {
             string root = Path.Combine(Path.GetTempPath(), "clicky-gate-" + Guid.NewGuid().ToString("N"));
@@ -428,10 +428,15 @@ public class ScreenQuestionAnswerTests
                     """)]);
             TypedScreenQuestionRunner runner = new(cursorOverlayManager, displayMonitorCatalog, router, new CompanionConversationHistory(),
                 textToSpeechSpeaker: new FakeSpeaker()) { AgentJobs = jobs };
+            List<(string Body, Action? Action)> cards = [];
+            runner.ShowResultCard = (_, body, _, action) => cards.Add((body, action));
 
             StaTestThread.WaitFor(runner.AnswerAsync("what does this page say"));
 
             Assert.Equal(Clicky.Windows.Agents.AgentJobStatus.Working, job.Status);
+            Assert.Contains("after reading web search results.", Assert.Single(cards).Body);
+            cards[0].Action!();
+            Assert.Equal(Clicky.Windows.Agents.AgentJobStatus.Stopped, job.Status);
         });
 
     [Fact]

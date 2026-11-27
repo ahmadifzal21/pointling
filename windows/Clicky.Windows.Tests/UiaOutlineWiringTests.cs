@@ -130,14 +130,14 @@ public class UiaOutlineWiringTests
 
             Assert.Contains(suppliedControls.ContextLine, harness.Backend.Requests[0].TurnContext);
             Assert.Contains("[screen text] Save Cancel", harness.Backend.Requests[0].TurnContext);
-            Assert.Equal(0, harness.DictationStarts);
+            Assert.EndsWith("after reading the app's control names. Nothing happens until you click Dictate.", harness.CardBodies[^1]);
             Assert.Null(harness.Runner.TakeCaptureFromPress());
 
             harness.OutlineRead = () => Task.FromResult<UiaOutlineSnapshot?>(null);
             StaTestThread.WaitFor(harness.Runner.AnswerAsync("tell me more"));
 
             Assert.DoesNotContain("[controls]", harness.Backend.Requests[1].TurnContext);
-            Assert.Equal(0, harness.DictationStarts); // The previous exchange's untrusted names still gate side effects.
+            Assert.Contains("after reading page or app text earlier in this conversation.", harness.CardBodies[^1]); // The previous exchange's untrusted names still gate side effects.
         });
 
     [Theory]
@@ -204,7 +204,7 @@ public class UiaOutlineWiringTests
         Assert.Equal(readScreenText ? 1 : 0, harness.ScreenTextReads);
         Assert.Equal(readControls ? 1 : 0, harness.OutlineApps.Count);
         Assert.Empty(harness.PageApps);
-        Assert.Equal(readControls ? 0 : 1, harness.DictationStarts);
+        Assert.Contains(readControls ? "the app's control names" : "text on your screen", Assert.Single(harness.CardBodies));
     });
 
     [Fact]
@@ -227,7 +227,7 @@ public class UiaOutlineWiringTests
 
         Assert.Contains("[controls]", Assert.Single(harness.Backend.Requests).TurnContext);
         Assert.Contains("[screen text] Save", harness.Backend.Requests[0].TurnContext);
-        Assert.Equal(0, harness.DictationStarts);
+        Assert.Contains("after reading the app's control names.", Assert.Single(harness.CardBodies));
     });
 
     [Fact]
@@ -244,14 +244,14 @@ public class UiaOutlineWiringTests
         Assert.False(outline.Task.IsCompleted);
         Assert.DoesNotContain("[controls]", Assert.Single(harness.Backend.Requests).TurnContext);
         Assert.Contains("[screen text] Save", harness.Backend.Requests[0].TurnContext);
-        Assert.Equal(1, harness.DictationStarts);
+        Assert.Contains("after reading text on your screen.", Assert.Single(harness.CardBodies)); // OCR alone never taints the turn.
 
         outline.SetResult(Snapshot("[controls] late result"));
         harness.OutlineRead = () => Task.FromResult<UiaOutlineSnapshot?>(null);
         StaTestThread.WaitFor(harness.Runner.AnswerAsync("and now"));
 
         Assert.DoesNotContain("[controls]", harness.Backend.Requests[1].TurnContext);
-        Assert.Equal(2, harness.DictationStarts);
+        Assert.Contains("after reading text on your screen.", harness.CardBodies[^1]);
     });
 
     [Theory]
@@ -383,7 +383,7 @@ public class UiaOutlineWiringTests
         public List<ForegroundAppInfo?> PageApps { get; } = [];
         public int ScreenTextReads { get; private set; }
         public int CaptureReads { get; private set; }
-        public int DictationStarts { get; private set; }
+        public List<string> CardBodies { get; } = [];
         public Func<Task<UiaOutlineSnapshot?>> OutlineRead { get; set; } = () => Task.FromResult<UiaOutlineSnapshot?>(null);
         public Func<Task<string?>> PageRead { get; set; } = () => Task.FromResult<string?>(null);
         public Func<Task<string?>> ScreenTextRead { get; set; } = () => Task.FromResult<string?>(null);
@@ -407,7 +407,7 @@ public class UiaOutlineWiringTests
                     return Task.FromResult<IReadOnlyList<CompanionScreenCapture>>([Capture(monitorCatalog.Monitors[0].Bounds, true, 96)]);
                 },
                 GetWaitingPhraseDelay = () => null,
-                StartDictation = () => DictationStarts++
+                ShowResultCard = (_, body, _, _) => CardBodies.Add(body)
             };
         }
 
