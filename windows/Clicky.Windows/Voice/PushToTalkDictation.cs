@@ -37,6 +37,17 @@ internal sealed class PushToTalkDictation
     /// <summary>The current recording's live transcription (fed from the microphone thread), or null for Whisper-style.</summary>
     private volatile ILiveTranscription? liveTranscription;
 
+    /// <summary>The press still waiting for its first samples to show Listening (0: none). Cleared by the microphone thread.</summary>
+    private int generationAwaitingFirstSamples;
+
+    /// <summary>When the current press went down, on <see cref="TimeProvider"/>'s clock.</summary>
+    private long pressedTimestamp;
+
+    /// <summary>Times how long the shortcut was held; tests pass a manual clock.</summary>
+    internal TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
+    internal const string MicrophoneStillStartingNote = "The microphone was still starting. Hold a moment longer.";
+
     public PushToTalkDictation(CursorOverlayManager cursorOverlayManager, ISpeechToTextTranscriber speechToTextTranscriber,
         Action<string> showVoiceNote, Dispatcher dispatcher, MicrophoneRecorder? microphoneRecorder = null,
         CompanionInteractionStateMachine? interactionStateMachine = null,
@@ -54,7 +65,12 @@ internal sealed class PushToTalkDictation
         // Levels arrive on NAudio's callback thread; the waveform lives on the UI thread.
         this.microphoneRecorder.AudioPowerLevelChanged += audioPowerLevel =>
             dispatcher.BeginInvoke(() => cursorOverlayManager.SetAudioPowerLevel(audioPowerLevel));
-        this.microphoneRecorder.SamplesRecorded += samples => liveTranscription?.Append(samples);
+        this.microphoneRecorder.SamplesRecorded += samples =>
+        {
+            liveTranscription?.Append(samples);
+            int pressGeneration = Interlocked.Exchange(ref generationAwaitingFirstSamples, 0);
+            if (pressGeneration != 0) dispatcher.BeginInvoke(() => ShowListening(pressGeneration));
+        };
     }
 
     /// <summary>The returned task finishes when a release has been transcribed (the app ignores it; tests await it).</summary>
@@ -75,14 +91,19 @@ internal sealed class PushToTalkDictation
     /// <summary>Stops recording and drops it without a word (a quick tap, which is never a question).</summary>
     public Task DiscardRecording() => StopRecordingAndTranscribeAsync(isDiscarded: true);
 
-    /// <summary>Shows Listening at once; the microphone may take 0.35–1.3 s to open when it isn't already open.</summary>
+    /// <summary>
+    /// Shows Listening once the first samples arrive, not at the press: a closed microphone takes 0.35–1.4 s to open, and words
+    /// said before then are lost (the way Handy times its start chime).
+    /// </summary>
     private async Task StartRecordingAsync()
     {
         int thisDictationGeneration = ++dictationGeneration;
+        pressedTimestamp = TimeProvider.GetTimestamp();
         cursorOverlayManager.ShowTransiently();
         liveTranscription?.Dispose();
         liveTranscription = speechToTextTranscriber.BeginLiveTranscription(); // Before the microphone, so no buffer is missed.
-        interactionStateMachine.Apply(CompanionInteractionTrigger.ShortcutPressed);
+        interactionStateMachine.Apply(CompanionInteractionTrigger.InteractionEnded); // The press ends whatever was showing.
+        Volatile.Write(ref generationAwaitingFirstSamples, thisDictationGeneration);
         try
         {
             await microphoneRecorder.StartAsync(MicrophoneRecorder.PushToTalkOpenKind);
@@ -104,6 +125,8 @@ internal sealed class PushToTalkDictation
         }
 
         int thisDictationGeneration = dictationGeneration;
+        Interlocked.Exchange(ref generationAwaitingFirstSamples, 0);
+        TimeSpan heldFor = TimeProvider.GetElapsedTime(pressedTimestamp);
         int turnId = turnEventLog.StartTurn("release");
         bool isAnswering = false;
         ILiveTranscription? thisLiveTranscription = liveTranscription;
@@ -127,7 +150,8 @@ internal sealed class PushToTalkDictation
             switch (SpeechClip.GetRejection(recordedSamples))
             {
                 case SpeechClipRejection.TooShort:
-                    FinishWithNote(null); // An accidental tap; stay quiet.
+                    // Held long enough but barely recorded: the microphone was still opening. A tap stays quiet.
+                    FinishWithNote(heldFor.TotalSeconds >= SpeechClip.MinimumSpeechDurationSeconds ? MicrophoneStillStartingNote : null);
                     return;
                 case SpeechClipRejection.AllZeroSamples:
                     FinishWithNote(MicrophonePrivacy.GetBlockedMessage()
@@ -138,6 +162,8 @@ internal sealed class PushToTalkDictation
                     return;
             }
 
+            // The samples' Listening may still be queued behind this release; the turn must pass through Listening.
+            interactionStateMachine.Apply(CompanionInteractionTrigger.ShortcutPressed);
             interactionStateMachine.Apply(CompanionInteractionTrigger.RecordingFinished);
             Stopwatch transcriptionStopwatch = Stopwatch.StartNew();
             string voiceNote;
@@ -192,6 +218,13 @@ internal sealed class PushToTalkDictation
                 if (thisDictationGeneration == dictationGeneration) onReleaseWithoutQuestion?.Invoke(); // A newer press owns its own.
             }
         }
+    }
+
+    /// <summary>The press's first samples are in; ignored once it was released or a newer press began.</summary>
+    private void ShowListening(int pressGeneration)
+    {
+        if (pressGeneration == dictationGeneration && microphoneRecorder.IsRecording)
+            interactionStateMachine.Apply(CompanionInteractionTrigger.ShortcutPressed);
     }
 
     private void FinishWithNote(string? voiceNote)

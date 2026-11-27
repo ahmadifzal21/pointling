@@ -338,7 +338,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
 
         rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0);
         Assert.Equal(1, rig.Mouse.ActiveLeases);
-        Assert.Equal(CompanionVoiceState.Listening, rig.VoiceStates[^1]);
+        rig.HearSomething();
         Assert.NotNull(rig.Parts.TypedScreenQuestionRunner!.TakeCaptureFromPress()); // The screen was captured at the press.
 
         rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 1);
@@ -376,7 +376,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
         Assert.True(rig.Parts.IsHandsFreeCapTimerRunning);
         Assert.Equal(TimeSpan.FromSeconds(0.2) + PushToTalkGestureRecognizer.HandsFreeMaximumDuration - TimeSpan.FromSeconds(0.3),
             rig.Parts.HandsFreeCapTimerInterval);
-        Assert.Equal(CompanionVoiceState.Listening, rig.VoiceStates[^1]);
+        rig.HearSomething(); // Still recording after the second tap's release.
 
         rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 5);
         Assert.False(rig.Parts.IsHandsFreeCapTimerRunning);
@@ -603,7 +603,12 @@ public sealed class AppShellClickyAppPartsCoverageTests
 
         public MicrophoneRecorder CreateMicrophoneRecorder()
         {
-            MicrophoneRecorder microphoneRecorder = new(() => new FakeWaveIn(), () => 1);
+            MicrophoneRecorder microphoneRecorder = new(() =>
+            {
+                FakeWaveIn waveIn = new();
+                lock (waveIns) waveIns.Add(waveIn);
+                return waveIn;
+            }, () => 1);
             disposables.Add(microphoneRecorder);
             return microphoneRecorder;
         }
@@ -664,6 +669,16 @@ public sealed class AppShellClickyAppPartsCoverageTests
         }
 
         /// <summary>The hook thread reports a key moving at this time; the UI thread then handles it.</summary>
+        private readonly List<FakeWaveIn> waveIns = [];
+
+        /// <summary>The microphone sends sound until Listening shows (it opens on a worker thread; earlier buffers are pre-roll).</summary>
+        public void HearSomething() => Assert.True(SpinWait.SpinUntil(() =>
+        {
+            lock (waveIns) waveIns.LastOrDefault()?.Feed(VoiceTestAudio.Tone(0.05, 0.3f));
+            StaTestThread.DrainDispatcher();
+            return VoiceStates.LastOrDefault() == CompanionVoiceState.Listening;
+        }, TimeSpan.FromSeconds(5)));
+
         public void Transition(PushToTalkShortcutTransition shortcutTransition, double atSeconds)
         {
             GestureTime = TimeSpan.FromSeconds(atSeconds);
