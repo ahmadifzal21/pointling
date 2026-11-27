@@ -378,6 +378,42 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         Assert.Equal(callsAfterLoad + 2, fakeKokoroModel.SynthesizeCallCount);
     }
 
+    [Fact]
+    public async Task TheFirstSoundAndAfterFillerLines_SayWhatTheSpeedDependedOn_AndTheNoFillerLineItsAudioLength()
+    {
+        (KokoroLocalSpeaker kokoroLocalSpeaker, _) = await CreateReadySpeakerAsync(new FakeKokoroModel(), prerenderedLines: ["mm, let me look."],
+            voiceSettings: new VoiceSettings { KokoroFirstChunk = KokoroFirstChunk.Phrase });
+        StringWriter capturedConsole = new();
+        TextWriter originalConsoleOut = Console.Out;
+        Console.SetOut(TextWriter.Synchronized(capturedConsole));
+        try
+        {
+            System.Threading.Channels.Channel<SpokenLine> spokenLines = System.Threading.Channels.Channel.CreateUnbounded<SpokenLine>();
+            spokenLines.Writer.TryWrite(new SpokenLine("mm, let me look."));
+            spokenLines.Writer.TryWrite(new SpokenLine("That's the Save button."));
+            spokenLines.Writer.TryComplete();
+            await kokoroLocalSpeaker.SpeakLinesAsync(spokenLines.Reader, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+            await kokoroLocalSpeaker.SpeakAsync("That's the Save button.", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            Console.SetOut(originalConsoleOut);
+        }
+
+        string[] kokoroTimingLines = capturedConsole.ToString().Split(Environment.NewLine)
+            .Where(line => line.StartsWith("Kokoro first sound after") || line.StartsWith("Kokoro answer after the waiting phrase")).ToArray();
+        Assert.Equal(3, kokoroTimingLines.Length);
+        Assert.Contains("pre-rendered", kokoroTimingLines[0]);
+        Assert.StartsWith("Kokoro answer after the waiting phrase", kokoroTimingLines[1]);
+        Assert.Matches(@"synth \d+ for \d+ tokens, \d+\.\d s of audio, output wait", kokoroTimingLines[2]); // The no-filler turn.
+        foreach (string kokoroTimingLine in kokoroTimingLines)
+        {
+            Assert.Matches(@" spin=default voice=af_heart firstChunk=phrase availMB=\d+ cpu=\d+%$", kokoroTimingLine);
+            foreach (string field in new[] { "spin=", "voice=", "firstChunk=", "availMB=", "cpu=" })
+                Assert.Single(System.Text.RegularExpressions.Regex.Matches(kokoroTimingLine, field));
+        }
+    }
+
     [Theory]
     [InlineData(0.9, 0.9f)]
     [InlineData(2.0, 1.2f)] // Kept to 0.8–1.2.

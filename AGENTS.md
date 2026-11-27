@@ -219,6 +219,7 @@ A C# / .NET 8 WPF port of the Mac app, published as a self-contained single-file
 | `windows/Clicky.Windows/Companion/TypedScreenQuestionRunner.cs` | ~165 | The answer step for voice and the tray's typed question: capture -> router -> bubble -> PointAt -> speech; interrupt/cancel; builds the router |
 | `windows/Clicky.Windows/Companion/CompanionInteractionStateMachine.cs` | ~55 | Single owner of `CompanionVoiceState`; pure trigger -> state table |
 | `windows/Clicky.Windows/Logging/ClickyLogFile.cs` | ~80 | Tees console + Trace into the daily log file, keeps 7 |
+| `windows/Clicky.Windows/Logging/MachineLoad.cs` | ~65 | Whole-PC free memory (`GlobalMemoryStatusEx`) and CPU busy % over a window (`GetSystemTimes`) for log lines; the Kokoro first-sound lines append `availMB=` / `cpu=` |
 | `windows/Clicky.Windows/Configuration/WindowsStartupRegistration.cs` | ~60 | "Start with Windows" HKCU Run value for the running exe |
 | `windows/Clicky.Windows/Voice/MicrophoneRecorder.cs` | ~115 | NAudio WaveIn per recording (16 kHz mono PCM16), float samples + smoothed level event; mic-missing / blocked errors |
 | `windows/Clicky.Windows/Voice/SpeechClip.cs` | ~105 | Pure: too-short / silent / all-zero checks, padding past whisper.cpp's 1 s minimum, transcript marker cleanup, Mac audio level |

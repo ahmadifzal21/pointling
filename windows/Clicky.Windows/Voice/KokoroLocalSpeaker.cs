@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading.Channels;
 using Clicky.Windows.Configuration;
+using Clicky.Windows.Logging;
 using KokoroSharp;
 using Microsoft.ML.OnnxRuntime;
 using KokoroSharp.Core;
@@ -354,6 +355,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         CancellationToken speechCancellationToken)
     {
         Stopwatch firstSoundStopwatch = Stopwatch.StartNew();
+        MachineLoad.CpuTimes speechStartCpuTimes = MachineLoad.ReadCpuTimes();
         BufferedWaveProvider queuedSpeechAudio = new(KokoroPlayback.waveFormat)
         {
             // Plays silence while waiting for the next chunk instead of stopping; a whole reply always fits.
@@ -378,6 +380,14 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
             queuedSpeechAudio.AddSamples(sampleBytes, 0, sampleBytes.Length);
             queuedByteCount += sampleBytes.Length;
         }
+
+        // What each turn's speed depended on: the spin setting (spin=default until it is configurable), voice, first-chunk rule,
+        // and the PC's free memory and CPU load since windowStart.
+        string DescribeSpeechConditions(MachineLoad.CpuTimes windowStart) =>
+            $"spin=default voice={kokoroVoice.Name} firstChunk={voiceSettings.KokoroFirstChunk.ToString().ToLowerInvariant()} " +
+            MachineLoad.Describe(windowStart);
+
+        double GetAudioSeconds(float[] samples) => samples.Length / (double)KokoroPlayback.waveFormat.SampleRate;
 
         void QueueSilence(TimeSpan silenceDuration) =>
             QueueAudio(new float[(int)(silenceDuration.TotalSeconds * KokoroPlayback.waveFormat.SampleRate)]);
@@ -427,7 +437,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
                 RunLineStartsThatHavePlayed();
                 watchingLineStarts = WatchLineStartsAsync(stopWatchingLineStarts.Token);
                 Console.WriteLine($"Kokoro first sound after {firstSoundMs:F0} ms (first line {firstLineMs:F0}, {firstAudioSource}, " +
-                    $"output wait {outputWaitMs:F0}, play {firstSoundMs - playStartMs:F0})");
+                    $"output wait {outputWaitMs:F0}, play {firstSoundMs - playStartMs:F0}) {DescribeSpeechConditions(speechStartCpuTimes)}");
             }
 
             await foreach (SpokenLine spokenLine in spokenLines.ReadAllAsync(speechCancellationToken))
@@ -466,6 +476,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
                 // The first synthesized chunk is kept short (it's what the user waits for, even after a filler); later lines are
                 // synthesized while earlier ones are still being heard.
                 double segmentStartMs = firstSoundStopwatch.Elapsed.TotalMilliseconds;
+                MachineLoad.CpuTimes segmentStartCpuTimes = MachineLoad.ReadCpuTimes();
                 bool isFirstSynthesizedLine = !hasSynthesizedALine;
                 hasSynthesizedALine = true;
                 KokoroFirstChunk firstChunk = voiceSettings.KokoroFirstChunk;
@@ -496,7 +507,8 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
                     if (!hasStartedPlaying)
                     {
                         synthMs = firstSoundStopwatch.Elapsed.TotalMilliseconds - synthStartMs;
-                        await StartPlayingAsync($"tokenize {segmentMs:F0}, synth {synthMs:F0} for {tokenChunk.Length} tokens");
+                        await StartPlayingAsync($"tokenize {segmentMs:F0}, synth {synthMs:F0} for {tokenChunk.Length} tokens, " +
+                            $"{GetAudioSeconds(chunkSamples):F1} s of audio");
                     }
                     else if (isAnswerAfterPhrase)
                     {
@@ -504,7 +516,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
                         // Synth includes waiting for the inference lock; set against the audio length it shows a busy CPU.
                         Console.WriteLine($"Kokoro answer after the waiting phrase: first chunk ready {firstSoundStopwatch.Elapsed.TotalMilliseconds - segmentStartMs:F0} ms " +
                             $"after its line arrived (tokenize {tokenizeMs:F0}, synth {firstSoundStopwatch.Elapsed.TotalMilliseconds - synthStartMs:F0} for " +
-                            $"{tokenChunk.Length} tokens, {chunkSamples.Length / (double)KokoroPlayback.waveFormat.SampleRate:F1} s of audio)");
+                            $"{tokenChunk.Length} tokens, {GetAudioSeconds(chunkSamples):F1} s of audio) {DescribeSpeechConditions(segmentStartCpuTimes)}");
                     }
                 }
                 lineInProgress = null;
