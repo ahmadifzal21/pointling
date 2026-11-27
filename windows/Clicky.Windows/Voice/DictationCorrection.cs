@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AI.Foundry.Local;
+using Clicky.Windows.Logging;
 
 namespace Clicky.Windows.Voice;
 
@@ -112,9 +113,6 @@ internal static class DictationPolish
     /// <summary>While the user is still talking a phrase can take its time: the notepad shows it rule-cleaned meanwhile.</summary>
     public static readonly TimeSpan LivePhraseTimeLimit = TimeSpan.FromSeconds(10);
 
-    /// <summary><c>dictation.logText</c>: log each phrase and the model's answer (set from the config).</summary>
-    public static bool LogText { get; set; }
-
     public static async Task<string> PolishAsync(IDictationCorrector? corrector, string phrase, TimeSpan timeLimit, CancellationToken cancellationToken)
     {
         if (corrector is not { IsReady: true } || timeLimit <= TimeSpan.Zero) return phrase;
@@ -126,7 +124,7 @@ internal static class DictationPolish
             string output = await corrector.CorrectAsync(phrase, limit.Token);
             string? accepted = DictationCorrectionGuard.Accept(phrase, output);
             Console.WriteLine($"Dictation polish {stopwatch.ElapsedMilliseconds} ms{(accepted is null ? " (rejected)" : "")}" +
-                (LogText ? $": \"{phrase}\" -> \"{output.Trim()}\"" : ""));
+                (ClickyLogFile.LogText ? $": \"{phrase}\" -> \"{output.Trim()}\"" : ""));
             return accepted ?? phrase;
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)

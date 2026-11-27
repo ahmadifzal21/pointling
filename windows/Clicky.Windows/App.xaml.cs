@@ -30,11 +30,17 @@ public partial class App : Application
     private TrayContextMenu? trayContextMenu;
     private TrayIconManager? trayIconManager;
     private ClickyAppParts? clickyAppParts;
+    private bool isExiting; // Set when OnExit starts; the dispatcher's HasShutdownStarted only turns true after OnExit.
 
     [ExcludeFromCodeCoverage(Justification = "Composition root: needs the real WPF Application, its resources, the tray icon, " +
         "global keyboard and mouse hooks, the microphone and the voice models. The logic it wires up lives in ClickyAppParts.")]
     protected override void OnStartup(StartupEventArgs startupEventArgs)
     {
+        // First, so even a start-up or Quit-time crash leaves a log line (26 Nov: an out-of-memory during Quit left none).
+        DispatcherUnhandledException += [ExcludeFromCodeCoverage] (_, eventArgs) => eventArgs.Handled =
+            UnhandledExceptionHandlers.HandleDispatcherException(eventArgs.Exception, isExiting || Dispatcher.HasShutdownStarted, Shutdown);
+        AppDomain.CurrentDomain.UnhandledException += UnhandledExceptionHandlers.LogDomainException;
+        TaskScheduler.UnobservedTaskException += UnhandledExceptionHandlers.LogUnobservedTaskException;
         base.OnStartup(startupEventArgs);
 
         singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool isFirstRunningInstance);
@@ -49,6 +55,11 @@ public partial class App : Application
         DisplayMonitorCatalog displayMonitorCatalog = new();
         Console.WriteLine($"Clicky config loaded from {clickyConfigurationStore.ConfigurationFilePath}");
         Console.WriteLine(ClickyLogFile.DescribeBuildIdentity(clickyConfigurationStore.CurrentConfiguration));
+        // Memory now and every 15 minutes, so a slowdown or crash can be read from the log (the dispatcher keeps the timer alive).
+        Console.WriteLine(MachineLoad.DescribeMemory());
+        _ = new DispatcherTimer(TimeSpan.FromMinutes(15), DispatcherPriority.Background,
+            [ExcludeFromCodeCoverage] (_, _) => Console.WriteLine(MachineLoad.DescribeMemory()), Dispatcher);
+        SessionEnding += [ExcludeFromCodeCoverage] (_, eventArgs) => Console.WriteLine($"shutdown: session-ending ({eventArgs.ReasonSessionEnding})");
         ModelFileDownload.UseModelsFolder(clickyConfigurationStore.CurrentConfiguration.ModelsFolder);
         Console.WriteLine($"Clicky models folder: {ModelFileDownload.ModelsFolderPath}");
 
@@ -192,6 +203,7 @@ public partial class App : Application
             showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory);
         trayIconManager = new TrayIconManager(trayContextMenu.ContextMenuStrip);
         trayIconManager.TrayIconLeftClicked += companionPanelWindow.TogglePanel;
+        Console.WriteLine($"tray ready +{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:F0} ms from process start");
         clickyConfigurationStore.WatchForHandEdits(Dispatcher);
         // Once startup has settled: pay the first press's one-time costs now (E12 T12.4).
         Dispatcher.BeginInvoke(async () => await StartupWarmUp.RunAsync(cursorOverlayManager, displayMonitorCatalog, microphoneRecorder),
@@ -202,6 +214,8 @@ public partial class App : Application
         "Everything else it stops is ClickyAppParts.Shutdown, which is tested.")]
     protected override void OnExit(ExitEventArgs exitEventArgs)
     {
+        isExiting = true;
+        Console.WriteLine($"Clicky exiting with code {exitEventArgs.ApplicationExitCode}");
         clickyAppParts?.AppExitCancellation.Cancel();
         // Tray icon first: Dispose hides it, so no ghost icon is left behind.
         trayIconManager?.Dispose();
@@ -500,7 +514,7 @@ internal sealed class ClickyAppParts
     public void ApplyDictationSettings(ClickyConfiguration clickyConfiguration)
     {
         DictationSettings settings = clickyConfiguration.Dictation;
-        DictationPolish.LogText = settings.LogText;
+        ClickyLogFile.LogText = clickyConfiguration.LogText; // Top-level, applied with the dictation settings it used to sit in.
         bool isShortcutValid = PushToTalkShortcut.TryParse(settings.Shortcut, out PushToTalkShortcut dictationShortcut)
             && dictationShortcut.TriggerVirtualKeyCode is not null;
         if (!isShortcutValid && settings.Shortcut.Trim().Length > 0)
@@ -516,10 +530,17 @@ internal sealed class ClickyAppParts
         if (wantedModel == dictationCorrector?.Name) return;
         dictationCorrector?.Dispose();
         dictationCorrector = wantedModel is null ? null : CreateDictationCorrector(wantedModel);
+        if (dictationCorrector is null) return;
+        // Attached before Prepare, which can report at once; the ready line also goes to the log, timed from the load's start.
+        long loadStartTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        dictationCorrector.StatusChanged += ShowVoiceNoteFromAnyThread;
+        dictationCorrector.StatusChanged += status =>
+        {
+            if (status == "Correction model ready.")
+                Console.WriteLine($"Correction model ready ({wantedModel}) +{System.Diagnostics.Stopwatch.GetElapsedTime(loadStartTimestamp).TotalMilliseconds:F0} ms from load start");
+        };
         // Loaded now, not on the first dictation: phrases spoken while it loads can't be corrected (13 Nov test).
-        dictationCorrector?.Prepare();
-        if (dictationCorrector is not null)
-            dictationCorrector.StatusChanged += ShowVoiceNoteFromAnyThread;
+        dictationCorrector.Prepare();
     }
 
     /// <summary>The panel follows the turn event log (from the start, so nothing is missed) and shows how each turn ended.</summary>

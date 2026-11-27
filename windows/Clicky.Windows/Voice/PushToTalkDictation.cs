@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows.Threading;
 using Clicky.Windows.Companion;
 using Clicky.Windows.Input;
+using Clicky.Windows.Logging;
 using Clicky.Windows.Overlay;
 
 namespace Clicky.Windows.Voice;
@@ -163,7 +164,8 @@ internal sealed class PushToTalkDictation
                     transcript = await speechToTextTranscriber.TranscribeAsync(recordedSamples, CancellationToken.None);
                 }
                 turnEventLog.Append(turnId, CompanionTurnEventKind.TranscriptReady, transcript);
-                Console.WriteLine($"Transcribed {recordedSeconds:0.0} s of audio {transcribedHow}, ready {transcriptionStopwatch.ElapsedMilliseconds} ms after: \"{transcript}\"");
+                Console.WriteLine($"Transcribed {recordedSeconds:0.0} s of audio {transcribedHow}, ready {transcriptionStopwatch.ElapsedMilliseconds} ms after: " +
+                    (ClickyLogFile.LogText ? $"\"{transcript}\"" : $"{transcript.Length} characters"));
                 voiceNote = transcript.Length == 0 ? "Didn't catch any words." : $"Heard: \"{transcript}\"";
             }
             catch (Exception exception)

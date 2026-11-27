@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using Clicky.Windows.Logging;
 
 namespace Clicky.Windows.Companion;
 
@@ -51,7 +52,7 @@ internal sealed class CompanionMemory(string memoryFilePath)
         if (facts.Any(existing => existing.Equals(fact, StringComparison.OrdinalIgnoreCase))) return;
         facts.Add(fact);
         Save(facts);
-        Trace.WriteLine($"Remembered: {fact}");
+        Trace.WriteLine(ClickyLogFile.LogText ? $"Remembered: {fact}" : $"Remembered a {fact.Length}-character fact.");
     }
 
     public void Forget(string words)
@@ -62,7 +63,7 @@ internal sealed class CompanionMemory(string memoryFilePath)
         int removed = facts.RemoveAll(fact => fact.Contains(words, StringComparison.OrdinalIgnoreCase));
         if (removed == 0) return;
         Save(facts);
-        Trace.WriteLine($"Forgot {removed} fact(s) containing \"{words}\".");
+        Trace.WriteLine($"Forgot {removed} fact(s){(ClickyLogFile.LogText ? $" containing \"{words}\"" : "")}.");
     }
 
     /// <summary>The [memory] context line, newest facts first to survive the cap; null with nothing remembered.</summary>

@@ -427,8 +427,23 @@ internal sealed class CursorOverlayManager : IDisposable
         cursorOverlayWindows = replacementWindows;
     }
 
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "The guard only fires when queuing the work runs out of " +
+        "memory, which a test can't cause; the work is QueueRaiseOverlays, which is tested.")]
     private void HandleForegroundChanged(IntPtr eventHook, uint eventType, IntPtr windowHandle,
         int objectId, int childId, uint eventThreadId, uint eventTime)
+    {
+        // Called straight from user32, outside WPF's exception handling: an exception escaping it ends Clicky (0xC000041D).
+        try
+        {
+            QueueRaiseOverlays();
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceWarning($"Overlay foreground hook failed: {exception.Message}");
+        }
+    }
+
+    private void QueueRaiseOverlays()
     {
         // Out-of-context callbacks arrive on the registering thread; defer until the new foreground is settled.
         if (isDisposed) return;

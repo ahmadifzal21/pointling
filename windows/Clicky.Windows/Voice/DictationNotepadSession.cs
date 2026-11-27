@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows.Threading;
 using Clicky.Windows.Input;
+using Clicky.Windows.Logging;
 
 namespace Clicky.Windows.Voice;
 
@@ -142,7 +143,7 @@ internal sealed class DictationNotepadSession
         long transcriptMs = sinceStop.ElapsedMilliseconds;
         if (thisGeneration != generation) return;
         transcript.SetHeardText(heardText);
-        if (DictationPolish.LogText) Console.WriteLine($"Dictation heard: \"{heardText}\"");
+        if (ClickyLogFile.LogText) Console.WriteLine($"Dictation heard: \"{heardText}\"");
         await FinishPolishingAsync(thisGeneration);
         if (thisGeneration != generation) return;
         sessionCancellation.Cancel(); // A correction still running is dropped; its phrase goes in rule-cleaned.
@@ -168,7 +169,7 @@ internal sealed class DictationNotepadSession
         // Into the window in front now: people often start talking, then click where the text should go (13 Nov test).
         TextInsertionResult result = await insertText(getForegroundWindow(), note);
         Console.WriteLine($"Dictation notepad: {note.Length} characters, {result}; transcript {transcriptMs} ms and typed in {sinceStop.ElapsedMilliseconds} ms after the stop."
-            + (DictationPolish.LogText ? $" Note: \"{note}\"" : ""));
+            + (ClickyLogFile.LogText ? $" Note: \"{note}\"" : ""));
         if (thisGeneration != generation) return;
         if (result == TextInsertionResult.Inserted)
         {

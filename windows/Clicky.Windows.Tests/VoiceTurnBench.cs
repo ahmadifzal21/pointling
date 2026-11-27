@@ -8,6 +8,7 @@ using Clicky.Windows.Companion;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
 using Clicky.Windows.Input;
+using Clicky.Windows.Logging;
 using Clicky.Windows.Overlay;
 using Clicky.Windows.Voice;
 using NAudio.Wave;
@@ -82,6 +83,8 @@ public sealed class VoiceTurnBench
         Console.SetOut(console);
         TextWriterTraceListener traceListener = new(console); // The turn timing line is a Trace line (the app's log file).
         Trace.Listeners.Add(traceListener);
+        bool logTextBefore = ClickyLogFile.LogText;
+        ClickyLogFile.LogText = true; // The report shows what was heard (its synthetic questions, not anyone's speech).
         List<TurnRow> rows = [];
         List<double> foundrySessionStartMs = [];
         try
@@ -90,6 +93,7 @@ public sealed class VoiceTurnBench
         }
         finally
         {
+            ClickyLogFile.LogText = logTextBefore;
             Trace.Listeners.Remove(traceListener);
             Console.SetOut(originalConsole);
         }

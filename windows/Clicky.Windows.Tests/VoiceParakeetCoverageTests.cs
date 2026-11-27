@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using Clicky.Windows.Configuration;
+using Clicky.Windows.Logging;
 using Clicky.Windows.Voice;
 
 namespace Clicky.Windows.Tests;
@@ -273,8 +274,8 @@ public sealed class VoiceParakeetCoverageTests : IDisposable
         using ParakeetLiveTranscription live = new(model);
         TextLog textLog = new();
         live.TextChanged += textLog.Add;
-        bool previousLogText = DictationPolish.LogText;
-        DictationPolish.LogText = true; // The pieces' words go to the log too.
+        bool previousLogText = ClickyLogFile.LogText;
+        ClickyLogFile.LogText = true; // The pieces' words go to the log too.
         try
         {
             live.Append(SpokenPhrase());
@@ -285,7 +286,7 @@ public sealed class VoiceParakeetCoverageTests : IDisposable
         }
         finally
         {
-            DictationPolish.LogText = previousLogText;
+            ClickyLogFile.LogText = previousLogText;
         }
 
         Assert.Equal(["hello world.", "hello world. world."], textLog.Texts);

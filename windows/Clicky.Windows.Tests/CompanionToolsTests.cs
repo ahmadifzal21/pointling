@@ -3,6 +3,7 @@ using Clicky.Windows.AI;
 using Clicky.Windows.Automation;
 using Clicky.Windows.Companion;
 using Clicky.Windows.Configuration;
+using Clicky.Windows.Logging;
 
 namespace Clicky.Windows.Tests;
 
@@ -32,6 +33,33 @@ public sealed class CompanionToolsTests : IDisposable
         Assert.Equal(["name is Sam", "has a 3D printer"], memory.Facts);
         Assert.Equal("[memory] name is Sam; has a 3D printer", memory.ContextLine());
         Assert.StartsWith("# What Clicky remembers", File.ReadAllLines(memoryFilePath)[0]);
+    }
+
+    [Fact]
+    public void Memory_LogsTheRememberedAndForgottenWordsOnlyWithLogTextOn()
+    {
+        CompanionMemory memory = new(memoryFilePath);
+        using ThreadTraceCapture traceCapture = new();
+        bool logTextBefore = ClickyLogFile.LogText;
+        try
+        {
+            ClickyLogFile.LogText = false;
+            memory.Remember("keeps a pet axolotl");
+            memory.Forget("axolotl");
+            ClickyLogFile.LogText = true;
+            memory.Remember("drinks oolong");
+            memory.Forget("oolong");
+        }
+        finally
+        {
+            ClickyLogFile.LogText = logTextBefore;
+        }
+
+        Assert.Contains("Remembered a 19-character fact.", traceCapture.Messages);
+        Assert.Contains("Remembered: drinks oolong", traceCapture.Messages);
+        Assert.Contains("Forgot 1 fact(s).", traceCapture.Messages);
+        Assert.Contains("Forgot 1 fact(s) containing \"oolong\".", traceCapture.Messages);
+        Assert.DoesNotContain(traceCapture.Messages, message => message.Contains("axolotl"));
     }
 
     [Fact]

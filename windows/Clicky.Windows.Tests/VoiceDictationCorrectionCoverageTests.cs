@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using Clicky.Windows.Logging;
 using Clicky.Windows.Voice;
 using LLama.Native;
 using Microsoft.AI.Foundry.Local;
@@ -95,8 +96,8 @@ public sealed class VoiceDictationCorrectionCoverageTests : IDisposable
     [Fact]
     public async Task Polish_UsesAnAcceptedCorrection_AndKeepsThePhraseForARejectedOne_WithTheTextLoggedWhenAsked()
     {
-        bool logTextBefore = DictationPolish.LogText;
-        DictationPolish.LogText = true;
+        bool logTextBefore = ClickyLogFile.LogText;
+        ClickyLogFile.LogText = true;
         try
         {
             FakeCorrector corrector = new(phrase => Task.FromResult(phrase == "um hello there" ? "Hello there." : "Paris."));
@@ -106,7 +107,7 @@ public sealed class VoiceDictationCorrectionCoverageTests : IDisposable
         }
         finally
         {
-            DictationPolish.LogText = logTextBefore;
+            ClickyLogFile.LogText = logTextBefore;
         }
     }
 

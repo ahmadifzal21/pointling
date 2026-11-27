@@ -7,13 +7,69 @@ namespace Clicky.Windows.Tests;
 public class ClickyLogFileTests
 {
     [Fact]
-    public void GetLogFilesToDelete_KeepsTheNewestSeven()
+    public void GetLogFilesToDelete_TakesFilesDatedMoreThanSevenDaysBack_HoweverFewThereAre()
     {
-        string[] logFiles = Enumerable.Range(1, 9).Select(day => Path.Combine("logs", $"clicky-202611{day:00}.log")).Reverse().ToArray();
+        static string LogPath(string name) => Path.Combine("logs", name);
+        DateTime today = new(2026, 11, 28, 9, 30, 0);
+        string[] logFiles = [LogPath("clicky-20261118.log"), LogPath("clicky-20261119.log"), LogPath("clicky-20261120.log"),
+            LogPath("clicky-20261121.log"), LogPath("clicky-20261128.log"), LogPath("clicky-notes.log")];
 
-        Assert.Equal([Path.Combine("logs", "clicky-20261102.log"), Path.Combine("logs", "clicky-20261101.log")],
-            ClickyLogFile.GetLogFilesToDelete(logFiles));
-        Assert.Empty(ClickyLogFile.GetLogFilesToDelete(logFiles.Take(7)));
+        // 10, 9 and 8 days old go; 7 days old stays, as do today's and a file whose name holds no date.
+        Assert.Equal([LogPath("clicky-20261118.log"), LogPath("clicky-20261119.log"), LogPath("clicky-20261120.log")],
+            ClickyLogFile.GetLogFilesToDelete(logFiles, today, LogPath("clicky-20261128.log")));
+    }
+
+    [Fact]
+    public void GetLogFilesToDelete_NeverTakesTheOpenFile_EvenAnOldOne()
+    {
+        string openLogPath = Path.Combine("logs", "clicky-20261101.log"); // A day whose next file couldn't be opened.
+
+        Assert.Empty(ClickyLogFile.GetLogFilesToDelete([openLogPath], new DateTime(2026, 11, 28), openLogPath.ToUpperInvariant()));
+    }
+
+    [Fact]
+    public void TeeWriter_ASessionAcrossMidnight_WritesEachDayToItsOwnFile()
+    {
+        DateTime now = new(2026, 11, 27, 23, 59, 59, 500);
+        StringWriter console = new(), firstDayFile = new();
+        Dictionary<DateTime, StringWriter> openedDayFiles = [];
+        ClickyLogFile.TimestampedTeeWriter tee = new(console, firstDayFile, () => now,
+            day => openedDayFiles[day.Date] = new StringWriter());
+
+        tee.Write("before ");
+        now = now.AddSeconds(1); // Midnight passes mid-line: the line stays in the file it started in.
+        tee.WriteLine("midnight");
+        tee.WriteLine("after");
+
+        string newLine = Environment.NewLine;
+        Assert.Equal($"23:59:59.500 before midnight{newLine}", firstDayFile.ToString());
+        Assert.Equal([new DateTime(2026, 11, 28)], openedDayFiles.Keys);
+        Assert.Equal($"00:00:00.500 after{newLine}", openedDayFiles[new DateTime(2026, 11, 28)].ToString());
+        Assert.Equal($"before midnight{newLine}after{newLine}", console.ToString());
+    }
+
+    [Fact]
+    public void TeeWriter_WhenTheNewDaysFileCannotBeOpened_SaysSoOnceAndKeepsTheOldFile()
+    {
+        DateTime now = new(2026, 11, 27, 23, 0, 0);
+        StringWriter console = new(), file = new();
+        int openAttempts = 0;
+        ClickyLogFile.TimestampedTeeWriter tee = new(console, file, () => now,
+            _ => { openAttempts++; throw new IOException("disk full"); });
+
+        now = now.AddHours(2);
+        tee.WriteLine("one");
+        tee.WriteLine("two");
+
+        Assert.Equal(1, openAttempts);
+        Assert.Contains("Clicky couldn't start the log file for 2026-11-28; still writing to the last one: disk full", console.ToString());
+        Assert.Contains("01:00:00.000 two", file.ToString());
+
+        StringWriter onlyFile = new(); // Without a way to open day files (tests), one file takes every day.
+        ClickyLogFile.TimestampedTeeWriter singleFileTee = new(new StringWriter(), onlyFile, () => now);
+        now = now.AddDays(1);
+        singleFileTee.WriteLine("next day");
+        Assert.Contains("next day", onlyFile.ToString());
     }
 
     [Fact]

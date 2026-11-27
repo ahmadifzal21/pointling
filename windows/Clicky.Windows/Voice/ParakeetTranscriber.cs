@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading.Channels;
 using Clicky.Windows.Configuration;
+using Clicky.Windows.Logging;
 
 namespace Clicky.Windows.Voice;
 
@@ -305,7 +306,7 @@ internal sealed class ParakeetLiveTranscription : ILiveTranscription
                     int boundaryFrame = (start - contextStart) / ParakeetTdtModel.SamplesPerEncoderFrame;
                     string contextText = string.Join(" ", heardWords.Where(word => word.Frame < boundaryFrame).Select(word => word.Word));
                     string newText = string.Join(" ", heardWords.Where(word => word.Frame >= boundaryFrame).Select(word => word.Word));
-                    if (DictationPolish.LogText) Console.WriteLine($"Parakeet piece: context \"{contextText}\" | new \"{newText}\"");
+                    if (ClickyLogFile.LogText) Console.WriteLine($"Parakeet piece: context \"{contextText}\" | new \"{newText}\"");
                     string text;
                     lock (words)
                     {

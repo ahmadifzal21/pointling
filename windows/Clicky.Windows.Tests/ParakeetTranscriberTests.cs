@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using Clicky.Windows.Configuration;
+using Clicky.Windows.Logging;
 using Clicky.Windows.Voice;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
@@ -167,11 +168,11 @@ public sealed class ParakeetTranscriberTests(ITestOutputHelper output)
         StringWriter pieceLog = new();
         TextWriter consoleOut = Console.Out;
         Console.SetOut(pieceLog);
-        DictationPolish.LogText = true; // The pieces' words, for the report.
+        ClickyLogFile.LogText = true; // The pieces' words, for the report.
         try { await MeasureAsync(pieceLog); }
         finally
         {
-            DictationPolish.LogText = false;
+            ClickyLogFile.LogText = false;
             Console.SetOut(consoleOut);
             output.WriteLine(pieceLog.ToString());
         }

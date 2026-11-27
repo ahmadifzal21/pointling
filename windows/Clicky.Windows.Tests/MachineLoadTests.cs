@@ -24,4 +24,10 @@ public class MachineLoadTests
         Assert.True(MachineLoad.ReadAvailableMegabytes() > 0);
         Assert.Matches(@"^availMB=[1-9]\d* cpu=(\d|[1-9]\d|100)%$", MachineLoad.Describe(windowStart));
     }
+
+    [Fact]
+    public void DescribeMemory_GivesClickysCommitAndHeap_AndThePcsFreeMemoryAndCommitCharge()
+    {
+        Assert.Matches(@"^memory: private=[1-9]\d* gcHeap=\d+ availMB=[1-9]\d* commit=\d{1,3}\.\d%$", MachineLoad.DescribeMemory());
+    }
 }

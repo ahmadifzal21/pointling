@@ -115,6 +115,21 @@ public sealed class InputMouseHookCoverageTests
     }
 
     [Fact]
+    public void AHookCallThatThrows_IsTraced_AndStillPassedOn()
+    {
+        FakeMouseHookNativeMethods nativeMethods = new();
+        using GlobalMouseHook mouseHook = new(nativeMethods, NoReinstall);
+        using IDisposable lease = mouseHook.Acquire();
+        using ThreadTraceCapture traceCapture = new();
+
+        // No mouse data to read: reading it throws, as running out of memory would.
+        Assert.Equal(MouseHookTestNative.ChainedResult, nativeMethods.SendMouseMessageWithoutData(WM_MOUSEMOVE));
+
+        Assert.Single(nativeMethods.ChainedHookHandles);
+        Assert.Single(traceCapture.Messages, message => message.Contains("Mouse hook handler failed"));
+    }
+
+    [Fact]
     public void AFailingHandler_OrNoHandler_NeverStopsTheMouse()
     {
         FakeMouseHookNativeMethods nativeMethods = new();
@@ -214,6 +229,8 @@ file sealed class FakeMouseHookNativeMethods : GlobalMouseHook.IMouseHookNativeM
         ChainedHookHandles.Enqueue(hookHandle);
         return MouseHookTestNative.ChainedResult;
     }
+
+    public IntPtr SendMouseMessageWithoutData(int mouseMessage) => callback!(0, mouseMessage, IntPtr.Zero);
 
     /// <summary>Calls the hook callback the way Windows would, with an MSLLHOOKSTRUCT holding the point.</summary>
     public IntPtr SendMouseMessage(int hookCode, int mouseMessage, int pointX, int pointY)

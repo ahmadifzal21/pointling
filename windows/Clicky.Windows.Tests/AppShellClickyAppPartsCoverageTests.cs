@@ -8,6 +8,7 @@ using Clicky.Windows.Companion;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
 using Clicky.Windows.Input;
+using Clicky.Windows.Logging;
 using Clicky.Windows.Overlay;
 using Clicky.Windows.ScreenCapture;
 using Clicky.Windows.Voice;
@@ -249,12 +250,12 @@ public sealed class AppShellClickyAppPartsCoverageTests
     public void DictationSettings_SetTheShortcutModelAndCorrector_ReplacingTheCorrectorOnlyWhenItsModelChanges() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();
-        bool originalLogText = DictationPolish.LogText;
+        bool originalLogText = ClickyLogFile.LogText;
         try
         {
             // Nothing built yet, an unknown speech model and a modifier-only shortcut: logged, never thrown.
             rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt", speechModel: "whisper", logText: true));
-            Assert.True(DictationPolish.LogText);
+            Assert.True(ClickyLogFile.LogText);
             Assert.Null(rig.Parts.PrepareDictationCorrector());
 
             using GlobalPushToTalkKeyboardHook keyboardHook = new(PushToTalkShortcut.Default);
@@ -275,9 +276,15 @@ public sealed class AppShellClickyAppPartsCoverageTests
             Assert.Same(firstCorrector, rig.Parts.PrepareDictationCorrector());
             Assert.Equal(2, firstCorrector.PrepareCount); // Asking for it retries a failed load.
 
-            firstCorrector.RaiseStatus("Correction model ready.");
-            StaTestThread.DrainDispatcher();
-            Assert.Equal(["Correction model ready."], rig.VoiceNotes);
+            using (ConsoleCapture console = new())
+            {
+                firstCorrector.RaiseStatus("Loading correction model...");
+                firstCorrector.RaiseStatus("Correction model ready.");
+                StaTestThread.DrainDispatcher();
+                Assert.Equal(["Loading correction model...", "Correction model ready."], rig.VoiceNotes);
+                Assert.Matches(@"Correction model ready \(quill-0\.8b\) \+\d+ ms from load start", console.Text);
+                Assert.DoesNotContain("Loading correction model", console.Text); // Only the ready line is logged.
+            }
 
             rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "gemma-3-4b"));
             Assert.True(firstCorrector.IsDisposed);
@@ -291,7 +298,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
         }
         finally
         {
-            DictationPolish.LogText = originalLogText;
+            ClickyLogFile.LogText = originalLogText;
         }
     });
 
@@ -299,10 +306,8 @@ public sealed class AppShellClickyAppPartsCoverageTests
         bool logText = false) =>
         new()
         {
-            Dictation = new DictationSettings
-            {
-                Shortcut = shortcut, SpeechModel = speechModel, Polish = polish, PolishModel = polishModel, LogText = logText
-            }
+            LogText = logText,
+            Dictation = new DictationSettings { Shortcut = shortcut, SpeechModel = speechModel, Polish = polish, PolishModel = polishModel }
         };
 
     [Fact]
