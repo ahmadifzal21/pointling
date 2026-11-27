@@ -317,7 +317,7 @@ file sealed class FakeKeyboardHookNativeMethods : GlobalPushToTalkKeyboardHook.I
     private int chainedCallCount;
     private volatile bool allowReinstall;
     private GlobalPushToTalkKeyboardHook.LowLevelKeyboardProc? keyboardCallback;
-    private GlobalPushToTalkKeyboardHook.WinEventCallback? winEventCallback;
+    private volatile GlobalPushToTalkKeyboardHook.WinEventCallback? winEventCallback;
 
     /// <summary>The handle returned by keyboard install call N (1-based); a call's number by default.</summary>
     public Func<int, IntPtr> KeyboardInstallResult { get; set; } = callNumber => callNumber;
@@ -375,7 +375,12 @@ file sealed class FakeKeyboardHookNativeMethods : GlobalPushToTalkKeyboardHook.I
         finally { Marshal.FreeHGlobal(hookStruct); }
     }
 
-    public void RaiseForegroundChange() => winEventCallback!(IntPtr.Zero, 0x0003, IntPtr.Zero, 0, 0, 0, 0);
+    /// <summary>Start returns once the keyboard hook is in; the hook thread installs the foreground hook just after, so wait for it.</summary>
+    public void RaiseForegroundChange()
+    {
+        Assert.True(SpinWait.SpinUntil(() => winEventCallback is not null, TimeSpan.FromSeconds(5)), "The foreground hook was never installed.");
+        winEventCallback!(IntPtr.Zero, 0x0003, IntPtr.Zero, 0, 0, 0, 0);
+    }
 }
 
 file static class KeyboardHookTestNative
