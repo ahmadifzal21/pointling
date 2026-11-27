@@ -122,7 +122,7 @@ the official [HeyClicky for Mac](https://www.heyclicky.com/for-mac).
 
 - [docs/windows-guide.md](docs/windows-guide.md): the complete guide to Clicky for Windows.
 - [docs/mac.md](docs/mac.md): building and running the original Mac app.
-- [windows/PORTING-PLAN.md](windows/PORTING-PLAN.md): how each Mac part maps to its Windows counterpart.
+- [windows/archive/PORTING-PLAN.md](windows/archive/PORTING-PLAN.md): how each Mac part maps to its Windows counterpart.
 - [AGENTS.md](AGENTS.md): architecture notes for coding agents (Claude Code, Codex) working on this repo.
 
 ## Credits

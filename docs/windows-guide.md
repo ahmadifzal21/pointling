@@ -418,7 +418,7 @@ dotnet test Clicky.Windows.Tests        # about 500 tests: parsing, pacing, draw
 - **Pointing and speed bench:** set `CLICKY_BENCH=1` to run the opt-in bench over `windows/bench/cases`. It asks each
   backend and model to find known controls and reports hits and timings to `windows/bench/results/`. Real cases can be
   captured with `saveTurns`.
-- **Architecture notes for coding agents:** [AGENTS.md](../AGENTS.md) and [windows/PORTING-PLAN.md](../windows/PORTING-PLAN.md).
+- **Architecture notes for coding agents:** [AGENTS.md](../AGENTS.md) and [windows/archive/PORTING-PLAN.md](../windows/archive/PORTING-PLAN.md).
 
 Pull requests are welcome. Please keep the safety rules in [section 8](#8-privacy-and-safety) intact.
 
