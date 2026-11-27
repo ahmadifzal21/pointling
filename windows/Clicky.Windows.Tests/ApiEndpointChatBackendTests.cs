@@ -127,6 +127,18 @@ public class ApiEndpointChatBackendTests
     }
 
     [Fact]
+    public async Task EncryptedKey_IsSentDecrypted()
+    {
+        List<HttpRequestMessage> sentRequests = [];
+        ApiEndpointChatBackend backend = CreateBackend(request => { sentRequests.Add(request); return Stream(OpenAiEventStream); },
+            apiKey: UserSecret.ProtectKey("sk-encrypted-endpoint"));
+
+        await backend.GetResponseTextAsync(SampleRequest, CancellationToken.None);
+
+        Assert.Equal("Bearer sk-encrypted-endpoint", sentRequests.Single().Headers.Authorization!.ToString());
+    }
+
+    [Fact]
     public async Task ClaudeFormat_PostsToMessages_WithXApiKeyAndVersion_AndReadsAnthropicEvents()
     {
         List<(HttpRequestMessage Request, string Body)> sentRequests = [];

@@ -34,6 +34,12 @@ public sealed record CompanionChatRequest(
 
     /// <summary>Called (on the backend's thread) when the model used web search this turn: its results are untrusted text.</summary>
     public Action? OnWebContent { get; init; }
+
+    /// <summary>
+    /// Sent to the fallback after the routed backend failed: Codex runs it without web search, so injected screen text can't
+    /// steer a search on the turns most likely to follow an error.
+    /// </summary>
+    public bool IsFallback { get; init; }
 }
 
 /// <summary>

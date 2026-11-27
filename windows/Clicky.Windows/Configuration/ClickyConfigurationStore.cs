@@ -176,15 +176,19 @@ public sealed class ClickyConfigurationStore : IDisposable
     private void EncryptPlainKeys()
     {
         DictationApiSettings dictationApi = CurrentConfiguration.Dictation.Api;
-        if (!UserSecret.IsPlainKey(dictationApi.ApiKey)) return;
-        dictationApi.ApiKey = UserSecret.ProtectKey(dictationApi.ApiKey);
+        ApiEndpointSettings apiEndpoint = CurrentConfiguration.ApiEndpoint;
+        bool dictationKeyIsPlain = UserSecret.IsPlainKey(dictationApi.ApiKey);
+        bool apiEndpointKeyIsPlain = UserSecret.IsPlainKey(apiEndpoint.ApiKey);
+        if (!dictationKeyIsPlain && !apiEndpointKeyIsPlain) return;
+        if (dictationKeyIsPlain) dictationApi.ApiKey = UserSecret.ProtectKey(dictationApi.ApiKey);
+        if (apiEndpointKeyIsPlain) apiEndpoint.ApiKey = UserSecret.ProtectKey(apiEndpoint.ApiKey);
         try
         {
             lastKnownConfigurationJson = WriteConfigurationFile(ConfigurationFilePath, CurrentConfiguration);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            Console.WriteLine($"Couldn't encrypt dictation.api.apiKey in the config file ({exception.Message}); it stays plain text there.");
+            Console.WriteLine($"Couldn't encrypt the API keys in the config file ({exception.Message}); they stay plain text there.");
         }
     }
 

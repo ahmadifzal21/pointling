@@ -56,7 +56,10 @@ internal static class ScreenTextReader
     public static async Task<string?> ReadContextLineAsync(IReadOnlyList<CompanionScreenCapture> screenCaptures) =>
         FormatContextLine(await Task.WhenAll(screenCaptures.Select(capture => capture.TextLines ?? Task.FromResult<IReadOnlyList<string>>([]))));
 
-    /// <summary>"[screen text] screen 1: ... · screen 2: ...", in capture order, skipping screens with no text; null when none has any.</summary>
+    /// <summary>
+    /// "[screen text] [screen text start] screen 1: ... · screen 2: ... [screen text end]", in capture order, skipping screens with
+    /// no text; null when none has any.
+    /// </summary>
     internal static string? FormatContextLine(IReadOnlyList<IReadOnlyList<string>> linesPerScreen)
     {
         List<string> screens = [];
@@ -73,6 +76,6 @@ internal static class ScreenTextReader
             int cut = char.IsHighSurrogate(joined[maximum - 1]) ? maximum - 1 : maximum;
             joined = joined[..cut] + "…"; // never half an emoji: a lone surrogate breaks the request's JSON
         }
-        return $"[screen text] {joined}";
+        return $"[screen text] {Companion.CompanionTurnContext.Fence(joined, Companion.CompanionTurnContext.ScreenTextStart, Companion.CompanionTurnContext.ScreenTextEnd)}";
     }
 }

@@ -60,7 +60,8 @@ internal sealed class CodexCliChatBackend(Func<CodexCliBackendSettings> getSetti
         Action<string>? onTextDelta = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using PrestartedCliProcess? prestarted = prestartedProcess.Take(matchKey =>
+        // A prestarted run was started with --search, so a fallback request starts its own run without it.
+        using PrestartedCliProcess? prestarted = companionChatRequest.IsFallback ? null : prestartedProcess.Take(matchKey =>
             PrestartKey.MatchKeySuits(matchKey, companionChatRequest.LabeledScreenshotImages, settings));
         string requestDirectory = prestarted?.WorkPath ?? NewRequestDirectory();
         // shortcut: a second agent message would be spoken too, though only the last is the answer; tools are off, so Codex sends
@@ -87,7 +88,7 @@ internal sealed class CodexCliChatBackend(Func<CodexCliBackendSettings> getSetti
                 List<string> screenshotFilePaths = await Task.Run(() => WriteScreenshots(requestDirectory, companionChatRequest.LabeledScreenshotImages),
                     cancellationToken).ConfigureAwait(false);
                 result = await CliChatProcess.RunAsync(
-                    CodexCliProtocol.BuildStartInfo(settings, screenshotFilePaths, lastMessageFilePath, requestDirectory),
+                    CodexCliProtocol.BuildStartInfo(settings, screenshotFilePaths, lastMessageFilePath, requestDirectory, companionChatRequest.IsFallback),
                     prompt, responseTimeout, cancellationToken, onOutputLine).ConfigureAwait(false);
             }
             string? lastMessageText = File.Exists(lastMessageFilePath)

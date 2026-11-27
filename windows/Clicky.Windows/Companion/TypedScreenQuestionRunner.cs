@@ -105,6 +105,17 @@ internal sealed class TypedScreenQuestionRunner(
     internal Func<Rect, Rect, Task<Rect?>> SnapToControl { get; set; } = Automation.UiaControlSnapper.SnapAsync;
     internal Func<string, bool> CopyText { get; set; } = CompanionActions.Copy;
 
+    /// <summary>What a held side effect's card says Clicky read before its reply asked for it (the log's tainted-by word).</summary>
+    internal static string DescribeUntrustedSource(string? untrustedSource) => untrustedSource switch
+    {
+        "page" => "a web page",
+        "outline" => "the app's control names",
+        "highlight" => "the text you highlighted",
+        "web" => "web search results",
+        "earlier" => "page or app text earlier in this conversation",
+        _ => "text on your screen"
+    };
+
     /// <summary>Tells the model, on a turn where copy() can only offer a card, not to say the text is already copied.</summary>
     internal const string HeldCopyNote = "Copy: text from a page or an app reached you recently, so copy() shows its text on a card " +
         "and copies only when the user clicks Copy there. Say \"click copy on the card\", never that it's already copied.";
@@ -311,8 +322,9 @@ internal sealed class TypedScreenQuestionRunner(
         string userPrompt = CompanionScreenQuestion.BuildUserPrompt(userQuestion, trigger);
         string historyUserText = userQuestion.Length > 0 ? userQuestion : trigger.AppFact ?? "";
         bool armedATargetThisTurn = false;
-        bool isCopyHeld = false; // copy() became a "Copy this?" card waiting for the user's click.
-        bool isDictationAsked = false; // dictate(): the notepad starts listening once the reply is spoken, so it can't hear Clicky.
+        bool isCardHeld = false; // copy() or a side effect became a card waiting for the user's click.
+        bool isDictationAsked = false; // dictate()'s card was clicked mid-reply: the notepad starts listening once it's spoken.
+        bool turnEnded = false;
         string? openedPage = null; // "The ... page", once opened: the walkthrough carries on from it after the reply.
         bool replyPlayed = false;
         int armedTargetLine = -1;
@@ -321,12 +333,42 @@ internal sealed class TypedScreenQuestionRunner(
         // note in [earlier] for 12 more. When that has passed, the live Claude session (which still holds the text) is replaced too.
         int untrustedWindow = conversationHistory.CurrentMaximumExchangeCount + CompanionConversationHistory.MaximumEarlierNotes;
         bool turnHasUntrustedText = untrustedTextAtVersion is { } taintedVersion && conversationHistory.Version - taintedVersion <= untrustedWindow;
+        string? untrustedSource = turnHasUntrustedText ? "earlier" : null; // For the log and the cards: page, outline, highlight, web.
         if (untrustedTextAtVersion is not null && !turnHasUntrustedText)
         {
             untrustedTextAtVersion = null;
             chatBackendRouter.Shutdown(); // Starts the next turn from the text history, which no longer holds the old page or web text.
         }
         bool turnReadUntrustedText = false; // This turn itself read a page or the web: the gate restarts from this exchange.
+        void MarkUntrusted(string source)
+        {
+            turnHasUntrustedText = turnReadUntrustedText = true;
+            untrustedSource = source;
+        }
+
+        // remember, forget, dictate and the agent calls run only from the user's click on their card: text on the screen (OCR on
+        // most turns, and the screenshot always), a page or the web could have asked for them. A new card replaces the shown one,
+        // so a reply's held calls share one card and one click runs them all.
+        // shortcut: a copy() card and a side-effect card in one reply still replace each other; upgrade if the logs show both.
+        List<(string Summary, Action Run)> heldSideEffects = [];
+        void HoldForTheUsersClick(string callName, string title, string body, string actionLabel, string summary, Action run)
+        {
+            Trace.WriteLine($"card shown for {callName} (turn tainted by {untrustedSource ?? "none"})"); // No text: the log is a file.
+            isCardHeld = true;
+            heldSideEffects.Add((summary, run));
+            bool isTheOnlyOne = heldSideEffects.Count == 1;
+            string cardActionLabel = isTheOnlyOne ? actionLabel : "Do all";
+            string cardBody = (isTheOnlyOne ? body : string.Join("\n", heldSideEffects.Select(held => "- " + held.Summary))) +
+                $"\n\nClicky's reply asked for this after reading {DescribeUntrustedSource(untrustedSource)}. Nothing happens until you click {cardActionLabel}.";
+            ShowResultCard(isTheOnlyOne ? title : "Do these?", cardBody, cardActionLabel, RunHeldSideEffects);
+        }
+
+        void RunHeldSideEffects()
+        {
+            (string Summary, Action Run)[] clickedSideEffects = [.. heldSideEffects];
+            heldSideEffects.Clear(); // A later call in this reply gets a card of its own.
+            foreach ((string _, Action run) in clickedSideEffects) run();
+        }
         (CompanionChatRequest Request, RoutedChatResponse Response)? turnToSave = null;
         Action logFirstSound = () => TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.SpeechStarted);
         if (textToSpeechSpeaker is not null) textToSpeechSpeaker.SoundStarted += logFirstSound;
@@ -431,26 +473,30 @@ internal sealed class TypedScreenQuestionRunner(
                 case "clear":
                     cursorOverlayManager.ClearDrawing();
                     break;
-                // dictate() switches the microphone on and types into the user's app: a page must never be able to ask for it.
-                case "remember" or "forget" or "agent" or "agent_send" or "agent_stop" or "dictate" when turnHasUntrustedText:
-                    Trace.WriteLine($"{call.Name}() refused: page or web text was read recently, and it could have asked for it.");
-                    break;
                 case "remember" or "forget" or "agent" or "agent_send" or "agent_stop" or "dictate" when trigger.IsWalkthrough:
                     Trace.WriteLine($"{call.Name}() refused: it only follows something the user said, not a walkthrough step.");
                     break;
+                // dictate() switches the microphone on and types into the user's app.
                 case "dictate":
-                    isDictationAsked = true;
+                    HoldForTheUsersClick(call.Name, "Start dictating?", "Opens the dictation notepad and starts listening.", "Dictate",
+                        "Start dictating", () =>
+                        {
+                            // While the reply still plays, the notepad waits until it has, so it can't hear Clicky.
+                            if (replyPlayed || turnEnded) StartDictation?.Invoke();
+                            else isDictationAsked = true;
+                        });
                     break;
                 case "remember" when call.Text(0) is { Length: > 0 } fact:
-                    Memory?.Remember(fact);
+                    HoldForTheUsersClick(call.Name, "Remember this?", fact, "Remember", $"Remember: {fact}", () => Memory?.Remember(fact));
                     break;
                 case "forget" when call.Text(0) is { Length: > 0 } words:
-                    Memory?.Forget(words);
+                    HoldForTheUsersClick(call.Name, "Forget what you remembered about this?", words, "Forget", $"Forget: {words}",
+                        () => Memory?.Forget(words));
                     break;
                 case "copy" when call.Text(0) is { } textToCopy:
                     if (turnHasUntrustedText)
                     {
-                        isCopyHeld = true;
+                        isCardHeld = true;
                         Trace.WriteLine("copy() held for the user's click: page or app text was read recently.");
                         ShowResultCard("Copy this?", textToCopy, null, null); // The user's click copies it.
                     }
@@ -460,9 +506,9 @@ internal sealed class TypedScreenQuestionRunner(
                     waitingEdit = new SuggestedEdit(call.Text(0)!, (editWaitingAtStart?.Number ?? 0) + 1, GetTargetWindow());
                     suggestedThisTurn = true;
                     break;
-                // One card at a time: a later result() would close the held copy's card, and with it the only way to copy.
-                case "result" when isCopyHeld:
-                    Trace.WriteLine("result() card not shown: the held copy's card stays up.");
+                // One card at a time: a later result() would close a held card, and with it the only way to copy or say yes.
+                case "result" when isCardHeld:
+                    Trace.WriteLine("result() card not shown: the held card stays up.");
                     break;
                 case "open" when call.Text(0) is { } link:
                     // Settings pages open at once; a web link waits for the user's click: text on the screen, a page or the web
@@ -484,18 +530,23 @@ internal sealed class TypedScreenQuestionRunner(
                 case "agent" when call.Arguments.OfType<string>().ToArray() is [var jobTitle, var jobTask, ..]:
                     // A job writes files and runs for minutes: it starts only from the user's own click on its card.
                     if (AgentJobs is null) Trace.WriteLine("agent() skipped: background jobs aren't set up.");
-                    else ShowResultCard($"Start a background job: {jobTitle}?", jobTask, "Start", () => AgentJobs.Start(jobTitle, jobTask));
+                    else HoldForTheUsersClick(call.Name, $"Start a background job: {jobTitle}?", jobTask, "Start", $"Start job: {jobTitle}",
+                        () => AgentJobs.Start(jobTitle, jobTask));
                     break;
                 case "agent_send" when call.Arguments.OfType<string>().ToArray() is [var sendJobId, var jobMessage, ..]:
                     // Like starting one: a message to a running job goes only from the user's own click.
                     if (AgentJobs is null) Trace.WriteLine("agent_send() skipped: background jobs aren't set up.");
-                    else ShowResultCard($"Send this to job {sendJobId}?", jobMessage, "Send", () =>
+                    else HoldForTheUsersClick(call.Name, $"Send this to job {sendJobId}?", jobMessage, "Send", $"Send to job {sendJobId}: {jobMessage}", () =>
                     {
                         if (!AgentJobs.Send(sendJobId, jobMessage)) Trace.WriteLine($"agent_send() found no job {sendJobId}.");
                     });
                     break;
                 case "agent_stop" when call.Text(0) is { } stopJobId:
-                    if (AgentJobs?.Stop(stopJobId) != true) Trace.WriteLine($"agent_stop() found no running job {stopJobId}.");
+                    if (AgentJobs is null) Trace.WriteLine("agent_stop() skipped: background jobs aren't set up.");
+                    else HoldForTheUsersClick(call.Name, $"Stop background job {stopJobId}?", "The job stops where it is.", "Stop", $"Stop job {stopJobId}", () =>
+                    {
+                        if (!AgentJobs.Stop(stopJobId)) Trace.WriteLine($"agent_stop() found no running job {stopJobId}.");
+                    });
                     break;
                 case "result":
                     string[] resultTexts = call.Arguments.OfType<string>().ToArray();
@@ -539,7 +590,7 @@ internal sealed class TypedScreenQuestionRunner(
             {
                 (screenCaptures, highlightLine) = await ApplyHighlightAsync(screenCaptures, highlight);
                 // Text read out of another app is untrusted like a page's.
-                if (highlightLine?.Contains("; text there:", StringComparison.Ordinal) == true) turnHasUntrustedText = turnReadUntrustedText = true;
+                if (highlightLine?.Contains("; text there:", StringComparison.Ordinal) == true) MarkUntrusted("highlight");
             }
 
             Task playingTheReply = PlayTheReplyAsItArrivesAsync();
@@ -547,7 +598,7 @@ internal sealed class TypedScreenQuestionRunner(
             try
             {
                 string? pageLine = pageRead is null ? null : await pageRead;
-                if (pageLine is not null) turnHasUntrustedText = turnReadUntrustedText = true;
+                if (pageLine is not null) MarkUntrusted("page");
                 long screenTextWaitStart = Stopwatch.GetTimestamp();
                 string? screenTextLine = screenTextRead is null ? null : await screenTextRead.WaitAsync(cancellationToken);
                 TimeSpan screenTextWait = Stopwatch.GetElapsedTime(screenTextWaitStart);
@@ -555,14 +606,14 @@ internal sealed class TypedScreenQuestionRunner(
                 if (outlineForTurn is not null)
                 {
                     appNotes = [.. appNotes, outlineForTurn.ContextLine];
-                    turnHasUntrustedText = turnReadUntrustedText = true;
+                    MarkUntrusted("outline");
                 }
                 if (turnHasUntrustedText) appNotes = [.. appNotes, HeldCopyNote];
                 string turnContext = CompanionTurnContext.Build(DateTime.Now, frontApp, isVoice, trigger.WalkthroughStep,
                     [.. appNotes, editNote, highlightLine ?? "", pageLine ?? "", conversationHistory.EarlierSummary ?? "", .. TurnContextSources.SelectMany(source => source())]);
                 if (screenTextLine is not null) turnContext += "\n" + screenTextLine;
                 CompanionChatRequest request = CompanionScreenQuestion.BuildChatRequest(userPrompt, screenCaptures, conversationHistory.GetExchanges())
-                    with { TurnContext = turnContext, HistoryVersion = conversationHistory.Version, OnWebContent = () => turnHasUntrustedText = turnReadUntrustedText = true };
+                    with { TurnContext = turnContext, HistoryVersion = conversationHistory.Version, OnWebContent = () => MarkUntrusted("web") };
                 // Keyword routing (E12 T12.5): a question picks its backend; a walkthrough's follow-ups stay with the one it picked.
                 ChatBackendKind? chosenBackend = trigger.IsWalkthrough ? walkthroughBackend : chatBackendRouter.ChooseBackendForQuestion(userQuestion);
                 if (!trigger.IsWalkthrough) walkthroughBackend = chosenBackend;
@@ -605,9 +656,7 @@ internal sealed class TypedScreenQuestionRunner(
             if (replyPlayback.HasStartedSpeaking && !cancellationToken.IsCancellationRequested) ShowFinishedResponse(bubbleText);
             if (replaceLine is not null && textToSpeechSpeaker is not null) await SpeakLineAsync(textToSpeechSpeaker, replaceLine, cancellationToken);
             if (!trigger.IsWalkthrough && !suggestedThisTurn) waitingEdit = null; // They moved on (or it was just pasted).
-            // Checked again here: web results can arrive in the same reply after dictate() was read.
-            if (isDictationAsked && turnHasUntrustedText) Trace.WriteLine("dictate() refused: page or web text was read in this turn.");
-            else if (isDictationAsked && !cancellationToken.IsCancellationRequested) StartDictation?.Invoke();
+            if (isDictationAsked && !cancellationToken.IsCancellationRequested) StartDictation?.Invoke(); // Its card was clicked mid-reply.
             WatchForTheNextStep(replyPlayback, armedATargetThisTurn, openedPage, screenCaptures, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -629,6 +678,7 @@ internal sealed class TypedScreenQuestionRunner(
             if (textToSpeechSpeaker is not null) await SpeakErrorLineAsync(textToSpeechSpeaker, cancellationToken);
         }
 
+        turnEnded = true; // A dictate() card clicked from now on starts the notepad at once.
         if (textToSpeechSpeaker is not null) textToSpeechSpeaker.SoundStarted -= logFirstSound;
         cursorOverlayManager.PointerLanded -= logPointerLanded;
         TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.TurnEnded);

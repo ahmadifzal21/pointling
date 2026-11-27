@@ -65,7 +65,8 @@ internal sealed class ChatBackendRouter(Func<JobBackendRouting> getCurrentRoutin
             Trace.TraceWarning($"{companionJobKind} via {routedBackendKind} failed, trying {fallbackKind}: {routedException.Message}");
             try
             {
-                return await GetResponseFromAsync(fallbackKind, companionChatRequest, cancellationToken, onTextDelta).ConfigureAwait(false);
+                return await GetResponseFromAsync(fallbackKind, companionChatRequest with { IsFallback = true }, cancellationToken, onTextDelta)
+                    .ConfigureAwait(false);
             }
             catch (Exception fallbackException) when (!cancellationToken.IsCancellationRequested)
             {

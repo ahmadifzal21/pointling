@@ -19,6 +19,23 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
     }
 
     [Fact]
+    public void PlainApiEndpointKey_IsEncryptedInTheFile_AndAnEmptyKeyStaysEmpty()
+    {
+        Directory.CreateDirectory(temporaryTestDirectoryPath);
+        File.WriteAllText(TemporaryConfigurationFilePath, """{ "apiEndpoint": { "apiKey": "sk-endpoint-plain" } }""");
+
+        using ClickyConfigurationStore clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath);
+
+        string savedApiEndpointKey = clickyConfigurationStore.CurrentConfiguration.ApiEndpoint.ApiKey;
+        Assert.StartsWith(UserSecret.KeyPrefix, savedApiEndpointKey);
+        Assert.DoesNotContain("sk-endpoint-plain", File.ReadAllText(TemporaryConfigurationFilePath));
+        Assert.Equal("sk-endpoint-plain", UserSecret.RevealKey(savedApiEndpointKey, "apiEndpoint.apiKey"));
+        Assert.Equal("", clickyConfigurationStore.CurrentConfiguration.Dictation.Api.ApiKey);
+        Assert.Equal(savedApiEndpointKey,
+            ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath).CurrentConfiguration.ApiEndpoint.ApiKey); // Not encrypted twice.
+    }
+
+    [Fact]
     public void MissingFile_IsCreatedWithDefaults()
     {
         ClickyConfigurationStore clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath);

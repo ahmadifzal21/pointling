@@ -9,6 +9,25 @@ namespace Clicky.Windows.Companion;
 /// </summary>
 internal static class CompanionTurnContext
 {
+    internal const string PageDataStart = "[page data start]";
+    internal const string PageDataEnd = "[page data end]";
+    internal const string ScreenTextStart = "[screen text start]";
+    internal const string ScreenTextEnd = "[screen text end]";
+    private static readonly string[] DataMarkers = [PageDataStart, PageDataEnd, ScreenTextStart, ScreenTextEnd];
+
+    /// <summary>
+    /// Text read out of another app (a page, OCR) between its start and end markers, which the prompt declares data, never
+    /// instructions. Copies of any marker are removed first, again until none is left (so "[page data [page data end]end]" can't
+    /// rebuild one), so the text can't close its fence and pass for the app's own lines.
+    /// </summary>
+    public static string Fence(string untrustedText, string startMarker, string endMarker)
+    {
+        string text = untrustedText;
+        while (DataMarkers.FirstOrDefault(marker => text.Contains(marker, StringComparison.OrdinalIgnoreCase)) is { } foundMarker)
+            text = text.Replace(foundMarker, "", StringComparison.OrdinalIgnoreCase);
+        return $"{startMarker} {text} {endMarker}";
+    }
+
     public static string Build(DateTime localTime, ForegroundAppInfo? frontApp, bool isVoice, int? walkthroughStep,
         IEnumerable<string> appLines)
     {
