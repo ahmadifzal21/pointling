@@ -1,6 +1,10 @@
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Clicky.Windows.Configuration;
 
 namespace Clicky.Windows.Logging;
@@ -53,6 +57,41 @@ internal static class ClickyLogFile
         catch (Exception exception)
         {
             Console.WriteLine($"Clicky couldn't open its log file in {LogsFolderPath}: {exception.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The launch line that ties a log to a build: informational version (the SDK adds the commit), Debug or Release, the .NET
+    /// runtime, the exe folder and a hash of the config, so a slowdown can be matched to a build, runtime or settings change.
+    /// </summary>
+    internal static string DescribeBuildIdentity(ClickyConfiguration clickyConfiguration)
+    {
+        Assembly clickyAssembly = typeof(ClickyLogFile).Assembly;
+        string informationalVersion = clickyAssembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+        string buildConfiguration = clickyAssembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
+        return $"Build: {informationalVersion} {buildConfiguration} .NET {Environment.Version} exe={AppContext.BaseDirectory} " +
+            $"config={HashConfigurationWithoutApiKeys(clickyConfiguration)}";
+    }
+
+    /// <summary>
+    /// The first 12 hex characters of a SHA-256 of the config JSON with every apiKey blanked, so the hash is safe to log and a
+    /// key change (or its DPAPI re-encryption) doesn't change it.
+    /// </summary>
+    internal static string HashConfigurationWithoutApiKeys(ClickyConfiguration clickyConfiguration)
+    {
+        JsonObject configurationJsonObject = JsonSerializer.SerializeToNode(clickyConfiguration,
+            ClickyConfigurationStore.ConfigurationJsonSerializerOptions)!.AsObject();
+        BlankApiKeys(configurationJsonObject);
+        byte[] configurationHashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(configurationJsonObject.ToJsonString()));
+        return Convert.ToHexString(configurationHashBytes, 0, 6).ToLowerInvariant();
+    }
+
+    private static void BlankApiKeys(JsonObject jsonObject)
+    {
+        foreach ((string propertyName, JsonNode? propertyValue) in jsonObject.ToList())
+        {
+            if (propertyName.Equals("apiKey", StringComparison.OrdinalIgnoreCase)) jsonObject[propertyName] = "";
+            else if (propertyValue is JsonObject nestedJsonObject) BlankApiKeys(nestedJsonObject);
         }
     }
 

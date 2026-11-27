@@ -48,6 +48,7 @@ public partial class App : Application
         ClickyConfigurationStore clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreateDefault();
         DisplayMonitorCatalog displayMonitorCatalog = new();
         Console.WriteLine($"Clicky config loaded from {clickyConfigurationStore.ConfigurationFilePath}");
+        Console.WriteLine(ClickyLogFile.DescribeBuildIdentity(clickyConfigurationStore.CurrentConfiguration));
         ModelFileDownload.UseModelsFolder(clickyConfigurationStore.CurrentConfiguration.ModelsFolder);
         Console.WriteLine($"Clicky models folder: {ModelFileDownload.ModelsFolderPath}");
 

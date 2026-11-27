@@ -52,4 +52,32 @@ public class ClickyLogFileTests
             Directory.Delete(executableDirectoryPath, recursive: true);
         }
     }
+
+    [Fact]
+    public void ConfigurationHash_IsStable_ChangesWithASetting_AndIgnoresApiKeys()
+    {
+        string defaultHash = ClickyLogFile.HashConfigurationWithoutApiKeys(new ClickyConfiguration());
+
+        Assert.Matches("^[0-9a-f]{12}$", defaultHash);
+        Assert.Equal(defaultHash, ClickyLogFile.HashConfigurationWithoutApiKeys(new ClickyConfiguration()));
+        ClickyConfiguration configurationWithKeys = new();
+        configurationWithKeys.ApiEndpoint.ApiKey = "sk-endpoint-secret";
+        configurationWithKeys.Dictation.Api.ApiKey = "dpapi:dictation-secret";
+        Assert.Equal(defaultHash, ClickyLogFile.HashConfigurationWithoutApiKeys(configurationWithKeys));
+        Assert.NotEqual(defaultHash, ClickyLogFile.HashConfigurationWithoutApiKeys(new ClickyConfiguration { PushToTalkShortcut = "ctrl+shift+space" }));
+    }
+
+    [Fact]
+    public void BuildIdentity_NamesVersionConfigurationRuntimeExeFolderAndConfigHash()
+    {
+        ClickyConfiguration clickyConfiguration = new();
+        clickyConfiguration.ApiEndpoint.ApiKey = "sk-never-logged";
+
+        string buildIdentity = ClickyLogFile.DescribeBuildIdentity(clickyConfiguration);
+
+        Assert.Matches(@"^Build: \S+ (Debug|Release) \.NET \d+\.\d+\.\d+ exe=.+ config=[0-9a-f]{12}$", buildIdentity);
+        Assert.Contains($".NET {Environment.Version} exe={AppContext.BaseDirectory} ", buildIdentity);
+        Assert.EndsWith(ClickyLogFile.HashConfigurationWithoutApiKeys(new ClickyConfiguration()), buildIdentity);
+        Assert.DoesNotContain("sk-never-logged", buildIdentity);
+    }
 }
