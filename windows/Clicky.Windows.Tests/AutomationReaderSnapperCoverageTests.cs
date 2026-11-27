@@ -126,6 +126,27 @@ public sealed class AutomationReaderSnapperCoverageTests
     });
 
     [Fact]
+    public void ThePartOnScreen_ComesFirst_ThenThePageFromItsTop()
+    {
+        Assert.Equal("Visible part Top of the page", BrowserPageReader.VisibleTextFirst(" Visible\n part ", () => "Top  of the page\n", 100));
+        Assert.Equal("Visible part", BrowserPageReader.VisibleTextFirst("Visible part", () => " ", 100));
+    }
+
+    [Fact]
+    public void AVisiblePartAlreadyInThePagesTop_IsNotSentTwice() =>
+        Assert.Equal("Top of the page Visible part", BrowserPageReader.VisibleTextFirst(" Visible\n part ", () => "Top  of the page\n Visible part", 100));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  \n\t ")]
+    public void NoVisibleText_FallsBackToThePageFromItsTop(string visibleText) =>
+        Assert.Equal("Top of the page", BrowserPageReader.VisibleTextFirst(visibleText, () => " Top of\nthe page ", 100));
+
+    [Fact]
+    public void VisibleTextPastTheCap_SkipsTheDocument() =>
+        Assert.Equal("0123456789 x", BrowserPageReader.VisibleTextFirst("0123456789 x", () => throw new InvalidOperationException("not read"), 10));
+
+    [Fact]
     public void APageWithNeitherAddressNorText_GivesNoLine() => StaTestThread.Run(() =>
     {
         Window window = OffScreenWindow(new Label { Content = "Nothing to read" });

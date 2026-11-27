@@ -66,16 +66,43 @@ internal static class BrowserPageReader
         int maximum = MaximumPageCharacters;
         if (document?.TryGetCurrentPattern(TextPattern.Pattern, out object textPattern) == true)
         {
-            TextPatternRange range = ((TextPattern)textPattern).DocumentRange;
-            text = range.GetText(maximum + 1);
+            TextPattern pattern = (TextPattern)textPattern;
+            text = VisibleTextFirst(string.Join(" ", pattern.GetVisibleRanges().Select(visibleRange => visibleRange.GetText(maximum + 1))),
+                () => pattern.DocumentRange.GetText(maximum + 1), maximum);
         }
-        text = string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (text.Length > maximum) text = text[..maximum] + "…";
         if (address.Length == 0 && text.Length == 0) return null;
         string title = windowTitle.Length > 120 ? windowTitle[..120] + "…" : windowTitle;
         // The address and title come from the page too, so they go inside the fence with its text.
         return $"[page] {CompanionTurnContext.Fence($"{address} \"{title}\" — {text}", CompanionTurnContext.PageDataStart, CompanionTurnContext.PageDataEnd)}";
     }
+
+    /// <summary>
+    /// The page text within the cap, whitespace collapsed (the caller cuts at the cap), with the part on screen in it: the page
+    /// from its top when that already holds the visible part (or nothing is visible: UI Automation can return no ranges), else
+    /// the visible part first and then the page from its top, so a question about a scrolled long page gets what the user sees
+    /// and "summarise this page" still gets the rest. Visible text past the cap on its own skips the document read. Logs which
+    /// case it was, never the text.
+    /// </summary>
+    internal static string VisibleTextFirst(string visibleText, Func<string> readDocumentText, int maximum)
+    {
+        string visible = CollapseWhitespace(visibleText);
+        if (visible.Length > maximum)
+        {
+            Trace.WriteLine("Browser page: the visible text alone fills the cap.");
+            return visible;
+        }
+        string document = CollapseWhitespace(readDocumentText());
+        if (visible.Length == 0 || document.Contains(visible, StringComparison.Ordinal))
+        {
+            Trace.WriteLine(visible.Length == 0 ? "Browser page: no visible text; read from the top." : "Browser page: the visible text is inside the cap.");
+            return document;
+        }
+        Trace.WriteLine("Browser page: the visible text is past the cap; sent first.");
+        return $"{visible} {document}".TrimEnd();
+    }
+
+    private static string CollapseWhitespace(string text) => string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
 }
