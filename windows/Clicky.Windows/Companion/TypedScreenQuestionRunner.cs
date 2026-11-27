@@ -36,6 +36,7 @@ internal sealed class TypedScreenQuestionRunner(
 
     /// <summary>Started by <see cref="CaptureOnPress"/>, used once by the voice turn that the press leads to.</summary>
     private Task<IReadOnlyList<CompanionScreenCapture>>? captureFromPress;
+    private TimeSpan captureFromPressStartedAt; // On TurnEventLog's clock: the press comes before its turn exists.
 
     /// <summary>The app in front at the press, for the voice turn's context (by the release, Clicky's own UI may be in front).</summary>
     private ForegroundAppInfo? frontAppFromPress;
@@ -159,6 +160,7 @@ internal sealed class TypedScreenQuestionRunner(
         frontAppFromPress = ReadFrontApp();
         pageFromPress = ShouldReadBrowserPage() ? ReadBrowserPage(frontAppFromPress) : null;
         outlineFromPress = ShouldReadControlOutline() ? ReadControlOutline(frontAppFromPress) : null;
+        captureFromPressStartedAt = TurnEventLog.Elapsed;
         captureFromPress = CaptureThenPrestartAnswerAsync(CaptureScreens(CancellationToken.None));
         // A failure surfaces in the turn that uses it; one that is never used must not go unobserved.
         captureFromPress.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
@@ -302,6 +304,7 @@ internal sealed class TypedScreenQuestionRunner(
             () => ShouldReadControlOutline() ? ReadControlOutline(frontApp) : null);
         Automation.UiaOutlineSnapshot? outlineForTurn = null;
         Task<string?>? screenTextRead = screenCapturesTask is not null ? screenTextFromPress : null;
+        TimeSpan? captureStartedAt = screenCapturesTask is not null ? captureFromPressStartedAt : null;
         screenTextFromPress = null;
         string? highlightLine = null;
         string userPrompt = CompanionScreenQuestion.BuildUserPrompt(userQuestion, trigger);
@@ -326,6 +329,8 @@ internal sealed class TypedScreenQuestionRunner(
         (CompanionChatRequest Request, RoutedChatResponse Response)? turnToSave = null;
         Action logFirstSound = () => TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.SpeechStarted);
         if (textToSpeechSpeaker is not null) textToSpeechSpeaker.SoundStarted += logFirstSound;
+        Action logPointerLanded = () => TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.PointerLanded);
+        cursorOverlayManager.PointerLanded += logPointerLanded;
         isRunning = true;
         string bubbleText;
         currentAnswerCancellation?.Cancel(); // Only one turn at a time; the newest wins.
@@ -523,6 +528,7 @@ internal sealed class TypedScreenQuestionRunner(
         try
         {
             if (delayBeforeCapture > TimeSpan.Zero) await Task.Delay(delayBeforeCapture, cancellationToken);
+            TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.CaptureStarted, happenedAt: captureStartedAt);
             screenCaptures = await (screenCapturesTask
                 ?? CaptureScreens(cancellationToken))
                 .WaitAsync(cancellationToken);
@@ -541,7 +547,9 @@ internal sealed class TypedScreenQuestionRunner(
             {
                 string? pageLine = pageRead is null ? null : await pageRead;
                 if (pageLine is not null) turnHasUntrustedText = turnReadUntrustedText = true;
+                long screenTextWaitStart = Stopwatch.GetTimestamp();
                 string? screenTextLine = screenTextRead is null ? null : await screenTextRead.WaitAsync(cancellationToken);
+                TimeSpan screenTextWait = Stopwatch.GetElapsedTime(screenTextWaitStart);
                 outlineForTurn = TakeReadyControlOutline(ref outlineRead);
                 if (outlineForTurn is not null)
                 {
@@ -558,6 +566,8 @@ internal sealed class TypedScreenQuestionRunner(
                 ChatBackendKind? chosenBackend = trigger.IsWalkthrough ? walkthroughBackend : chatBackendRouter.ChooseBackendForQuestion(userQuestion);
                 if (!trigger.IsWalkthrough) walkthroughBackend = chosenBackend;
                 if (chosenBackend is not null) chatBackendRouter.DiscardPrestarted(keep: chosenBackend);
+                TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.RequestBuilt,
+                    string.Create(System.Globalization.CultureInfo.InvariantCulture, $"OCR wait {screenTextWait.TotalSeconds:0.00} s"));
                 routedResponse = await chatBackendRouter.GetResponseAsync(CompanionJobKind.Answer, request,
                     cancellationToken, textDelta =>
                     {
@@ -618,6 +628,7 @@ internal sealed class TypedScreenQuestionRunner(
         }
 
         if (textToSpeechSpeaker is not null) textToSpeechSpeaker.SoundStarted -= logFirstSound;
+        cursorOverlayManager.PointerLanded -= logPointerLanded;
         TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.TurnEnded);
         string timingLine = CompanionTurnTiming.Describe(TurnEventLog.ReadTurn(thisTurnId));
         Trace.WriteLine(timingLine);

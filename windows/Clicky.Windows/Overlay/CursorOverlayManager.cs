@@ -73,6 +73,9 @@ internal sealed class CursorOverlayManager : IDisposable
     /// <summary>Raised when the overlay is shown or hidden, or the voice state changes; the tray panel mirrors it.</summary>
     public event Action<bool, CompanionVoiceState>? CompanionStatusChanged;
 
+    /// <summary>The buddy reached what <see cref="PointAt"/> sent it to (the flight takes 0.6–1.4 s).</summary>
+    public event Action? PointerLanded;
+
     public bool IsOverlayVisible { get; private set; }
 
     /// <summary>Whether any overlay window is shown right now (even invisibly, during <see cref="WarmUp"/>).</summary>
@@ -403,6 +406,7 @@ internal sealed class CursorOverlayManager : IDisposable
             {
                 CursorOverlayWindow cursorOverlayWindow = createOverlayWindow(displayMonitor, displayMonitorCatalog.RequestRefresh);
                 cursorOverlayWindow.BlueCursorView.GetOverlaySettings = () => GetOverlaySettings();
+                cursorOverlayWindow.BlueCursorView.LandedAtTarget += () => PointerLanded?.Invoke();
                 cursorOverlayWindow.BlueCursorView.SetVoiceState(currentVoiceState);
                 if (currentResponseText is not null) cursorOverlayWindow.BlueCursorView.ShowResponseText(currentResponseText);
                 replacementWindows.Add(cursorOverlayWindow);

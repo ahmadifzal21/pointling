@@ -10,7 +10,13 @@ internal enum CompanionTurnEventKind
 
     /// <summary>Text: the transcript (voice turns only).</summary>
     TranscriptReady,
+
+    /// <summary>The screenshot was started: at the key press for a voice turn (before the release, so its time is negative).</summary>
+    CaptureStarted,
     CaptureDone,
+
+    /// <summary>Text: how long the request then waited for the screen text (OCR), e.g. "OCR wait 0.12 s".</summary>
+    RequestBuilt,
 
     /// <summary>Text: the next piece of the reply as the backend streams it.</summary>
     TextDelta,
@@ -30,8 +36,11 @@ internal enum CompanionTurnEventKind
     /// <summary>The answer's own first line started playing (after the filler, if any).</summary>
     AnswerHeard,
 
-    /// <summary>Text: the label of what the cursor flew to.</summary>
+    /// <summary>Text: the label of what the cursor flew to. Appended as the flight starts.</summary>
     Pointed,
+
+    /// <summary>The cursor reached what it points at, 0.6–1.4 s after <see cref="Pointed"/>.</summary>
+    PointerLanded,
 
     /// <summary>Text: the error shown in the bubble.</summary>
     Failed,
@@ -72,17 +81,21 @@ internal sealed class CompanionTurnEventLog
         lock (gate)
         {
             int turnId = ++lastTurnId;
-            AppendLocked(turnId, CompanionTurnEventKind.TurnStarted, startedAt);
+            AppendLocked(turnId, CompanionTurnEventKind.TurnStarted, startedAt, happenedAt: null);
             int oldestKeptTurnId = turnId - KeptTurnCount + 1;
             events.RemoveAll(turnEvent => turnEvent.TurnId < oldestKeptTurnId);
             return turnId;
         }
     }
 
-    public CompanionTurnEvent Append(int turnId, CompanionTurnEventKind kind, string text = "")
+    /// <param name="happenedAt">When it happened on this log's clock (<see cref="Elapsed"/>), if not now.</param>
+    public CompanionTurnEvent Append(int turnId, CompanionTurnEventKind kind, string text = "", TimeSpan? happenedAt = null)
     {
-        lock (gate) return AppendLocked(turnId, kind, text);
+        lock (gate) return AppendLocked(turnId, kind, text, happenedAt);
     }
+
+    /// <summary>This log's clock, for an event that is only appended later (a capture started before its turn existed).</summary>
+    public TimeSpan Elapsed => clock.Elapsed;
 
     /// <summary>One turn's kept events, oldest first.</summary>
     public IReadOnlyList<CompanionTurnEvent> ReadTurn(int turnId)
@@ -116,9 +129,9 @@ internal sealed class CompanionTurnEventLog
         return channel.Reader;
     }
 
-    private CompanionTurnEvent AppendLocked(int turnId, CompanionTurnEventKind kind, string text)
+    private CompanionTurnEvent AppendLocked(int turnId, CompanionTurnEventKind kind, string text, TimeSpan? happenedAt)
     {
-        CompanionTurnEvent turnEvent = new(++lastSequence, turnId, kind, text, clock.Elapsed);
+        CompanionTurnEvent turnEvent = new(++lastSequence, turnId, kind, text, happenedAt ?? clock.Elapsed);
         events.Add(turnEvent);
         foreach (ChannelWriter<CompanionTurnEvent> liveReader in liveReaders) liveReader.TryWrite(turnEvent);
         return turnEvent;
@@ -131,7 +144,9 @@ internal static class CompanionTurnTiming
     private static readonly Dictionary<CompanionTurnEventKind, string> StageNames = new()
     {
         [CompanionTurnEventKind.TranscriptReady] = "transcript",
+        [CompanionTurnEventKind.CaptureStarted] = "capture started",
         [CompanionTurnEventKind.CaptureDone] = "capture",
+        [CompanionTurnEventKind.RequestBuilt] = "request built",
         [CompanionTurnEventKind.TextDelta] = "first text",
         [CompanionTurnEventKind.ReplyReady] = "answer",
         [CompanionTurnEventKind.FillerQueued] = "filler",
@@ -139,6 +154,7 @@ internal static class CompanionTurnTiming
         [CompanionTurnEventKind.SpeechStarted] = "first sound",
         [CompanionTurnEventKind.AnswerHeard] = "answer heard",
         [CompanionTurnEventKind.Pointed] = "pointed",
+        [CompanionTurnEventKind.PointerLanded] = "pointer landed",
         [CompanionTurnEventKind.Failed] = "failed",
         [CompanionTurnEventKind.Cancelled] = "cancelled",
         [CompanionTurnEventKind.TurnEnded] = "done"
@@ -146,7 +162,8 @@ internal static class CompanionTurnTiming
 
     /// <summary>
     /// E.g. "Turn 3 timing from release: transcript 0.92 s, capture 0.93 s, answer 9.80 s, first sound 11.40 s, done 15.10 s".
-    /// Only the first event of each stage counts.
+    /// Only the first event of each stage counts. Stage texts stay out (they hold the transcript and reply), except request
+    /// built's OCR wait.
     /// </summary>
     public static string Describe(IReadOnlyList<CompanionTurnEvent> turnEvents)
     {
@@ -156,7 +173,7 @@ internal static class CompanionTurnTiming
             .Where(turnEvent => StageNames.ContainsKey(turnEvent.Kind))
             .GroupBy(turnEvent => turnEvent.Kind).Select(stageEvents => stageEvents.First()).OrderBy(turnEvent => turnEvent.Sequence)
             .Select(turnEvent => string.Create(System.Globalization.CultureInfo.InvariantCulture,
-                $"{StageNames[turnEvent.Kind]} {(turnEvent.Elapsed - turnStarted.Elapsed).TotalSeconds:0.00} s"));
+                $"{StageNames[turnEvent.Kind]} {(turnEvent.Elapsed - turnStarted.Elapsed).TotalSeconds:0.00} s{(turnEvent.Kind == CompanionTurnEventKind.RequestBuilt ? $" ({turnEvent.Text})" : "")}"));
         return $"Turn {turnStarted.TurnId} timing from {turnStarted.Text}: {string.Join(", ", stages)}";
     }
 }

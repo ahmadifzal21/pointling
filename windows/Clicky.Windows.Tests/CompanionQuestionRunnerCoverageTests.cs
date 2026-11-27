@@ -295,6 +295,37 @@ public sealed class CompanionQuestionRunnerCoverageTests : IDisposable
     });
 
     [Fact]
+    public void APressCapture_StartsBeforeTheRelease_InTheTurnTiming_AndTheRequestNotesItsOcrWait() => StaTestThread.Run(() =>
+    {
+        using RunnerHarness harness = RunnerHarness.Replying("that's the save button.");
+        harness.ScreenTextLine = "[screen text] Save Cancel";
+
+        harness.Runner.CaptureOnPress();
+        Thread.Sleep(20); // The user is still talking.
+        harness.AskByVoice("what is this", harness.Runner.TakeCaptureFromPress());
+
+        IReadOnlyList<CompanionTurnEvent> turnEvents = harness.Runner.TurnEventLog.ReadAfter(0);
+        TimeSpan releasedAt = turnEvents.Single(turnEvent => turnEvent.Kind == CompanionTurnEventKind.TurnStarted).Elapsed;
+        Assert.True(turnEvents.Single(turnEvent => turnEvent.Kind == CompanionTurnEventKind.CaptureStarted).Elapsed < releasedAt);
+        Assert.Matches(@"^OCR wait \d+\.\d\d s$", turnEvents.Single(turnEvent => turnEvent.Kind == CompanionTurnEventKind.RequestBuilt).Text);
+    });
+
+    [Fact]
+    public void APointerThatLandsDuringTheTurn_IsATurnStage() => StaTestThread.Run(() =>
+    {
+        using RunnerHarness harness = RunnerHarness.Replying(Program("say(\"click file.\")", "click(100, 100, 150, 150, \"file\")"));
+        // Frames while the line plays: the flight takes 0.6–1.4 s.
+        harness.Speaker!.AfterLineStarted = _ => { for (int frame = 0; frame < 60; frame++) harness.CursorOverlayManager.AdvanceFrame(0, 0, 0.05); };
+
+        harness.Ask("open the file menu");
+
+        IReadOnlyList<CompanionTurnEvent> turnEvents = harness.Runner.TurnEventLog.ReadAfter(0);
+        Assert.Single(turnEvents, turnEvent => turnEvent.Kind == CompanionTurnEventKind.PointerLanded);
+        Assert.True(turnEvents.First(turnEvent => turnEvent.Kind == CompanionTurnEventKind.Pointed).Sequence <
+            turnEvents.Single(turnEvent => turnEvent.Kind == CompanionTurnEventKind.PointerLanded).Sequence);
+    });
+
+    [Fact]
     public void PageAndScreenText_AreNotRead_WhenTurnedOff() => StaTestThread.Run(() =>
     {
         using RunnerHarness harness = RunnerHarness.Replying("ok.");

@@ -85,7 +85,7 @@ internal sealed class PushToTalkDictation
         interactionStateMachine.Apply(CompanionInteractionTrigger.ShortcutPressed);
         try
         {
-            await microphoneRecorder.StartAsync();
+            await microphoneRecorder.StartAsync(MicrophoneRecorder.PushToTalkOpenKind);
         }
         catch (MicrophoneUnavailableException microphoneUnavailableException)
         {

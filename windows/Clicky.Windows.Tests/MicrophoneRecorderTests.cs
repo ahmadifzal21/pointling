@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using Clicky.Windows.Voice;
 
 namespace Clicky.Windows.Tests;
@@ -260,5 +261,45 @@ public class MicrophoneRecorderTests
             Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), "Timed out.");
             await Task.Delay(10);
         }
+    }
+}
+
+/// <summary>Reads Console.Out, so it runs alone: no other test may log a microphone line meanwhile.</summary>
+[Collection(nameof(AppShellLoggingCoverageTests))]
+public sealed class MicrophoneRecorderLogLineTests
+{
+    [Fact]
+    public async Task OpenLines_NameWhatOpenedTheDevice_AndEachRecordingLogsItsFirstBufferOnce()
+    {
+        StringWriter capturedConsole = new();
+        TextWriter originalConsoleOut = Console.Out;
+        Console.SetOut(TextWriter.Synchronized(capturedConsole));
+        try
+        {
+            FakeWaveIn warmedWaveIn = new();
+            using MicrophoneRecorder warmedRecorder = new(() => warmedWaveIn, () => 1);
+            await warmedRecorder.WarmUpAsync();
+            await warmedRecorder.StartAsync(MicrophoneRecorder.DictationOpenKind); // Already open: no second open line.
+            warmedWaveIn.Feed([0.1f]);
+            warmedWaveIn.Feed([0.2f]);
+            await warmedRecorder.StopAsync();
+
+            FakeWaveIn coldWaveIn = new();
+            using MicrophoneRecorder coldRecorder = new(() => coldWaveIn, () => 1);
+            await coldRecorder.StartAsync();
+            coldWaveIn.Feed([0.1f]);
+            await coldRecorder.StopAsync();
+        }
+        finally
+        {
+            Console.SetOut(originalConsoleOut);
+        }
+
+        string[] microphoneLines = capturedConsole.ToString().Split(Environment.NewLine).Where(line => line.StartsWith("Microphone ")).ToArray();
+        Assert.Collection(microphoneLines,
+            line => Assert.Matches(@"^Microphone opened in \d+ ms kind=warmup$", line),
+            line => Assert.Matches(@"^Microphone first buffer \d+ ms after StartAsync kind=dictation$", line),
+            line => Assert.Matches(@"^Microphone opened in \d+ ms kind=ptt$", line),
+            line => Assert.Matches(@"^Microphone first buffer \d+ ms after StartAsync kind=ptt$", line));
     }
 }

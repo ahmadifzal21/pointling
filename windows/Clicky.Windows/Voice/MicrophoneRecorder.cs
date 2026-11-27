@@ -32,7 +32,12 @@ internal sealed class MicrophoneRecorder : IDisposable
         public float[]? UnsentPreRoll = preRollSamples.Count > 0 ? preRollSamples.ToArray() : null;
         public TaskCompletionSource? NextBuffer;
         public double AudioPowerLevel;
+        public string OpenKind = PushToTalkOpenKind;
+        public Stopwatch? SinceStartAsync; // Until the first buffer is logged.
     }
+
+    /// <summary>What a recording or open was for, in the log lines: launch or instant-listening warm-up, push-to-talk, dictation.</summary>
+    internal const string WarmUpOpenKind = "warmup", PushToTalkOpenKind = "ptt", DictationOpenKind = "dictation";
 
     private readonly object stateLock = new();
     private readonly Func<IWaveIn> createWaveIn;
@@ -92,20 +97,27 @@ internal sealed class MicrophoneRecorder : IDisposable
     /// Starts recording. Returns at once when the device is already open; otherwise the device opens on a worker thread.
     /// Throws <see cref="MicrophoneUnavailableException"/> with a fix-it message.
     /// </summary>
-    public Task StartAsync()
+    public Task StartAsync() => StartAsync(PushToTalkOpenKind);
+
+    /// <param name="openKind"><see cref="PushToTalkOpenKind"/> or <see cref="DictationOpenKind"/>, for the log.</param>
+    public Task StartAsync(string openKind)
     {
         if (currentStart is not null) return currentStart;
         lock (stateLock) pendingClose?.Cancel(); // Under the lock, so a close that is due either sees this or already let go.
-        currentStart = StartRecordingAsync(); // A failed start stays here until StopAsync, like a recording.
+        currentStart = StartRecordingAsync(openKind, Stopwatch.StartNew()); // A failed start stays here until StopAsync, like a recording.
         return currentStart;
     }
 
-    private async Task<OpenMicrophone> StartRecordingAsync()
+    private async Task<OpenMicrophone> StartRecordingAsync(string openKind, Stopwatch sinceStartAsync)
     {
-        OpenMicrophone microphone = await GetOrOpenMicrophoneAsync();
+        OpenMicrophone microphone = await GetOrOpenMicrophoneAsync(openKind);
         lock (stateLock)
         {
-            Recording recording = new(microphone.PreRollBuffers.SelectMany(buffer => buffer).ToList());
+            Recording recording = new(microphone.PreRollBuffers.SelectMany(buffer => buffer).ToList())
+            {
+                OpenKind = openKind,
+                SinceStartAsync = sinceStartAsync
+            };
             microphone.PreRollBuffers.Clear();
             microphone.Recording = recording;
             activeRecording = recording;
@@ -160,7 +172,7 @@ internal sealed class MicrophoneRecorder : IDisposable
         return recordedSamples;
     }
 
-    private Task<OpenMicrophone> GetOrOpenMicrophoneAsync()
+    private Task<OpenMicrophone> GetOrOpenMicrophoneAsync(string openKind)
     {
         lock (stateLock)
         {
@@ -173,14 +185,14 @@ internal sealed class MicrophoneRecorder : IDisposable
 
             if (openMicrophoneTask is null || openMicrophoneTask.IsFaulted || openMicrophoneTask.IsCanceled)
             {
-                openMicrophoneTask = Task.Run(OpenMicrophoneDevice);
+                openMicrophoneTask = Task.Run(() => OpenMicrophoneDevice(openKind));
             }
 
             return openMicrophoneTask;
         }
     }
 
-    private OpenMicrophone OpenMicrophoneDevice()
+    private OpenMicrophone OpenMicrophoneDevice(string openKind)
     {
         int inputDeviceCount = getInputDeviceCount();
         if (inputDeviceCount == 0)
@@ -210,7 +222,7 @@ internal sealed class MicrophoneRecorder : IDisposable
                 mmException);
         }
 
-        Console.WriteLine($"Microphone opened in {openStopwatch.ElapsedMilliseconds} ms");
+        Console.WriteLine($"Microphone opened in {openStopwatch.ElapsedMilliseconds} ms kind={openKind}");
         return microphone;
     }
 
@@ -242,6 +254,12 @@ internal sealed class MicrophoneRecorder : IDisposable
             }
 
             recording.Samples.AddRange(bufferSamples);
+            if (recording.SinceStartAsync is { } sinceStartAsync)
+            {
+                // With the open line, this shows how much of the start of a press a cold device lost.
+                Console.WriteLine($"Microphone first buffer {sinceStartAsync.ElapsedMilliseconds} ms after StartAsync kind={recording.OpenKind}");
+                recording.SinceStartAsync = null;
+            }
             recording.NextBuffer?.TrySetResult();
             if (recording != activeRecording) return; // An older recording's last buffers, after a newer press.
             (unsentPreRoll, recording.UnsentPreRoll) = (recording.UnsentPreRoll, null);
@@ -318,7 +336,7 @@ internal sealed class MicrophoneRecorder : IDisposable
         OpenMicrophone microphone;
         try
         {
-            microphone = await GetOrOpenMicrophoneAsync();
+            microphone = await GetOrOpenMicrophoneAsync(WarmUpOpenKind);
         }
         catch (MicrophoneUnavailableException microphoneUnavailableException)
         {
@@ -334,7 +352,7 @@ internal sealed class MicrophoneRecorder : IDisposable
     {
         try
         {
-            await GetOrOpenMicrophoneAsync();
+            await GetOrOpenMicrophoneAsync(WarmUpOpenKind);
         }
         catch (MicrophoneUnavailableException microphoneUnavailableException)
         {

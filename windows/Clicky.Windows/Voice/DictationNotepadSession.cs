@@ -116,7 +116,7 @@ internal sealed class DictationNotepadSession
         maximumDurationTimer.Start();
         try
         {
-            await microphoneRecorder.StartAsync();
+            await microphoneRecorder.StartAsync(MicrophoneRecorder.DictationOpenKind);
         }
         catch (MicrophoneUnavailableException microphoneUnavailableException)
         {
