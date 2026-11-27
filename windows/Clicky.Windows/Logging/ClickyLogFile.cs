@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -11,13 +12,14 @@ namespace Clicky.Windows.Logging;
 
 /// <summary>
 /// Copies the console log (and Trace warnings) into <c>%LOCALAPPDATA%\Clicky\logs\clicky-yyyyMMdd.log</c>, so a user can send a
-/// log from a published exe that has no console. Keeps the newest <see cref="KeptLogFileCount"/> files. When
+/// log from a published exe that has no console. A new file starts at midnight, and files dated more than
+/// <see cref="KeptLogDays"/> days back are deleted (at start-up and at each new day). When
 /// <c>clicky.config.json</c> sits beside the exe (the verify harness, or a portable copy) the log goes to <c>logs\</c> beside
 /// it instead, so test runs don't mix with real use in the shared folder or its retention.
 /// </summary>
 internal static class ClickyLogFile
 {
-    internal const int KeptLogFileCount = 7;
+    internal const int KeptLogDays = 7;
 
     /// <summary>Settable so tests log into a temporary folder instead of the user's.</summary>
     public static string LogsFolderPath { get; internal set; } =
@@ -30,34 +32,38 @@ internal static class ClickyLogFile
             : Path.Combine(localApplicationDataDirectoryPath, "Clicky", "logs");
 
     /// <summary>
-    /// Tees Console.Out and Trace into today's file. Logging must never stop Clicky starting, so failures are only reported
-    /// on the console. shortcut: the file is picked at startup, so a session running past midnight keeps writing to the
-    /// day it started; roll over per line if that ever matters.
+    /// Tees Console.Out and Trace into today's file, moving to the next day's file at midnight. Logging must never stop Clicky
+    /// starting, so failures are only reported on the console.
     /// </summary>
     public static void Start()
     {
         try
         {
             Directory.CreateDirectory(LogsFolderPath);
-            string logFilePath = Path.Combine(LogsFolderPath, $"clicky-{DateTime.Now:yyyyMMdd}.log");
-            FileStream logFileStream = new(logFilePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-            StreamWriter logFileWriter = new(logFileStream, new UTF8Encoding(false)) { AutoFlush = true };
-            TextWriter teeWriter = TextWriter.Synchronized(new TimestampedTeeWriter(Console.Out, logFileWriter));
+            TextWriter teeWriter = TextWriter.Synchronized(new TimestampedTeeWriter(Console.Out, OpenDayLogFile(DateTime.Now),
+                openDayFile: OpenDayLogFile));
             Console.SetOut(teeWriter);
             Trace.Listeners.Add(new TextWriterTraceListener(teeWriter));
             Trace.AutoFlush = true;
-
-            foreach (string oldLogFilePath in GetLogFilesToDelete(Directory.GetFiles(LogsFolderPath, "clicky-*.log")))
-            {
-                try { File.Delete(oldLogFilePath); }
-                catch (IOException) { } // Open in another Clicky or an editor; try again next start.
-                catch (UnauthorizedAccessException) { }
-            }
         }
         catch (Exception exception)
         {
             Console.WriteLine($"Clicky couldn't open its log file in {LogsFolderPath}: {exception.Message}");
         }
+    }
+
+    /// <summary>Opens (appending) the file for <paramref name="day"/>, then deletes the files too old to keep.</summary>
+    private static StreamWriter OpenDayLogFile(DateTime day)
+    {
+        string logFilePath = Path.Combine(LogsFolderPath, $"clicky-{day:yyyyMMdd}.log");
+        FileStream logFileStream = new(logFilePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        foreach (string oldLogFilePath in GetLogFilesToDelete(Directory.GetFiles(LogsFolderPath, "clicky-*.log"), day, logFilePath))
+        {
+            try { File.Delete(oldLogFilePath); }
+            catch (IOException) { } // Open in another Clicky or an editor; try again at the next start or day.
+            catch (UnauthorizedAccessException) { }
+        }
+        return new StreamWriter(logFileStream, new UTF8Encoding(false)) { AutoFlush = true };
     }
 
     /// <summary>
@@ -95,14 +101,26 @@ internal static class ClickyLogFile
         }
     }
 
-    /// <summary>Everything but the newest <see cref="KeptLogFileCount"/>; yyyyMMdd names sort by date.</summary>
-    internal static IEnumerable<string> GetLogFilesToDelete(IEnumerable<string> logFilePaths) =>
-        logFilePaths.OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase).Skip(KeptLogFileCount);
+    /// <summary>
+    /// The files whose clicky-yyyyMMdd.log name is more than <see cref="KeptLogDays"/> days before <paramref name="today"/>,
+    /// however few there are. Never the open file, and never a file whose name holds no date.
+    /// </summary>
+    internal static IEnumerable<string> GetLogFilesToDelete(IEnumerable<string> logFilePaths, DateTime today, string openLogFilePath) =>
+        logFilePaths.Where(logFilePath => !string.Equals(logFilePath, openLogFilePath, StringComparison.OrdinalIgnoreCase)
+            && DateTime.TryParseExact(Path.GetFileName(logFilePath), "'clicky-'yyyyMMdd'.log'", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out DateTime logFileDay)
+            && logFileDay < today.Date.AddDays(-KeptLogDays));
 
-    /// <summary>Writes to the console unchanged and to the file with a time at the start of each line.</summary>
-    internal sealed class TimestampedTeeWriter(TextWriter consoleWriter, TextWriter fileWriter, Func<DateTime>? getNow = null) : TextWriter
+    /// <summary>
+    /// Writes to the console unchanged and to the file with a time at the start of each line. A line that starts on a new day
+    /// goes to that day's file from <paramref name="openDayFile"/>; if it can't be opened, the old file carries on.
+    /// </summary>
+    internal sealed class TimestampedTeeWriter(TextWriter consoleWriter, TextWriter fileWriter, Func<DateTime>? getNow = null,
+        Func<DateTime, TextWriter>? openDayFile = null) : TextWriter
     {
         private readonly Func<DateTime> getNow = getNow ?? (() => DateTime.Now);
+        private TextWriter fileWriter = fileWriter;
+        private DateTime fileDay = (getNow ?? (() => DateTime.Now))().Date;
         private bool isAtLineStart = true;
 
         public override Encoding Encoding => consoleWriter.Encoding;
@@ -110,9 +128,29 @@ internal static class ClickyLogFile
         public override void Write(char value)
         {
             consoleWriter.Write(value);
-            if (isAtLineStart && value != '\r' && value != '\n') fileWriter.Write($"{getNow():HH:mm:ss.fff} ");
+            if (isAtLineStart && value != '\r' && value != '\n')
+            {
+                DateTime now = getNow();
+                if (now.Date != fileDay && openDayFile is not null) MoveToDayFile(now);
+                fileWriter.Write($"{now:HH:mm:ss.fff} ");
+            }
             fileWriter.Write(value);
             isAtLineStart = value == '\n';
+        }
+
+        private void MoveToDayFile(DateTime now)
+        {
+            fileDay = now.Date; // Set first: a day whose file can't be opened is not retried on every line.
+            try
+            {
+                TextWriter dayFileWriter = openDayFile!(now);
+                fileWriter.Dispose();
+                fileWriter = dayFileWriter;
+            }
+            catch (Exception exception)
+            {
+                consoleWriter.WriteLine($"Clicky couldn't start the log file for {now:yyyy-MM-dd}; still writing to the last one: {exception.Message}");
+            }
         }
 
         public override void Write(string? value)
