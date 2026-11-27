@@ -73,7 +73,8 @@ internal static class BrowserPageReader
         if (text.Length > maximum) text = text[..maximum] + "…";
         if (address.Length == 0 && text.Length == 0) return null;
         string title = windowTitle.Length > 120 ? windowTitle[..120] + "…" : windowTitle;
-        return $"[page] {address} \"{title}\" — {text}";
+        // The address and title come from the page too, so they go inside the fence with its text.
+        return $"[page] {CompanionTurnContext.Fence($"{address} \"{title}\" — {text}", CompanionTurnContext.PageDataStart, CompanionTurnContext.PageDataEnd)}";
     }
 
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
