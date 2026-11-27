@@ -30,11 +30,17 @@ public partial class App : Application
     private TrayContextMenu? trayContextMenu;
     private TrayIconManager? trayIconManager;
     private ClickyAppParts? clickyAppParts;
+    private bool isExiting; // Set when OnExit starts; the dispatcher's HasShutdownStarted only turns true after OnExit.
 
     [ExcludeFromCodeCoverage(Justification = "Composition root: needs the real WPF Application, its resources, the tray icon, " +
         "global keyboard and mouse hooks, the microphone and the voice models. The logic it wires up lives in ClickyAppParts.")]
     protected override void OnStartup(StartupEventArgs startupEventArgs)
     {
+        // First, so even a start-up or Quit-time crash leaves a log line (26 Nov: an out-of-memory during Quit left none).
+        DispatcherUnhandledException += [ExcludeFromCodeCoverage] (_, eventArgs) => eventArgs.Handled =
+            UnhandledExceptionHandlers.HandleDispatcherException(eventArgs.Exception, isExiting || Dispatcher.HasShutdownStarted, Shutdown);
+        AppDomain.CurrentDomain.UnhandledException += UnhandledExceptionHandlers.LogDomainException;
+        TaskScheduler.UnobservedTaskException += UnhandledExceptionHandlers.LogUnobservedTaskException;
         base.OnStartup(startupEventArgs);
 
         singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool isFirstRunningInstance);
@@ -202,6 +208,7 @@ public partial class App : Application
         "Everything else it stops is ClickyAppParts.Shutdown, which is tested.")]
     protected override void OnExit(ExitEventArgs exitEventArgs)
     {
+        isExiting = true;
         clickyAppParts?.AppExitCancellation.Cancel();
         // Tray icon first: Dispose hides it, so no ghost icon is left behind.
         trayIconManager?.Dispose();
