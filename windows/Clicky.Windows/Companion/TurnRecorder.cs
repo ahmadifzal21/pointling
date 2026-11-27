@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using Clicky.Windows.AI;
@@ -9,7 +10,9 @@ namespace Clicky.Windows.Companion;
 /// <summary>
 /// debug.saveTurns (E11 T11.28): each turn as the model saw it — the screenshots actually sent (highlight painted in), the
 /// context, the prompt, the raw reply and the timing line — in %LOCALAPPDATA%\Clicky\turns\&lt;time&gt;-&lt;turn&gt;\. A turn worth
-/// keeping becomes a bench case by adding an expect.json beside it. Off by default: screenshots are private.
+/// keeping becomes a bench case by adding an expect.json (pointing bench) or route-label.txt (routing bench) beside it. Off by
+/// default: screenshots are private. Other turns are deleted after <see cref="SavedTurnLifetime"/>, and beyond the newest
+/// <see cref="MaximumSavedTurns"/>.
 /// </summary>
 internal static class TurnRecorder
 {
@@ -39,10 +42,59 @@ internal static class TurnRecorder
             File.WriteAllText(Path.Combine(folder, "reply.txt"), $"{backend}\n\n{replyText}");
             File.WriteAllText(Path.Combine(folder, "timing.txt"), timingLine);
             Trace.WriteLine($"Turn saved to {folder}.");
+            Prune(turnsFolder, DateTime.Now);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             Trace.TraceWarning($"Couldn't save the turn: {exception.Message}");
         }
     }
+
+    public const int MaximumSavedTurns = 200;
+    public static readonly TimeSpan SavedTurnLifetime = TimeSpan.FromDays(14);
+
+    /// <summary>Files that make a saved turn a bench case: the owner labelled it, so it is never deleted.</summary>
+    private static readonly string[] BenchCaseFileNames = ["expect.json", "route-label.txt"];
+
+    [ExcludeFromCodeCoverage(Justification = "Deletes from the user's real %LOCALAPPDATA%\\Clicky\\turns; tests prune through the overload below.")]
+    public static void Prune() => Prune(TurnsFolder, DateTime.Now);
+
+    /// <summary>
+    /// Deletes saved turns older than <see cref="SavedTurnLifetime"/>, then the oldest beyond <see cref="MaximumSavedTurns"/>.
+    /// Bench cases, and folders whose name isn't a saved turn's, are left alone. Runs at start-up and after each save.
+    /// </summary>
+    internal static void Prune(string turnsFolder, DateTime now)
+    {
+        if (!Directory.Exists(turnsFolder)) return;
+        List<(string Folder, DateTime SavedAt)> unlabelledTurns = [];
+        foreach (string folder in Directory.EnumerateDirectories(turnsFolder))
+        {
+            if (SavedAt(Path.GetFileName(folder)) is not { } savedAt) continue;
+            if (BenchCaseFileNames.Any(fileName => File.Exists(Path.Combine(folder, fileName)))) continue;
+            unlabelledTurns.Add((folder, savedAt));
+        }
+        string[] foldersToDelete = unlabelledTurns.OrderByDescending(turn => turn.SavedAt)
+            .Where((turn, newestFirstIndex) => newestFirstIndex >= MaximumSavedTurns || now - turn.SavedAt > SavedTurnLifetime)
+            .Select(turn => turn.Folder).ToArray();
+        int deletedCount = 0;
+        foreach (string folder in foldersToDelete)
+        {
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+                deletedCount++;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning($"Couldn't delete the saved turn {Path.GetFileName(folder)}: {exception.Message}");
+            }
+        }
+        if (deletedCount > 0) Trace.WriteLine($"Saved turns: deleted {deletedCount} older than {SavedTurnLifetime.TotalDays:0} days or beyond the newest {MaximumSavedTurns}.");
+    }
+
+    /// <summary>When a turn folder named &lt;yyyyMMdd-HHmmss&gt;-&lt;turn&gt; was saved; null for any other name.</summary>
+    internal static DateTime? SavedAt(string folderName) =>
+        folderName.Length > 16 && folderName[15] == '-'
+            && DateTime.TryParseExact(folderName[..15], "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime savedAt)
+            ? savedAt : null;
 }
