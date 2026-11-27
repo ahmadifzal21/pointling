@@ -110,6 +110,32 @@ public sealed class InputKeyboardHookCoverageTests
     }
 
     [Fact]
+    public void TheHookReadsEachKeysTime_SoAltGrTypingIsNotThePushToTalkShortcut()
+    {
+        const uint VK_RMENU = 0xA5;
+        FakeKeyboardHookNativeMethods nativeMethods = new();
+        using GlobalPushToTalkKeyboardHook keyboardHook = new(PushToTalkShortcut.Default, NoReinstall, nativeMethods);
+        ConcurrentQueue<LowLevelKeyboardEvent> observedKeys = new();
+        ConcurrentQueue<PushToTalkShortcutTransition> transitions = new();
+        keyboardHook.KeyboardEventObserved += observedKeys.Enqueue;
+        keyboardHook.ShortcutTransitioned += transitions.Enqueue;
+        Assert.True(keyboardHook.Start());
+
+        // AltGr: Windows sends Left Ctrl and Right Alt with one time.
+        nativeMethods.SendKey(VK_LCONTROL, WM_KEYDOWN, timeMilliseconds: 5000);
+        nativeMethods.SendKey(VK_RMENU, WM_SYSKEYDOWN, timeMilliseconds: 5000);
+        nativeMethods.SendKey(VK_RMENU, WM_KEYUP, timeMilliseconds: 5100);
+        nativeMethods.SendKey(VK_LCONTROL, WM_KEYUP, timeMilliseconds: 5100);
+        Assert.Empty(transitions);
+
+        // A real Ctrl, then Right Alt a moment later: the shortcut.
+        nativeMethods.SendKey(VK_LCONTROL, WM_KEYDOWN, timeMilliseconds: 6000);
+        nativeMethods.SendKey(VK_RMENU, WM_SYSKEYDOWN, timeMilliseconds: 6150);
+        Assert.Equal([PushToTalkShortcutTransition.Pressed], transitions.ToArray());
+        Assert.Equal(new LowLevelKeyboardEvent(VK_RMENU, true, 6150), observedKeys.Last());
+    }
+
+    [Fact]
     public void AKeyHookCallThatThrows_IsTraced_AndTheKeyIsStillPassedOn()
     {
         FakeKeyboardHookNativeMethods nativeMethods = new();
@@ -406,12 +432,14 @@ file sealed class FakeKeyboardHookNativeMethods : GlobalPushToTalkKeyboardHook.I
     public IntPtr SendKeyWithoutData(int keyboardMessage) => keyboardCallback!(0, keyboardMessage, IntPtr.Zero);
 
     /// <summary>Calls the keyboard hook callback the way Windows would, with a KBDLLHOOKSTRUCT holding the key.</summary>
-    public IntPtr SendKey(uint virtualKeyCode, int keyboardMessage, int hookCode = 0)
+    public IntPtr SendKey(uint virtualKeyCode, int keyboardMessage, int hookCode = 0, uint timeMilliseconds = 0)
     {
         IntPtr hookStruct = Marshal.AllocHGlobal(24);
         try
         {
+            for (int offset = 0; offset < 24; offset += 4) Marshal.WriteInt32(hookStruct, offset, 0);
             Marshal.WriteInt32(hookStruct, (int)virtualKeyCode);
+            Marshal.WriteInt32(hookStruct, 12, (int)timeMilliseconds);
             return keyboardCallback!(hookCode, keyboardMessage, hookStruct);
         }
         finally { Marshal.FreeHGlobal(hookStruct); }

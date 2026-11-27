@@ -6,7 +6,8 @@ namespace Clicky.Windows.Input;
 /// <summary>One key going down or up anywhere in the session, as seen by the low-level hook.</summary>
 /// <param name="VirtualKeyCode">Left/right-specific virtual key (e.g. VK_LCONTROL 0xA2, VK_RMENU 0xA5).</param>
 /// <param name="IsKeyDown">True for WM_KEYDOWN / WM_SYSKEYDOWN (auto-repeat included), false for key-up.</param>
-public readonly record struct LowLevelKeyboardEvent(uint VirtualKeyCode, bool IsKeyDown);
+/// <param name="TimeMilliseconds">KBDLLHOOKSTRUCT.time: Windows gives AltGr's two key-downs the same one.</param>
+public readonly record struct LowLevelKeyboardEvent(uint VirtualKeyCode, bool IsKeyDown, uint TimeMilliseconds = 0);
 
 /// <summary>
 /// System-wide keyboard watcher, the Windows counterpart of the Mac's listen-only
@@ -302,7 +303,8 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
                 if (isKeyDown || isKeyUp)
                 {
                     uint virtualKeyCode = (uint)Marshal.ReadInt32(keyboardHookStructPointer); // KBDLLHOOKSTRUCT.vkCode is first
-                    LowLevelKeyboardEvent keyboardEvent = new(virtualKeyCode, isKeyDown);
+                    uint eventTime = (uint)Marshal.ReadInt32(keyboardHookStructPointer, 12); // then scanCode, flags, time
+                    LowLevelKeyboardEvent keyboardEvent = new(virtualKeyCode, isKeyDown, eventTime);
                     try
                     {
                         KeyboardEventObserved?.Invoke(keyboardEvent);

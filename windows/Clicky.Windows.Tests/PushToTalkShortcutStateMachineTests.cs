@@ -36,6 +36,58 @@ public sealed class PushToTalkShortcutStateMachineTests
         Assert.False(stateMachine.IsShortcutPressed);
     }
 
+    private static PushToTalkShortcutTransition Down(PushToTalkShortcutStateMachine stateMachine, uint virtualKeyCode, uint timeMilliseconds)
+        => stateMachine.HandleKeyboardEvent(new LowLevelKeyboardEvent(virtualKeyCode, true, timeMilliseconds));
+
+    [Fact]
+    public void AltGr_LeftCtrlAndRightAltWithOneTime_NeverPresses_EvenWhileAutoRepeating()
+    {
+        PushToTalkShortcutStateMachine stateMachine = CreateStateMachine("ctrl+alt");
+
+        Assert.Equal(None, Down(stateMachine, LeftControl, 1000));
+        Assert.Equal(None, Down(stateMachine, RightAlt, 1000));
+        Assert.Equal(None, Down(stateMachine, LeftControl, 1500)); // Holding AltGr repeats the pair.
+        Assert.Equal(None, Down(stateMachine, RightAlt, 1500));
+        Assert.Equal(None, Up(stateMachine, RightAlt));
+        Assert.Equal(None, Up(stateMachine, LeftControl));
+        Assert.False(stateMachine.IsShortcutPressed);
+
+        Assert.Equal(None, Down(stateMachine, LeftControl, 2000)); // Then a real ctrl+alt still works.
+        Assert.Equal(Pressed, Down(stateMachine, LeftAlt, 2000));
+    }
+
+    [Theory]
+    [InlineData(LeftAlt)]
+    [InlineData(RightAlt)]
+    public void ARealCtrlThenAltAMomentLater_Presses(uint altKey)
+    {
+        PushToTalkShortcutStateMachine stateMachine = CreateStateMachine("ctrl+alt");
+
+        Assert.Equal(None, Down(stateMachine, LeftControl, 1000));
+        Assert.Equal(Pressed, Down(stateMachine, altKey, 1150));
+    }
+
+    [Fact]
+    public void AltGr_DropsTheLeftCtrlItAddedFromAShortcutWithAKey()
+    {
+        PushToTalkShortcutStateMachine stateMachine = CreateStateMachine("ctrl+alt+space");
+        Down(stateMachine, LeftAlt, 900); // A real left Alt is held.
+
+        Assert.Equal(None, Down(stateMachine, LeftControl, 1000));
+        Assert.Equal(None, Down(stateMachine, RightAlt, 1000)); // AltGr: its Left Ctrl doesn't count.
+        Assert.Equal(None, Down(stateMachine, Space, 1100));
+    }
+
+    [Fact]
+    public void AltGr_ReleasesAModifierOnlyShortcutItsLeftCtrlCompleted()
+    {
+        PushToTalkShortcutStateMachine stateMachine = CreateStateMachine("ctrl+alt");
+        Down(stateMachine, LeftAlt, 900); // A real left Alt is held, so AltGr's Left Ctrl completes the shortcut for a moment.
+
+        Assert.Equal(Pressed, Down(stateMachine, LeftControl, 1000));
+        Assert.Equal(Released, Down(stateMachine, RightAlt, 1000));
+    }
+
     [Fact]
     public void ModifierOnly_StaysPressedWhileTheOtherSideOfAModifierIsStillHeld()
     {
