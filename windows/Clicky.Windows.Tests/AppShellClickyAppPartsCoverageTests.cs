@@ -8,6 +8,7 @@ using Clicky.Windows.Companion;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
 using Clicky.Windows.Input;
+using Clicky.Windows.Logging;
 using Clicky.Windows.Overlay;
 using Clicky.Windows.ScreenCapture;
 using Clicky.Windows.Voice;
@@ -249,12 +250,12 @@ public sealed class AppShellClickyAppPartsCoverageTests
     public void DictationSettings_SetTheShortcutModelAndCorrector_ReplacingTheCorrectorOnlyWhenItsModelChanges() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();
-        bool originalLogText = DictationPolish.LogText;
+        bool originalLogText = ClickyLogFile.LogText;
         try
         {
             // Nothing built yet, an unknown speech model and a modifier-only shortcut: logged, never thrown.
             rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt", speechModel: "whisper", logText: true));
-            Assert.True(DictationPolish.LogText);
+            Assert.True(ClickyLogFile.LogText);
             Assert.Null(rig.Parts.PrepareDictationCorrector());
 
             using GlobalPushToTalkKeyboardHook keyboardHook = new(PushToTalkShortcut.Default);
@@ -297,7 +298,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
         }
         finally
         {
-            DictationPolish.LogText = originalLogText;
+            ClickyLogFile.LogText = originalLogText;
         }
     });
 
@@ -305,10 +306,8 @@ public sealed class AppShellClickyAppPartsCoverageTests
         bool logText = false) =>
         new()
         {
-            Dictation = new DictationSettings
-            {
-                Shortcut = shortcut, SpeechModel = speechModel, Polish = polish, PolishModel = polishModel, LogText = logText
-            }
+            LogText = logText,
+            Dictation = new DictationSettings { Shortcut = shortcut, SpeechModel = speechModel, Polish = polish, PolishModel = polishModel }
         };
 
     [Fact]

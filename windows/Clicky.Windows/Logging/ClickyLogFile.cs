@@ -21,6 +21,9 @@ internal static class ClickyLogFile
 {
     internal const int KeptLogDays = 7;
 
+    /// <summary>The config's top-level <c>logText</c>: whether conversation text may go to the log (set from the config).</summary>
+    public static bool LogText { get; set; }
+
     /// <summary>Settable so tests log into a temporary folder instead of the user's.</summary>
     public static string LogsFolderPath { get; internal set; } =
         ResolveLogsFolderPath(AppContext.BaseDirectory, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));

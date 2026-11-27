@@ -5,6 +5,7 @@ using Clicky.Windows.AI;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
 using Clicky.Windows.Input;
+using Clicky.Windows.Logging;
 using Clicky.Windows.Overlay;
 using Clicky.Windows.ScreenCapture;
 using Clicky.Windows.Voice;
@@ -586,7 +587,8 @@ internal sealed class TypedScreenQuestionRunner(
             TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.ReplyReady, routedResponse.ResponseText);
             Trace.WriteLine($"Question answered by {routedResponse.AnsweringBackendKind}.");
             // The raw reply, marks included: the only way to see what the model actually wrote when a turn misbehaves.
-            Trace.WriteLine($"Reply text ({routedResponse.AnsweringBackendKind}): {routedResponse.ResponseText.ReplaceLineEndings(" | ")}");
+            if (ClickyLogFile.LogText)
+                Trace.WriteLine($"Reply text ({routedResponse.AnsweringBackendKind}): {routedResponse.ResponseText.ReplaceLineEndings(" | ")}");
 
             replyPlayback.Finish(routedResponse.ResponseText);
             string? replaceLine = replyPlayback.IsReplaceAsked ? await ReplaceTheSelectionAsync(editWaitingAtStart, trigger, userQuestion) : null;
@@ -766,7 +768,7 @@ internal sealed class TypedScreenQuestionRunner(
         }
         catch (Exception exception)
         {
-            if (exception is not OperationCanceledException) Trace.TraceWarning($"Couldn't speak \"{line}\": {exception.Message}");
+            if (exception is not OperationCanceledException) Trace.TraceWarning($"Couldn't speak {(ClickyLogFile.LogText ? $"\"{line}\"" : $"a {line.Length}-character line")}: {exception.Message}");
         }
     }
 

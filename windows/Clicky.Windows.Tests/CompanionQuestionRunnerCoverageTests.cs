@@ -9,6 +9,7 @@ using Clicky.Windows.Companion;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
 using Clicky.Windows.Input;
+using Clicky.Windows.Logging;
 using Clicky.Windows.Overlay;
 using Clicky.Windows.ScreenCapture;
 using Clicky.Windows.Voice;
@@ -363,17 +364,55 @@ public sealed class CompanionQuestionRunnerCoverageTests : IDisposable
     });
 
     [Fact]
-    public void TheErrorLine_FailingOrCancelled_StillEndsTheTurn() => StaTestThread.Run(() =>
+    public void TheErrorLine_FailingOrCancelled_StillEndsTheTurn_AndItsWordsAreLoggedOnlyWithLogTextOn() => StaTestThread.Run(() =>
     {
         using RunnerHarness harness = new((_, _, _) => throw new InvalidOperationException("backend down"));
+        using ThreadTraceCapture traceCapture = new();
+        bool logTextBefore = ClickyLogFile.LogText;
+        try
+        {
+            harness.Speaker!.SpeakFailure = new InvalidOperationException("no audio device");
+            ClickyLogFile.LogText = false;
+            Assert.Equal("Clicky couldn't answer: backend down", harness.Ask("where is it"));
+            ClickyLogFile.LogText = true;
+            Assert.Equal("Clicky couldn't answer: backend down", harness.Ask("where is it"));
+            harness.Speaker.SpeakFailure = new OperationCanceledException();
+            Assert.Equal("Clicky couldn't answer: backend down", harness.Ask("where is it"));
+        }
+        finally
+        {
+            ClickyLogFile.LogText = logTextBefore;
+        }
 
-        harness.Speaker!.SpeakFailure = new InvalidOperationException("no audio device");
-        Assert.Equal("Clicky couldn't answer: backend down", harness.Ask("where is it"));
-        harness.Speaker.SpeakFailure = new OperationCanceledException();
-        Assert.Equal("Clicky couldn't answer: backend down", harness.Ask("where is it"));
-
-        Assert.Equal(2, harness.Speaker.SpokenTexts.Count(text => text == TypedScreenQuestionRunner.SpokenErrorLine));
+        Assert.Equal(3, harness.Speaker.SpokenTexts.Count(text => text == TypedScreenQuestionRunner.SpokenErrorLine));
         Assert.Equal(CompanionVoiceState.Idle, harness.StateMachine.CurrentState);
+        Assert.Contains(traceCapture.Messages, message =>
+            message.Contains($"Couldn't speak a {TypedScreenQuestionRunner.SpokenErrorLine.Length}-character line: no audio device"));
+        Assert.Contains(traceCapture.Messages, message =>
+            message.Contains($"Couldn't speak \"{TypedScreenQuestionRunner.SpokenErrorLine}\": no audio device"));
+    });
+
+    [Fact]
+    public void TheReplyText_IsLoggedOnlyWithLogTextOn() => StaTestThread.Run(() =>
+    {
+        using RunnerHarness harness = RunnerHarness.Replying("The marmalade button is top left.");
+        using ThreadTraceCapture traceCapture = new();
+        bool logTextBefore = ClickyLogFile.LogText;
+        try
+        {
+            ClickyLogFile.LogText = false;
+            harness.Ask("where is it");
+            Assert.Contains(traceCapture.Messages, message => message.Contains("Question answered by"));
+            Assert.DoesNotContain(traceCapture.Messages, message => message.Contains("marmalade"));
+
+            ClickyLogFile.LogText = true;
+            harness.Ask("where is it");
+            Assert.Contains(traceCapture.Messages, message => message.Contains("Reply text (ClaudeCodeCli): The marmalade button is top left."));
+        }
+        finally
+        {
+            ClickyLogFile.LogText = logTextBefore;
+        }
     });
 
     [Fact]

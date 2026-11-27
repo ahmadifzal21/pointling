@@ -514,7 +514,7 @@ internal sealed class ClickyAppParts
     public void ApplyDictationSettings(ClickyConfiguration clickyConfiguration)
     {
         DictationSettings settings = clickyConfiguration.Dictation;
-        DictationPolish.LogText = settings.LogText;
+        ClickyLogFile.LogText = clickyConfiguration.LogText; // Top-level, applied with the dictation settings it used to sit in.
         bool isShortcutValid = PushToTalkShortcut.TryParse(settings.Shortcut, out PushToTalkShortcut dictationShortcut)
             && dictationShortcut.TriggerVirtualKeyCode is not null;
         if (!isShortcutValid && settings.Shortcut.Trim().Length > 0)

@@ -1,4 +1,5 @@
 using Clicky.Windows.Input;
+using Clicky.Windows.Logging;
 using Clicky.Windows.Voice;
 
 namespace Clicky.Windows.Tests;
@@ -281,8 +282,8 @@ public sealed class VoiceDictationNotepadCoverageTests
     [Fact]
     public void TheTenMinuteLimit_PutsTheNoteOnTheClipboardInstead_AndLogsTheTextWhenAsked() => StaTestThread.Run(() =>
     {
-        bool logTextBefore = DictationPolish.LogText;
-        DictationPolish.LogText = true;
+        bool logTextBefore = ClickyLogFile.LogText;
+        ClickyLogFile.LogText = true;
         try
         {
             FakeLiveTranscription live = Live("hello there");
@@ -305,7 +306,7 @@ public sealed class VoiceDictationNotepadCoverageTests
         }
         finally
         {
-            DictationPolish.LogText = logTextBefore;
+            ClickyLogFile.LogText = logTextBefore;
         }
     });
 

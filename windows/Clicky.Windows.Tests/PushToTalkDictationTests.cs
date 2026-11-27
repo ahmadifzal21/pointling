@@ -2,6 +2,7 @@ using System.Windows.Threading;
 using Clicky.Windows.Companion;
 using Clicky.Windows.Display;
 using Clicky.Windows.Input;
+using Clicky.Windows.Logging;
 using Clicky.Windows.Overlay;
 using Clicky.Windows.Voice;
 
@@ -80,6 +81,31 @@ public class PushToTalkDictationTests
         Assert.Equal(["Heard: \"what is this button\""], harness.VoiceNotes);
         Assert.Equal(spokenSamples.Length, transcribedSamples!.Length);
         Assert.True(harness.CreatedWaveIns.Single().IsDisposed);
+    });
+
+    [Fact]
+    public void TheTranscriptLine_HoldsTheWordsOnlyWithLogTextOn() => StaTestThread.Run(() =>
+    {
+        // With the answer step, as in the app: the "Heard" note then goes to the panel only.
+        using DictationHarness harness = new(_ => Task.FromResult("where is my violet umbrella"),
+            answerTranscriptAsync: (_, _, _) => Task.CompletedTask);
+        bool logTextBefore = ClickyLogFile.LogText;
+        try
+        {
+            using ConsoleCapture console = new();
+            ClickyLogFile.LogText = false;
+            harness.SpeakAndRelease(VoiceTestAudio.Tone(1, 0.3f));
+            Assert.Matches(@"Transcribed \d\.\d s of audio .*, ready \d+ ms after: 27 characters", console.Text);
+            Assert.DoesNotContain("violet umbrella", console.Text);
+
+            ClickyLogFile.LogText = true;
+            harness.SpeakAndRelease(VoiceTestAudio.Tone(1, 0.3f));
+            Assert.Contains("ms after: \"where is my violet umbrella\"", console.Text);
+        }
+        finally
+        {
+            ClickyLogFile.LogText = logTextBefore;
+        }
     });
 
     [Fact]
