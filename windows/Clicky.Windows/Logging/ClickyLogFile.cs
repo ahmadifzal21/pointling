@@ -1,12 +1,15 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using Clicky.Windows.Configuration;
 
 namespace Clicky.Windows.Logging;
 
 /// <summary>
 /// Copies the console log (and Trace warnings) into <c>%LOCALAPPDATA%\Clicky\logs\clicky-yyyyMMdd.log</c>, so a user can send a
-/// log from a published exe that has no console. Keeps the newest <see cref="KeptLogFileCount"/> files.
+/// log from a published exe that has no console. Keeps the newest <see cref="KeptLogFileCount"/> files. When
+/// <c>clicky.config.json</c> sits beside the exe (the verify harness, or a portable copy) the log goes to <c>logs\</c> beside
+/// it instead, so test runs don't mix with real use in the shared folder or its retention.
 /// </summary>
 internal static class ClickyLogFile
 {
@@ -14,7 +17,13 @@ internal static class ClickyLogFile
 
     /// <summary>Settable so tests log into a temporary folder instead of the user's.</summary>
     public static string LogsFolderPath { get; internal set; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Clicky", "logs");
+        ResolveLogsFolderPath(AppContext.BaseDirectory, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+    /// <summary>The same rule the config store uses: a config beside the exe wins.</summary>
+    internal static string ResolveLogsFolderPath(string executableDirectoryPath, string localApplicationDataDirectoryPath) =>
+        File.Exists(Path.Combine(executableDirectoryPath, ClickyConfigurationStore.ConfigurationFileName))
+            ? Path.Combine(executableDirectoryPath, "logs")
+            : Path.Combine(localApplicationDataDirectoryPath, "Clicky", "logs");
 
     /// <summary>
     /// Tees Console.Out and Trace into today's file. Logging must never stop Clicky starting, so failures are only reported

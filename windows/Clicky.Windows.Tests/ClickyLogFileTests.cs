@@ -1,4 +1,5 @@
 using System.IO;
+using Clicky.Windows.Configuration;
 using Clicky.Windows.Logging;
 
 namespace Clicky.Windows.Tests;
@@ -28,5 +29,27 @@ public class ClickyLogFileTests
         string newLine = Environment.NewLine;
         Assert.Equal($"first{newLine}second line{newLine}", console.ToString());
         Assert.Equal($"09:05:07.042 first{newLine}09:05:07.042 second line{newLine}", file.ToString());
+    }
+
+    [Fact]
+    public void ResolveLogsFolderPath_UsesTheExeFolderOnlyWhenAConfigSitsBesideTheExe()
+    {
+        string executableDirectoryPath = Path.Combine(Path.GetTempPath(), "clicky-log-folder-" + Guid.NewGuid().ToString("N"));
+        string localApplicationDataDirectoryPath = Path.Combine(executableDirectoryPath, "local-app-data");
+        Directory.CreateDirectory(executableDirectoryPath);
+        try
+        {
+            Assert.Equal(Path.Combine(localApplicationDataDirectoryPath, "Clicky", "logs"),
+                ClickyLogFile.ResolveLogsFolderPath(executableDirectoryPath, localApplicationDataDirectoryPath));
+
+            File.WriteAllText(Path.Combine(executableDirectoryPath, ClickyConfigurationStore.ConfigurationFileName), "{}");
+
+            Assert.Equal(Path.Combine(executableDirectoryPath, "logs"),
+                ClickyLogFile.ResolveLogsFolderPath(executableDirectoryPath, localApplicationDataDirectoryPath));
+        }
+        finally
+        {
+            Directory.Delete(executableDirectoryPath, recursive: true);
+        }
     }
 }
