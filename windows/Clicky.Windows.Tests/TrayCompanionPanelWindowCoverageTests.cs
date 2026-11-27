@@ -354,9 +354,11 @@ public sealed class TrayCompanionPanelWindowCoverageTests
         Assert.Equal(0, quitRequestCount);
 
         rig.Panel.TogglePanel(new System.Drawing.Point(100, 100));
+        using ConsoleCapture console = new();
         ClickButton(PanelButton(rig.Panel, "Quit Clicky"));
         Assert.False(rig.Panel.IsVisible);
         Assert.Equal(1, quitRequestCount);
+        Assert.Contains("shutdown: panel", console.Text);
     });
 
     [Fact]

@@ -1,10 +1,11 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Clicky.Windows.Logging;
 
 /// <summary>
-/// The whole PC's free memory and CPU load, for log lines that should explain their own speed (the Kokoro first-sound lines;
-/// a periodic memory line can reuse it). Two Win32 calls, a few microseconds each, instead of PerformanceCounter's slow first
+/// The whole PC's free memory and CPU load, for log lines that should explain their own speed (the Kokoro first-sound lines
+/// and the periodic memory line). Two Win32 calls, a few microseconds each, instead of PerformanceCounter's slow first
 /// read. Machine-wide on purpose: other programs' load is what slows Kokoro down.
 /// </summary>
 internal static class MachineLoad
@@ -28,11 +29,28 @@ internal static class MachineLoad
     }
 
     /// <summary>Physical memory free for use right now, in MB.</summary>
-    public static long ReadAvailableMegabytes()
+    public static long ReadAvailableMegabytes() => (long)(ReadMemoryStatus().AvailablePhysicalBytes / Megabyte);
+
+    /// <summary>
+    /// "memory: private=&lt;MB&gt; gcHeap=&lt;MB&gt; availMB=&lt;n&gt; commit=&lt;%&gt;": Clicky's own commit and managed heap, then the
+    /// PC's free memory and how much of its commit limit is used (26 Nov's crash came at 99.6%).
+    /// </summary>
+    public static string DescribeMemory()
+    {
+        MemoryStatusEx memoryStatus = ReadMemoryStatus();
+        using Process clickyProcess = Process.GetCurrentProcess();
+        double commitPercent = 100.0 * (1 - (double)memoryStatus.AvailablePageFileBytes / memoryStatus.TotalPageFileBytes);
+        return $"memory: private={clickyProcess.PrivateMemorySize64 / Megabyte} gcHeap={GC.GetGCMemoryInfo().HeapSizeBytes / Megabyte} " +
+            $"availMB={memoryStatus.AvailablePhysicalBytes / Megabyte} commit={commitPercent:F1}%";
+    }
+
+    private const int Megabyte = 1024 * 1024;
+
+    private static MemoryStatusEx ReadMemoryStatus()
     {
         MemoryStatusEx memoryStatus = new() { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
         GlobalMemoryStatusEx(ref memoryStatus);
-        return (long)(memoryStatus.AvailablePhysicalBytes / (1024 * 1024));
+        return memoryStatus;
     }
 
     /// <summary>"availMB=&lt;n&gt; cpu=&lt;%&gt;", the CPU load since <paramref name="windowStart"/>.</summary>

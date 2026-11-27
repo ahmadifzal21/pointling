@@ -275,9 +275,15 @@ public sealed class AppShellClickyAppPartsCoverageTests
             Assert.Same(firstCorrector, rig.Parts.PrepareDictationCorrector());
             Assert.Equal(2, firstCorrector.PrepareCount); // Asking for it retries a failed load.
 
-            firstCorrector.RaiseStatus("Correction model ready.");
-            StaTestThread.DrainDispatcher();
-            Assert.Equal(["Correction model ready."], rig.VoiceNotes);
+            using (ConsoleCapture console = new())
+            {
+                firstCorrector.RaiseStatus("Loading correction model...");
+                firstCorrector.RaiseStatus("Correction model ready.");
+                StaTestThread.DrainDispatcher();
+                Assert.Equal(["Loading correction model...", "Correction model ready."], rig.VoiceNotes);
+                Assert.Matches(@"Correction model ready \(quill-0\.8b\) \+\d+ ms from load start", console.Text);
+                Assert.DoesNotContain("Loading correction model", console.Text); // Only the ready line is logged.
+            }
 
             rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "gemma-3-4b"));
             Assert.True(firstCorrector.IsDisposed);

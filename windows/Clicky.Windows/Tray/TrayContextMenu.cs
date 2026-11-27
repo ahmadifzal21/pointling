@@ -69,7 +69,11 @@ internal sealed class TrayContextMenu : IDisposable
         // Debug: writes the screenshots the model would see, to check capture, ordering and overlay exclusion.
         ContextMenuStrip.Items.Add("Save debug screenshots", image: null, onClick: (_, _) => saveDebugScreenshotsRequested());
         ContextMenuStrip.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        ContextMenuStrip.Items.Add("Quit Clicky", image: null, onClick: (_, _) => quitRequested());
+        ContextMenuStrip.Items.Add("Quit Clicky", image: null, onClick: (_, _) =>
+        {
+            Console.WriteLine("shutdown: tray");
+            quitRequested();
+        });
 
         clickyConfigurationStore.ConfigurationChanged += RefreshCheckMarks;
         RefreshCheckMarks(clickyConfigurationStore.CurrentConfiguration);

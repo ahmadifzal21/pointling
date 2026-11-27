@@ -259,6 +259,7 @@ public partial class CompanionPanelWindow : Window
     private void HandleQuitButtonClick(object sender, RoutedEventArgs routedEventArgs)
     {
         HidePanel();
+        Console.WriteLine("shutdown: panel");
         QuitRequested?.Invoke();
     }
 
