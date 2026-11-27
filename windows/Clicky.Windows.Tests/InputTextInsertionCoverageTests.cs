@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Interop;
 using Clicky.Windows.Input;
@@ -13,6 +14,17 @@ public sealed class InputTextInsertionCoverageTests
 {
     private static readonly IntPtr TargetWindow = 4242;
     private const ushort VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_INSERT = 0x2D, VK_RWIN = 0x5C;
+    private const uint CF_DIB = 8;
+
+    private static ClipboardFormatData Text(string text) => FakeTextInsertionPlatform.Text(text);
+
+    private static void AssertMarkedOutOfHistory(IEnumerable<ClipboardFormatData> formats)
+    {
+        Dictionary<uint, byte[]> byFormat = formats.ToDictionary(format => format.Format, format => format.Bytes);
+        Assert.Equal(new byte[4], byFormat[(uint)DataFormats.GetDataFormat("ExcludeClipboardContentFromMonitorProcessing").Id]);
+        Assert.Equal(BitConverter.GetBytes(0), byFormat[(uint)DataFormats.GetDataFormat("CanIncludeInClipboardHistory").Id]);
+        Assert.Equal(BitConverter.GetBytes(0), byFormat[(uint)DataFormats.GetDataFormat("CanUploadToCloudClipboard").Id]);
+    }
 
     [Fact]
     public async Task WhenFocusMoved_TheTextIsOnlyCopied_PrivatelyAndWithoutKeys()
@@ -21,9 +33,22 @@ public sealed class InputTextInsertionCoverageTests
 
         Assert.Equal(TextInsertionResult.FocusMoved, await TextInsertion.InsertAsync(platform, TargetWindow, "hello"));
 
-        Assert.Equal("hello", platform.ClipboardContent);
+        Assert.Equal("hello", platform.ClipboardText);
         Assert.Empty(platform.SentKeys);
         Assert.False(platform.TrustWasChecked); // Focus is checked first.
+        Assert.Equal("Text insertion: FocusMoved, copied only, restore not needed.", Assert.Single(platform.LogLines));
+    }
+
+    [Fact]
+    public async Task WhenFocusMovesDuringTheModifierWait_TheTextIsOnlyCopied()
+    {
+        FakeTextInsertionPlatform platform = new() { ModifierHeldPolls = 1 };
+        platform.OnDelay = _ => platform.Foreground = 9999;
+
+        Assert.Equal(TextInsertionResult.FocusMoved, await TextInsertion.InsertAsync(platform, TargetWindow, "hello"));
+
+        Assert.Equal("hello", platform.ClipboardText);
+        Assert.Empty(platform.SentKeys);
     }
 
     [Fact]
@@ -33,22 +58,52 @@ public sealed class InputTextInsertionCoverageTests
 
         Assert.Equal(TextInsertionResult.WindowIsElevated, await TextInsertion.InsertAsync(platform, TargetWindow, "hello"));
 
-        Assert.Null(platform.ClipboardContent);
+        Assert.Empty(platform.Clipboard);
         Assert.Empty(platform.SentKeys);
     }
 
     [Fact]
-    public async Task APaste_WaitsForTheShortcutToBeLetGo_PastesWithCtrlV_ThenPutsTheOldClipboardBack()
+    public async Task APaste_WaitsForTheShortcutToBeLetGo_PastesWithCtrlV_ThenPutsTheOldClipboardBack_OutOfHistory()
     {
-        FakeTextInsertionPlatform platform = new() { ClipboardContent = "old text", ModifierHeldPolls = 3 };
+        FakeTextInsertionPlatform platform = new() { Clipboard = [Text("old text")], ModifierHeldPolls = 3 };
 
         Assert.Equal(TextInsertionResult.Inserted, await TextInsertion.InsertAsync(platform, TargetWindow, "dictated"));
 
         Assert.Equal(new[] { 20, 20, 20, 300 }, platform.Delays);
         TextInsertion.KeyboardInput[] keys = Assert.Single(platform.SentKeys);
         Assert.Equal(TextInsertion.PasteKeys(TextInsertion.PasteKey.ControlV).Select(key => (key.VirtualKey, key.Flags)), keys.Select(key => (key.VirtualKey, key.Flags)));
-        Assert.Equal("dictated", platform.ClipboardAtPaste);
-        Assert.Equal("old text", platform.ClipboardContent);
+        Assert.Equal("dictated", platform.ClipboardTextAtPaste);
+        Assert.Equal("old text", platform.ClipboardText);
+        AssertMarkedOutOfHistory(Assert.Single(platform.Restores));
+        Assert.Equal("Text insertion: Inserted, paste key ControlV, restore restored (1 formats).", Assert.Single(platform.LogLines));
+    }
+
+    [Fact]
+    public async Task AnImageAndTextCopiedBefore_BothComeBack()
+    {
+        ClipboardFormatData bitmap = new(CF_DIB, [1, 2, 3]);
+        ClipboardFormatData png = new((uint)DataFormats.GetDataFormat("PNG").Id, [4, 5]);
+        FakeTextInsertionPlatform platform = new() { Clipboard = [Text("caption"), bitmap, png] };
+
+        Assert.Equal(TextInsertionResult.Inserted, await TextInsertion.InsertAsync(platform, TargetWindow, "dictated"));
+
+        Assert.Equal("caption", platform.ClipboardText);
+        Assert.Contains(bitmap, platform.Clipboard);
+        Assert.Contains(png, platform.Clipboard);
+    }
+
+    [Fact]
+    public async Task AnOldClipboardWithMarkers_KeepsThem_AndNeverGetsLetIntoHistory()
+    {
+        uint historyMarker = (uint)DataFormats.GetDataFormat("CanIncludeInClipboardHistory").Id;
+        uint monitorMarker = (uint)DataFormats.GetDataFormat("ExcludeClipboardContentFromMonitorProcessing").Id;
+        FakeTextInsertionPlatform platform = new() { Clipboard = [Text("password"), new(monitorMarker, [9]), new(historyMarker, BitConverter.GetBytes(1))] };
+
+        Assert.Equal(TextInsertionResult.Inserted, await TextInsertion.InsertAsync(platform, TargetWindow, "dictated"));
+
+        Assert.Equal("password", platform.ClipboardText);
+        AssertMarkedOutOfHistory(platform.Clipboard);
+        Assert.Equal(1, platform.Clipboard.Count(format => format.Format == historyMarker)); // Ours replaced theirs.
     }
 
     [Fact]
@@ -59,53 +114,49 @@ public sealed class InputTextInsertionCoverageTests
         Assert.Equal(TextInsertionResult.Inserted, await TextInsertion.InsertAsync(platform, TargetWindow, "dir"));
 
         Assert.Equal(VK_INSERT, Assert.Single(platform.SentKeys)[1].VirtualKey);
-        Assert.Equal("dir", platform.ClipboardContent); // Nothing was there before, so nothing is put back.
-        Assert.Equal(0, platform.RestoreCount);
+        Assert.Equal("dir", platform.ClipboardText); // Nothing was there before, so nothing is put back.
+        Assert.Empty(platform.Restores);
+        Assert.Equal("Text insertion: Inserted, paste key ShiftInsert, restore skipped-no-old-content.", Assert.Single(platform.LogLines));
     }
 
-    [Fact]
-    public async Task IfTheClipboardChangedDuringThePaste_ItIsNotOverwritten()
+    [Theory]
+    [InlineData("copied by the user meanwhile")]
+    [InlineData("dictated")] // The same text copied again is still a new copy: a text comparison would miss it.
+    [InlineData(null)] // The clipboard was cleared.
+    public async Task IfTheClipboardChangedDuringThePaste_ItIsNotOverwritten(string? copiedMeanwhile)
     {
-        FakeTextInsertionPlatform platform = new() { ClipboardContent = "old text" };
-        platform.OnDelay = milliseconds => { if (milliseconds == 300) platform.ClipboardContent = "copied by the user meanwhile"; };
+        FakeTextInsertionPlatform platform = new() { Clipboard = [Text("old text")] };
+        platform.OnDelay = milliseconds => { if (milliseconds == 300) platform.Copy(copiedMeanwhile is null ? [] : [Text(copiedMeanwhile)]); };
 
         Assert.Equal(TextInsertionResult.Inserted, await TextInsertion.InsertAsync(platform, TargetWindow, "dictated"));
 
-        Assert.Equal("copied by the user meanwhile", platform.ClipboardContent);
-        Assert.Equal(0, platform.RestoreCount);
+        Assert.Equal(copiedMeanwhile, platform.ClipboardText);
+        Assert.Empty(platform.Restores);
+        Assert.EndsWith("restore skipped-changed.", Assert.Single(platform.LogLines));
     }
 
     [Fact]
-    public async Task IfTheClipboardWasClearedDuringThePaste_NothingIsPutBack()
+    public async Task ABusyClipboardWhenRestoring_StillCountsAsInserted_AndIsLogged()
     {
-        FakeTextInsertionPlatform platform = new() { ClipboardContent = "old text" };
-        platform.OnDelay = milliseconds => { if (milliseconds == 300) platform.ClipboardContent = null; };
+        FakeTextInsertionPlatform platform = new() { Clipboard = [Text("old text")] };
+        platform.OnDelay = milliseconds => { if (milliseconds == 300) platform.RestoreFailure = new ExternalException("clipboard busy"); };
 
         Assert.Equal(TextInsertionResult.Inserted, await TextInsertion.InsertAsync(platform, TargetWindow, "dictated"));
 
-        Assert.Null(platform.ClipboardContent);
-        Assert.Equal(0, platform.RestoreCount);
+        Assert.Equal("dictated", platform.ClipboardText);
+        Assert.Equal("Text insertion: Inserted, paste key ControlV, restore failed (ExternalException).", Assert.Single(platform.LogLines));
     }
 
     [Fact]
-    public async Task ABusyClipboardWhenRestoring_StillCountsAsInserted()
+    public async Task WhenThePasteKeysAreRefused_ItFails_AndPutsTheOldClipboardBackAtOnce()
     {
-        FakeTextInsertionPlatform platform = new() { ClipboardContent = "old text" };
-        platform.OnDelay = milliseconds => { if (milliseconds == 300) platform.ReadFailure = new ExternalException("clipboard busy"); };
-
-        Assert.Equal(TextInsertionResult.Inserted, await TextInsertion.InsertAsync(platform, TargetWindow, "dictated"));
-        Assert.Equal("dictated", platform.ClipboardContent);
-    }
-
-    [Fact]
-    public async Task WhenThePasteKeysAreRefused_ItFails_AndLeavesTheTextOnTheClipboard()
-    {
-        FakeTextInsertionPlatform platform = new() { ClipboardContent = "old text", KeysAccepted = false };
+        FakeTextInsertionPlatform platform = new() { Clipboard = [Text("old text")], KeysAccepted = false };
 
         Assert.Equal(TextInsertionResult.Failed, await TextInsertion.InsertAsync(platform, TargetWindow, "dictated"));
 
         Assert.Empty(platform.Delays);
-        Assert.Equal("dictated", platform.ClipboardContent);
+        Assert.Equal("old text", platform.ClipboardText);
+        Assert.Equal("Text insertion: Failed, paste key ControlV, restore restored (1 formats).", Assert.Single(platform.LogLines));
     }
 
     [Theory]
@@ -119,7 +170,8 @@ public sealed class InputTextInsertionCoverageTests
 
         TextInsertion.KeyboardInput[] typed = Assert.Single(platform.SentKeys);
         Assert.Equal(TextInsertion.TypingKeys("hi\nyou").Select(key => (key.VirtualKey, key.ScanCode, key.Flags)), typed.Select(key => (key.VirtualKey, key.ScanCode, key.Flags)));
-        Assert.Null(platform.ClipboardContent);
+        Assert.Empty(platform.Clipboard);
+        Assert.Equal($"Text insertion: {expectedResultName}, typed (clipboard busy), restore not needed.", Assert.Single(platform.LogLines));
     }
 
     [Fact]
@@ -132,13 +184,16 @@ public sealed class InputTextInsertionCoverageTests
     }
 
     [Fact]
-    public async Task AModifierThatIsNeverLetGo_IsWaitedOutForTwoSecondsAtMost()
+    public async Task AModifierThatIsNeverLetGo_IsWaitedOutForTwoSeconds_ThenTheTextIsOnlyCopied()
     {
-        FakeTextInsertionPlatform platform = new() { ModifierHeldPolls = int.MaxValue };
+        FakeTextInsertionPlatform platform = new() { Clipboard = [Text("old text")], ModifierHeldPolls = int.MaxValue };
 
-        Assert.Equal(TextInsertionResult.Inserted, await TextInsertion.InsertAsync(platform, TargetWindow, "x"));
+        Assert.Equal(TextInsertionResult.ModifiersHeld, await TextInsertion.InsertAsync(platform, TargetWindow, "x"));
 
         Assert.Equal(100, platform.Delays.Count(milliseconds => milliseconds == 20));
+        Assert.Empty(platform.SentKeys); // Ctrl+Alt+V never goes out.
+        Assert.Equal("x", platform.ClipboardText);
+        Assert.Equal(BitConverter.GetBytes(0), ((MemoryStream)platform.LastCopied!.GetData("CanIncludeInClipboardHistory")).ToArray());
     }
 
     // Pins current behaviour: only clipboard (COM/External) errors are handled; anything else escapes to the caller.
@@ -152,15 +207,43 @@ public sealed class InputTextInsertionCoverageTests
     }
 
     [Fact]
+    public void TheSnapshot_KeepsMemoryFormatsThatRender_UpToTheCap()
+    {
+        const uint CF_BITMAP = 2, CF_UNICODETEXT = 13;
+        List<(uint Format, long BytesLeft)> reads = [];
+        IReadOnlyList<ClipboardFormatData> kept = TextInsertion.KeepMemoryBlockFormats([CF_UNICODETEXT, CF_BITMAP, CF_DIB, 0xC100], (format, bytesLeft) =>
+        {
+            reads.Add((format, bytesLeft));
+            return format == CF_DIB ? null : new byte[format == CF_UNICODETEXT ? 10 : 3]; // The DIB didn't render or didn't fit.
+        });
+
+        Assert.Equal(new uint[] { CF_UNICODETEXT, 0xC100 }, kept.Select(format => format.Format));
+        long cap = TextInsertion.ClipboardSnapshotCapBytes;
+        Assert.Equal(new (uint, long)[] { (CF_UNICODETEXT, cap), (CF_DIB, cap - 10), (0xC100, cap - 10) }, reads); // The bitmap handle is never read.
+    }
+
+    [Theory]
+    [InlineData(13u, true)] // CF_UNICODETEXT
+    [InlineData(8u, true)] // CF_DIB
+    [InlineData(15u, true)] // CF_HDROP
+    [InlineData(0xC123u, true)] // A registered format: HTML, RTF, PNG...
+    [InlineData(2u, false)] // CF_BITMAP: a GDI handle, made again from the DIB
+    [InlineData(14u, false)] // CF_ENHMETAFILE
+    [InlineData(0x200u, false)] // A private format
+    [InlineData(0x10000u, false)]
+    public void OnlyMemoryBlockFormats_AreCopied(uint format, bool copied) =>
+        Assert.Equal(copied, TextInsertion.IsMemoryBlockFormat(format));
+
+    [Fact]
     public void CopyPrivately_SkipsABusyClipboard()
     {
         FakeTextInsertionPlatform platform = new() { SetDataFailure = new COMException("clipboard busy") };
         TextInsertion.CopyPrivately(platform, "x");
-        Assert.Null(platform.ClipboardContent);
+        Assert.Empty(platform.Clipboard);
 
         FakeTextInsertionPlatform freePlatform = new();
         TextInsertion.CopyPrivately(freePlatform, "x");
-        Assert.Equal("x", freePlatform.ClipboardContent);
+        Assert.Equal("x", freePlatform.ClipboardText);
     }
 
     [Fact]
@@ -221,6 +304,8 @@ public sealed class InputTextInsertionCoverageTests
         Assert.Equal("", win32.WindowClassName(IntPtr.Zero));
         Assert.True(win32.IsMoreTrustedThanUs(IntPtr.Zero)); // No window, no process: treated as more trusted.
         Assert.Equal(TextInsertion.AnyModifierHeld(TextInsertionTestNative.GetAsyncKeyState), win32.AnyModifierHeld());
+        Assert.Equal(TextInsertionTestNative.GetClipboardSequenceNumber(), win32.ClipboardSequenceNumber());
+        win32.Log("Text insertion test line.");
         await win32.Delay(1);
 
         StaTestThread.Run(() =>
@@ -234,21 +319,39 @@ public sealed class InputTextInsertionCoverageTests
 
 file sealed class FakeTextInsertionPlatform : TextInsertion.ITextInsertionPlatform
 {
-    public IntPtr Foreground { get; init; } = 4242;
+    private const uint CF_UNICODETEXT = 13;
+
+    public IntPtr Foreground { get; set; } = 4242;
     public bool IsElevated { get; init; }
     public bool TrustWasChecked { get; private set; }
     public int ModifierHeldPolls { get; init; }
     public string ClassName { get; init; } = "Notepad";
-    public string? ClipboardContent { get; set; }
-    public string? ClipboardAtPaste { get; private set; }
-    public Exception? ReadFailure { get; set; }
+    public List<ClipboardFormatData> Clipboard { get; set; } = [];
+    public uint SequenceNumber { get; private set; } = 7;
+    public string? ClipboardTextAtPaste { get; private set; }
+    public DataObject? LastCopied { get; private set; }
+    public Exception? ReadFailure { get; init; }
     public Exception? SetDataFailure { get; init; }
+    public Exception? RestoreFailure { get; set; }
     public bool KeysAccepted { get; init; } = true;
-    public int RestoreCount { get; private set; }
+    public List<IReadOnlyList<ClipboardFormatData>> Restores { get; } = [];
     public Action<int>? OnDelay { get; set; }
     public List<int> Delays { get; } = [];
     public List<TextInsertion.KeyboardInput[]> SentKeys { get; } = [];
+    public List<string> LogLines { get; } = [];
     private int modifierPolls;
+
+    public static ClipboardFormatData Text(string text) => new(CF_UNICODETEXT, Encoding.Unicode.GetBytes(text + "\0"));
+
+    public string? ClipboardText =>
+        Clipboard.FirstOrDefault(format => format.Format == CF_UNICODETEXT) is { } text ? Encoding.Unicode.GetString(text.Bytes).TrimEnd('\0') : null;
+
+    /// <summary>Another app copies something: the sequence number moves, as it does in Windows.</summary>
+    public void Copy(List<ClipboardFormatData> formats)
+    {
+        Clipboard = formats;
+        SequenceNumber++;
+    }
 
     public IntPtr ForegroundWindow() => Foreground;
 
@@ -261,30 +364,32 @@ file sealed class FakeTextInsertionPlatform : TextInsertion.ITextInsertionPlatfo
     public bool AnyModifierHeld() => modifierPolls++ < ModifierHeldPolls;
     public string WindowClassName(IntPtr window) => ClassName;
 
-    public bool ClipboardContainsText()
+    public IReadOnlyList<ClipboardFormatData> ClipboardFormats()
     {
         if (ReadFailure is not null) throw ReadFailure;
-        return ClipboardContent is not null;
+        return [.. Clipboard];
     }
-
-    public string ClipboardText() => ClipboardContent!;
 
     public void SetClipboardData(DataObject data)
     {
         if (SetDataFailure is not null) throw SetDataFailure;
-        ClipboardContent = (string)data.GetData(DataFormats.UnicodeText);
+        LastCopied = data;
+        Copy([Text((string)data.GetData(DataFormats.UnicodeText))]);
     }
 
-    public void SetClipboardText(string text)
+    public void SetClipboardFormats(IReadOnlyList<ClipboardFormatData> formats)
     {
-        RestoreCount++;
-        ClipboardContent = text;
+        if (RestoreFailure is not null) throw RestoreFailure;
+        Restores.Add(formats);
+        Copy([.. formats]);
     }
+
+    public uint ClipboardSequenceNumber() => SequenceNumber;
 
     public bool SendKeys(TextInsertion.KeyboardInput[] keys)
     {
         SentKeys.Add(keys);
-        ClipboardAtPaste = ClipboardContent;
+        ClipboardTextAtPaste = ClipboardText;
         return KeysAccepted;
     }
 
@@ -294,6 +399,8 @@ file sealed class FakeTextInsertionPlatform : TextInsertion.ITextInsertionPlatfo
         OnDelay?.Invoke(milliseconds);
         return Task.CompletedTask;
     }
+
+    public void Log(string line) => LogLines.Add(line);
 }
 
 file static class TextInsertionTestNative
@@ -303,4 +410,7 @@ file static class TextInsertionTestNative
 
     [DllImport("user32.dll")]
     public static extern short GetAsyncKeyState(int virtualKey);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetClipboardSequenceNumber();
 }

@@ -1,8 +1,10 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Interop;
 
 namespace Clicky.Windows.Input;
 
@@ -15,11 +17,17 @@ internal enum TextInsertionResult
     WindowIsElevated,
     /// <summary>The keys couldn't be sent (with the clipboard locked by another app, typing the characters failed too).</summary>
     Failed,
+    /// <summary>Ctrl, Alt, Shift or Win was still down after the 2 s wait, so pasting would have sent another shortcut; copied instead.</summary>
+    ModifiersHeld,
 }
+
+/// <summary>One clipboard format as raw bytes, as it is read back and written again.</summary>
+internal sealed record ClipboardFormatData(uint Format, byte[] Bytes);
 
 /// <summary>
 /// Types dictated text into the window the user was in, the way Wispr Flow, Handy and OpenWhispr do: put it on the clipboard,
-/// send the paste keys, put the old clipboard text back. The dictation is marked to stay out of Win+V history and cloud sync.
+/// send the paste keys, put the old clipboard back (every format that renders, up to 32 MB). The dictation and the restored
+/// clipboard are marked to stay out of Win+V history, clipboard monitors and cloud sync.
 /// If another app has the clipboard locked, the characters are typed instead.
 /// Runs on the UI (STA) thread.
 /// </summary>
@@ -37,33 +45,108 @@ internal static class TextInsertion
 
         // The shortcut's ctrl+alt may still be down; pasting then would send ctrl+alt+V.
         for (int waited = 0; waited < 2000 && platform.AnyModifierHeld(); waited += 20) await platform.Delay(20);
+        if (platform.AnyModifierHeld()) return CopyOnly(platform, text, TextInsertionResult.ModifiersHeld);
+        if (platform.ForegroundWindow() != targetWindow) return CopyOnly(platform, text, TextInsertionResult.FocusMoved);
 
-        string? previousText = null;
+        IReadOnlyList<ClipboardFormatData> previousClipboard;
+        uint dictationSequenceNumber;
         try
         {
-            // shortcut: only the old clipboard's text comes back; an image or files copied before dictating are lost. Save every
-            // format if users miss them.
-            if (platform.ClipboardContainsText()) previousText = platform.ClipboardText();
+            previousClipboard = platform.ClipboardFormats();
             platform.SetClipboardData(PrivateText(text));
+            dictationSequenceNumber = platform.ClipboardSequenceNumber();
         }
         catch (Exception exception) when (exception is COMException or ExternalException)
         {
             // Another app has the clipboard open: type the characters instead, which never touches the clipboard.
-            return platform.SendKeys(TypingKeys(text)) ? TextInsertionResult.Inserted : TextInsertionResult.Failed;
+            TextInsertionResult typingResult = platform.SendKeys(TypingKeys(text)) ? TextInsertionResult.Inserted : TextInsertionResult.Failed;
+            platform.Log($"Text insertion: {typingResult}, typed (clipboard busy), restore not needed.");
+            return typingResult;
         }
 
-        if (!platform.SendKeys(PasteKeys(PasteKeyFor(platform.WindowClassName(targetWindow))))) return TextInsertionResult.Failed;
+        PasteKey pasteKey = PasteKeyFor(platform.WindowClassName(targetWindow));
+        if (!platform.SendKeys(PasteKeys(pasteKey)))
+        {
+            LogInsertion(platform, TextInsertionResult.Failed, pasteKey, RestoreClipboard(platform, previousClipboard, dictationSequenceNumber));
+            return TextInsertionResult.Failed;
+        }
 
         await platform.Delay(300); // The app reads the clipboard after the keys arrive; restoring sooner can paste the old text.
+        LogInsertion(platform, TextInsertionResult.Inserted, pasteKey, RestoreClipboard(platform, previousClipboard, dictationSequenceNumber));
+        return TextInsertionResult.Inserted;
+    }
+
+    private static void LogInsertion(ITextInsertionPlatform platform, TextInsertionResult result, PasteKey pasteKey, string restoreOutcome) =>
+        platform.Log($"Text insertion: {result}, paste key {pasteKey}, restore {restoreOutcome}.");
+
+    // shortcut: the sequence number can't see an app that reads the clipboard after the 300 ms; such an app pastes the old
+    // clipboard. Upgrade (N20 step B) if the log shows it.
+    /// <summary>
+    /// Puts the clipboard from before the dictation back, unless something else was copied meanwhile (the sequence number moved,
+    /// even for the same text). Returns the outcome for the log line; never the clipboard's content.
+    /// </summary>
+    private static string RestoreClipboard(ITextInsertionPlatform platform, IReadOnlyList<ClipboardFormatData> previousClipboard, uint dictationSequenceNumber)
+    {
+        if (previousClipboard.Count == 0) return "skipped-no-old-content";
         try
         {
-            if (previousText is not null && platform.ClipboardContainsText() && platform.ClipboardText() == text) platform.SetClipboardText(previousText);
+            if (platform.ClipboardSequenceNumber() != dictationSequenceNumber) return "skipped-changed";
+            platform.SetClipboardFormats(WithPrivacyMarkers(previousClipboard));
+            return $"restored ({previousClipboard.Count} formats)";
         }
         catch (Exception exception) when (exception is COMException or ExternalException)
         {
+            return $"failed ({exception.GetType().Name})";
         }
-        return TextInsertionResult.Inserted;
     }
+
+    private static readonly string[] PrivacyMarkerFormatNames = ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
+
+    /// <summary>
+    /// The old formats plus the markers, so the restore isn't a new Win+V entry or a new copy for clipboard monitors. Markers the
+    /// old clipboard had are replaced by ours, which only ever say "keep out".
+    /// </summary>
+    internal static IReadOnlyList<ClipboardFormatData> WithPrivacyMarkers(IReadOnlyList<ClipboardFormatData> formats)
+    {
+        uint[] markerFormats = PrivacyMarkerFormatNames.Select(name => (uint)DataFormats.GetDataFormat(name).Id).ToArray();
+        return
+        [
+            .. formats.Where(format => !markerFormats.Contains(format.Format)),
+            new ClipboardFormatData(markerFormats[0], new byte[4]),
+            new ClipboardFormatData(markerFormats[1], BitConverter.GetBytes(0)),
+            new ClipboardFormatData(markerFormats[2], BitConverter.GetBytes(0)),
+        ];
+    }
+
+    internal const long ClipboardSnapshotCapBytes = 32L * 1024 * 1024;
+
+    /// <summary>
+    /// Keeps the formats that live in a block of memory, read up to <see cref="ClipboardSnapshotCapBytes"/> in all. A format that
+    /// doesn't render, or doesn't fit in what is left, is skipped; the rest still come back.
+    /// </summary>
+    /// <param name="readFormat">Reads one format given the bytes still allowed; null when it didn't render or doesn't fit.</param>
+    internal static IReadOnlyList<ClipboardFormatData> KeepMemoryBlockFormats(IEnumerable<uint> formats, Func<uint, long, byte[]?> readFormat)
+    {
+        List<ClipboardFormatData> kept = [];
+        long bytesLeft = ClipboardSnapshotCapBytes;
+        foreach (uint format in formats.Where(IsMemoryBlockFormat))
+        {
+            byte[]? bytes = readFormat(format, bytesLeft);
+            if (bytes is null) continue;
+            kept.Add(new ClipboardFormatData(format, bytes));
+            bytesLeft -= bytes.Length;
+        }
+        return kept;
+    }
+
+    // shortcut: formats held as GDI handles (bitmap, metafiles, palette) and private formats are skipped. Windows makes the bitmap
+    // again from the DIB; a copy offered only as a metafile is lost. Copy the handles if someone misses one.
+    /// <summary>Standard formats whose data is a plain memory block, and every registered format (HTML, RTF, PNG, ...).</summary>
+    internal static bool IsMemoryBlockFormat(uint format) =>
+        format is >= 0xC000 and <= 0xFFFF
+            or 1 /* CF_TEXT */ or 4 /* CF_SYLK */ or 5 /* CF_DIF */ or 6 /* CF_TIFF */ or 7 /* CF_OEMTEXT */ or 8 /* CF_DIB */
+            or 10 /* CF_PENDATA */ or 11 /* CF_RIFF */ or 12 /* CF_WAVE */ or 13 /* CF_UNICODETEXT */ or 15 /* CF_HDROP */
+            or 16 /* CF_LOCALE */ or 17 /* CF_DIBV5 */ or 0x81 /* CF_DSPTEXT */;
 
     /// <summary>The window the user is typing in now: where a dictation started is where its note goes.</summary>
     public static IntPtr ForegroundWindow() => GetForegroundWindow();
@@ -89,6 +172,7 @@ internal static class TextInsertion
     private static TextInsertionResult CopyOnly(ITextInsertionPlatform platform, string text, TextInsertionResult result)
     {
         CopyPrivately(platform, text);
+        platform.Log($"Text insertion: {result}, copied only, restore not needed.");
         return result;
     }
 
@@ -205,13 +289,18 @@ internal static class TextInsertion
         bool IsMoreTrustedThanUs(IntPtr window);
         bool AnyModifierHeld();
         string WindowClassName(IntPtr window);
-        bool ClipboardContainsText();
-        string ClipboardText();
+        /// <summary>The clipboard's formats as bytes (see <see cref="KeepMemoryBlockFormats"/>); throws when another app has it open.</summary>
+        IReadOnlyList<ClipboardFormatData> ClipboardFormats();
         void SetClipboardData(DataObject data);
-        void SetClipboardText(string text);
+        /// <summary>Empties the clipboard and puts these formats on it; throws when another app has it open.</summary>
+        void SetClipboardFormats(IReadOnlyList<ClipboardFormatData> formats);
+        /// <summary>Windows' count of clipboard changes: it moves on every copy, even of the same text.</summary>
+        uint ClipboardSequenceNumber();
         /// <summary>Sends the key events; false when Windows didn't take them all.</summary>
         bool SendKeys(KeyboardInput[] keys);
         Task Delay(int milliseconds);
+        /// <summary>One line in the log; callers never pass clipboard or dictated text.</summary>
+        void Log(string line);
     }
 
     internal sealed class Win32TextInsertionPlatform : ITextInsertionPlatform
@@ -223,18 +312,85 @@ internal static class TextInsertion
         public bool AnyModifierHeld() => TextInsertion.AnyModifierHeld(GetAsyncKeyState);
         public string WindowClassName(IntPtr window) => TextInsertion.WindowClassName(window);
         public Task Delay(int milliseconds) => Task.Delay(milliseconds);
+        public uint ClipboardSequenceNumber() => GetClipboardSequenceNumber();
+        public void Log(string line) => Console.WriteLine(line);
+
+        [ExcludeFromCodeCoverage(Justification = "Reads the user's real clipboard; which formats are kept is tested through KeepMemoryBlockFormats.")]
+        public IReadOnlyList<ClipboardFormatData> ClipboardFormats()
+        {
+            OpenClipboardOrThrow(IntPtr.Zero);
+            try
+            {
+                List<uint> formats = [];
+                for (uint format = EnumClipboardFormats(0); format != 0; format = EnumClipboardFormats(format)) formats.Add(format);
+                return KeepMemoryBlockFormats(formats, ReadClipboardFormat);
+            }
+            finally { CloseClipboard(); }
+        }
 
         [ExcludeFromCodeCoverage(Justification = "Reads the user's real clipboard; tests must not touch it.")]
-        public bool ClipboardContainsText() => Clipboard.ContainsText();
-
-        [ExcludeFromCodeCoverage(Justification = "Reads the user's real clipboard; tests must not touch it.")]
-        public string ClipboardText() => Clipboard.GetText();
+        private static byte[]? ReadClipboardFormat(uint format, long bytesLeft)
+        {
+            IntPtr memory = GetClipboardData(format); // Asks the owning app to render a delayed format.
+            if (memory == IntPtr.Zero) return null;
+            long size = (long)GlobalSize(memory);
+            if (size == 0 || size > bytesLeft) return null;
+            IntPtr pointer = GlobalLock(memory);
+            if (pointer == IntPtr.Zero) return null;
+            try
+            {
+                byte[] bytes = new byte[size];
+                Marshal.Copy(pointer, bytes, 0, bytes.Length);
+                return bytes;
+            }
+            finally { GlobalUnlock(memory); }
+        }
 
         [ExcludeFromCodeCoverage(Justification = "Overwrites the user's real clipboard; tests must not touch it.")]
         public void SetClipboardData(DataObject data) => Clipboard.SetDataObject(data, copy: true);
 
-        [ExcludeFromCodeCoverage(Justification = "Overwrites the user's real clipboard; tests must not touch it.")]
-        public void SetClipboardText(string text) => Clipboard.SetText(text);
+        [ExcludeFromCodeCoverage(Justification = "Overwrites the user's real clipboard; what is written is tested through WithPrivacyMarkers.")]
+        public void SetClipboardFormats(IReadOnlyList<ClipboardFormatData> formats)
+        {
+            // EmptyClipboard needs an owner window: opened with none, Windows refuses every SetClipboardData after it.
+            clipboardOwnerWindow ??= new HwndSource(new HwndSourceParameters("Clicky clipboard restore")
+            {
+                Width = 0,
+                Height = 0,
+                WindowStyle = unchecked((int)0x80000000), // WS_POPUP, without WS_VISIBLE
+                ExtendedWindowStyle = 0x08000080 // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            });
+            OpenClipboardOrThrow(clipboardOwnerWindow.Handle);
+            try
+            {
+                if (!EmptyClipboard()) throw new Win32Exception();
+                foreach (ClipboardFormatData format in formats)
+                {
+                    IntPtr memory = GlobalAlloc(GMEM_MOVEABLE, (nuint)format.Bytes.Length);
+                    if (memory == IntPtr.Zero) throw new Win32Exception();
+                    Marshal.Copy(format.Bytes, 0, GlobalLock(memory), format.Bytes.Length);
+                    GlobalUnlock(memory);
+                    if (SetNativeClipboardData(format.Format, memory) != IntPtr.Zero) continue;
+                    GlobalFree(memory); // Windows owns the memory only once SetClipboardData succeeds.
+                    throw new Win32Exception();
+                }
+            }
+            finally { CloseClipboard(); }
+        }
+
+        private HwndSource? clipboardOwnerWindow;
+
+        /// <summary>Another app may hold the clipboard for a moment, as WPF's own Clipboard class allows for.</summary>
+        [ExcludeFromCodeCoverage(Justification = "Opens the user's real clipboard; tests must not touch it.")]
+        private static void OpenClipboardOrThrow(IntPtr ownerWindow)
+        {
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                if (OpenClipboard(ownerWindow)) return;
+                Thread.Sleep(10);
+            }
+            throw new Win32Exception(); // An ExternalException: the caller treats it as a busy clipboard.
+        }
 
         [ExcludeFromCodeCoverage(Justification = "Injects real keystrokes into whatever window is in front; tests must never do that.")]
         public bool SendKeys(KeyboardInput[] keys)
@@ -279,4 +435,17 @@ internal static class TextInsertion
     [DllImport("advapi32.dll")] private static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
     [DllImport("advapi32.dll")] private static extern IntPtr GetSidSubAuthority(IntPtr sid, uint index);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    private const uint GMEM_MOVEABLE = 0x0002;
+    [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool OpenClipboard(IntPtr ownerWindow);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool CloseClipboard();
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool EmptyClipboard();
+    [DllImport("user32.dll", SetLastError = true)] private static extern uint EnumClipboardFormats(uint format);
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr GetClipboardData(uint format);
+    [DllImport("user32.dll", EntryPoint = "SetClipboardData", SetLastError = true)] private static extern IntPtr SetNativeClipboardData(uint format, IntPtr memory);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr GlobalAlloc(uint flags, nuint bytes);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr GlobalLock(IntPtr memory);
+    [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr memory);
+    [DllImport("kernel32.dll")] private static extern nuint GlobalSize(IntPtr memory);
+    [DllImport("kernel32.dll")] private static extern IntPtr GlobalFree(IntPtr memory);
 }

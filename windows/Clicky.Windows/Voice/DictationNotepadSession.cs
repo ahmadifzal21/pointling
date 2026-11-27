@@ -180,6 +180,7 @@ internal sealed class DictationNotepadSession
         {
             TextInsertionResult.FocusMoved => "Another window came to the front, so nothing was typed. The note is on the clipboard: paste it with Ctrl+V.",
             TextInsertionResult.WindowIsElevated => "That window runs as administrator, and Windows blocks typing into it. The note is on the clipboard.",
+            TextInsertionResult.ModifiersHeld => "A key was still held down, so nothing was typed. Release the keys, then paste with Ctrl+V.",
             _ => "Couldn't type the note in. Close this and try again.",
         });
     }
