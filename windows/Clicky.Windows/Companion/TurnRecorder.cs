@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using Clicky.Windows.AI;
+using Clicky.Windows.Configuration;
 
 namespace Clicky.Windows.Companion;
 
@@ -14,6 +15,28 @@ namespace Clicky.Windows.Companion;
 /// default: screenshots are private. Other turns are deleted after <see cref="SavedTurnLifetime"/>, and beyond the newest
 /// <see cref="MaximumSavedTurns"/>.
 /// </summary>
+/// <summary>
+/// Whether this turn is saved: saveTurns is on and saveTurnsUntil hasn't passed. saveTurns without an end date saves nothing,
+/// and says why once in the log.
+/// </summary>
+internal sealed class TurnSavingSwitch(Func<ClickyConfiguration> getConfiguration, TimeProvider timeProvider, Action<string> log)
+{
+    private bool hasLoggedMissingEndDate;
+
+    public bool ShouldSave()
+    {
+        ClickyConfiguration configuration = getConfiguration();
+        if (!configuration.SaveTurns) return false;
+        if (configuration.SaveTurnsUntil is not { } saveTurnsUntil)
+        {
+            if (!hasLoggedMissingEndDate) log("saveTurns needs saveTurnsUntil: no turn is saved without an end date.");
+            hasLoggedMissingEndDate = true;
+            return false;
+        }
+        return timeProvider.GetLocalNow().DateTime < saveTurnsUntil;
+    }
+}
+
 internal static class TurnRecorder
 {
     public static string TurnsFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Clicky", "turns");

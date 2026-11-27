@@ -125,7 +125,7 @@ public partial class App : Application
         ScreenTextReader.ShouldRead = () => configurationStore.CurrentConfiguration.ReadScreenText;
         CompanionScreenCaptureLayout.GetScreenSettings = () => configurationStore.CurrentConfiguration.Screen;
         overlayManager.GetOverlaySettings = () => configurationStore.CurrentConfiguration.Overlay;
-        typedScreenQuestionRunner.ShouldSaveTurns = () => configurationStore.CurrentConfiguration.SaveTurns;
+        typedScreenQuestionRunner.ShouldSaveTurns = new TurnSavingSwitch(() => configurationStore.CurrentConfiguration, TimeProvider.System, Console.WriteLine).ShouldSave;
         _ = Task.Run(TurnRecorder.Prune); // Saved turns expire even while saveTurns is off.
         typedScreenQuestionRunner.GetWaitingPhraseDelay = () => ClickyAppParts.GetWaitingPhraseDelay(configurationStore.CurrentConfiguration.Voice);
         // The history peek at the top of the screen: every answered turn is saved (encrypted, text only) and shown there.

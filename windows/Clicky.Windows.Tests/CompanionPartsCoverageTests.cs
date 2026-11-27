@@ -1,10 +1,12 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Interop;
 using Clicky.Windows.AI;
 using Clicky.Windows.Companion;
+using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
 using Clicky.Windows.Overlay;
 using Clicky.Windows.ScreenCapture;
@@ -277,6 +279,44 @@ public sealed class CompanionPartsCoverageTests
 
         Assert.True(File.Exists(Path.Combine(locked, "reply.txt")));
         Assert.False(Directory.Exists(expired));
+    }
+
+    private sealed class FixedLocalClock(DateTime localNow) : TimeProvider
+    {
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public override DateTimeOffset GetUtcNow() => new(DateTime.SpecifyKind(localNow, DateTimeKind.Utc));
+    }
+
+    [Fact]
+    public void Turns_AreSavedOnlyBeforeTheEndDate_AndNeverWithoutOne()
+    {
+        ClickyConfiguration configuration = new() { SaveTurns = true, SaveTurnsUntil = new DateTime(2026, 12, 12) };
+        List<string> logLines = [];
+        bool SavesAt(DateTime localNow) => new TurnSavingSwitch(() => configuration, new FixedLocalClock(localNow), logLines.Add).ShouldSave();
+
+        Assert.True(SavesAt(new DateTime(2026, 12, 11, 23, 59, 0)));
+        Assert.False(SavesAt(new DateTime(2026, 12, 12, 0, 0, 0)));
+        Assert.False(SavesAt(new DateTime(2027, 1, 1)));
+        configuration.SaveTurns = false;
+        Assert.False(SavesAt(new DateTime(2026, 12, 1)));
+        Assert.Empty(logLines);
+
+        configuration.SaveTurns = true;
+        configuration.SaveTurnsUntil = null;
+        TurnSavingSwitch noEndDate = new(() => configuration, new FixedLocalClock(new DateTime(2026, 12, 1)), logLines.Add);
+        Assert.False(noEndDate.ShouldSave());
+        Assert.False(noEndDate.ShouldSave());
+        Assert.Equal("saveTurns needs saveTurnsUntil: no turn is saved without an end date.", Assert.Single(logLines)); // Once.
+    }
+
+    [Fact]
+    public void TheEndDate_IsReadFromTheConfigFile_AsADate()
+    {
+        ClickyConfiguration configuration = JsonSerializer.Deserialize<ClickyConfiguration>("""{ "saveTurns": true, "saveTurnsUntil": "2026-12-12" }""",
+            ClickyConfigurationStore.ConfigurationJsonSerializerOptions)!;
+
+        Assert.Equal(new DateTime(2026, 12, 12), configuration.SaveTurnsUntil);
+        Assert.Null(new ClickyConfiguration().SaveTurnsUntil);
     }
 
     // ---- RoutingEmbeddingClassifier ----
