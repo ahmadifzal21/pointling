@@ -19,6 +19,8 @@ internal enum TextInsertionResult
     Failed,
     /// <summary>Ctrl, Alt, Shift or Win was still down after the 2 s wait, so pasting would have sent another shortcut; copied instead.</summary>
     ModifiersHeld,
+    /// <summary>The focus is in a password box, where the text would be hidden; copied instead.</summary>
+    PasswordField,
 }
 
 /// <summary>One clipboard format as raw bytes, as it is read back and written again.</summary>
@@ -47,6 +49,7 @@ internal static class TextInsertion
         for (int waited = 0; waited < 2000 && platform.AnyModifierHeld(); waited += 20) await platform.Delay(20);
         if (platform.AnyModifierHeld()) return CopyOnly(platform, text, TextInsertionResult.ModifiersHeld);
         if (platform.ForegroundWindow() != targetWindow) return CopyOnly(platform, text, TextInsertionResult.FocusMoved);
+        if (await FocusIsPasswordAsync(platform)) return CopyOnly(platform, text, TextInsertionResult.PasswordField);
 
         IReadOnlyList<ClipboardFormatData> previousClipboard;
         uint dictationSequenceNumber;
@@ -74,6 +77,24 @@ internal static class TextInsertion
         await platform.Delay(300); // The app reads the clipboard after the keys arrive; restoring sooner can paste the old text.
         LogInsertion(platform, TextInsertionResult.Inserted, pasteKey, RestoreClipboard(platform, previousClipboard, dictationSequenceNumber));
         return TextInsertionResult.Inserted;
+    }
+
+    internal static readonly TimeSpan PasswordCheckBudget = TimeSpan.FromMilliseconds(500);
+
+    // shortcut: a focus UI Automation can't read in time is treated as not a password box, so a slow app still gets its paste.
+    // Fail closed if a dictation ever lands in a password box this way.
+    /// <summary>Asks UI Automation off the UI thread (it can wait on a busy app), within <see cref="PasswordCheckBudget"/>.</summary>
+    private static async Task<bool> FocusIsPasswordAsync(ITextInsertionPlatform platform)
+    {
+        try
+        {
+            return await Task.Run(platform.FocusIsPassword).WaitAsync(PasswordCheckBudget);
+        }
+        catch (Exception exception)
+        {
+            platform.Log($"Text insertion: couldn't tell whether the focus is a password box ({exception.GetType().Name}); pasting.");
+            return false;
+        }
     }
 
     private static void LogInsertion(ITextInsertionPlatform platform, TextInsertionResult result, PasteKey pasteKey, string restoreOutcome) =>
@@ -288,6 +309,8 @@ internal static class TextInsertion
         IntPtr ForegroundWindow();
         bool IsMoreTrustedThanUs(IntPtr window);
         bool AnyModifierHeld();
+        /// <summary>Whether the control with the keyboard focus is a password box (UI Automation's IsPassword).</summary>
+        bool FocusIsPassword();
         string WindowClassName(IntPtr window);
         /// <summary>The clipboard's formats as bytes (see <see cref="KeepMemoryBlockFormats"/>); throws when another app has it open.</summary>
         IReadOnlyList<ClipboardFormatData> ClipboardFormats();
@@ -313,6 +336,9 @@ internal static class TextInsertion
         public string WindowClassName(IntPtr window) => TextInsertion.WindowClassName(window);
         public Task Delay(int milliseconds) => Task.Delay(milliseconds);
         public uint ClipboardSequenceNumber() => GetClipboardSequenceNumber();
+
+        [ExcludeFromCodeCoverage(Justification = "Asks real UI Automation about the user's focused control; tests pass a fake.")]
+        public bool FocusIsPassword() => System.Windows.Automation.AutomationElement.FocusedElement.Current.IsPassword;
         public void Log(string line) => Console.WriteLine(line);
 
         [ExcludeFromCodeCoverage(Justification = "Reads the user's real clipboard; which formats are kept is tested through KeepMemoryBlockFormats.")]

@@ -52,6 +52,30 @@ public sealed class InputTextInsertionCoverageTests
     }
 
     [Fact]
+    public async Task APasswordBox_GetsNoKeys_AndTheTextIsOnlyCopied_Privately()
+    {
+        FakeTextInsertionPlatform platform = new() { Clipboard = [Text("old text")], FocusIsInPasswordBox = true };
+
+        Assert.Equal(TextInsertionResult.PasswordField, await TextInsertion.InsertAsync(platform, TargetWindow, "my secret"));
+
+        Assert.Empty(platform.SentKeys);
+        Assert.Equal("my secret", platform.ClipboardText);
+        Assert.Equal(BitConverter.GetBytes(0), ((MemoryStream)platform.LastCopied!.GetData("CanIncludeInClipboardHistory")).ToArray());
+        Assert.Equal("Text insertion: PasswordField, copied only, restore not needed.", Assert.Single(platform.LogLines));
+    }
+
+    [Fact]
+    public async Task AFocusUiAutomationCanNotRead_StillGetsThePaste()
+    {
+        FakeTextInsertionPlatform platform = new() { PasswordCheckFailure = new TimeoutException() };
+
+        Assert.Equal(TextInsertionResult.Inserted, await TextInsertion.InsertAsync(platform, TargetWindow, "dictated"));
+
+        Assert.Single(platform.SentKeys);
+        Assert.Equal("Text insertion: couldn't tell whether the focus is a password box (TimeoutException); pasting.", platform.LogLines[0]);
+    }
+
+    [Fact]
     public async Task AnElevatedWindow_GetsTheTextOnTheClipboardInstead_EvenWhenTheClipboardIsBusy()
     {
         FakeTextInsertionPlatform platform = new() { IsElevated = true, SetDataFailure = new COMException("clipboard busy") };
@@ -362,6 +386,10 @@ file sealed class FakeTextInsertionPlatform : TextInsertion.ITextInsertionPlatfo
     }
 
     public bool AnyModifierHeld() => modifierPolls++ < ModifierHeldPolls;
+    public bool FocusIsInPasswordBox { get; init; }
+    public Exception? PasswordCheckFailure { get; init; }
+
+    public bool FocusIsPassword() => PasswordCheckFailure is null ? FocusIsInPasswordBox : throw PasswordCheckFailure;
     public string WindowClassName(IntPtr window) => ClassName;
 
     public IReadOnlyList<ClipboardFormatData> ClipboardFormats()
