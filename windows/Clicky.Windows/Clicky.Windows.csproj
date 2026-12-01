@@ -9,9 +9,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Clicky.Windows</RootNamespace>
     <AssemblyName>Clicky</AssemblyName>
-    <!-- Foundry Local's runtime package sets RuntimeIdentifier to the SDK's (win-x64) when none is given, but only at build
-         time; listing it here makes restore produce the matching assets. Clicky only ships win-x64. -->
-    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <!-- Clicky only ships win-x64. Every build names it (Foundry Local 2.2.1 did this for us; 2.5 no longer does) so
+         foundry_local.dll and onnxruntime.dll land beside Clicky.exe, where FoundryLocalRuntime and the ORT preload load
+         them, in a plain `dotnet build` as in publish. The output path stays bin\<config>\<tfm>\. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
 
     <!-- WPF draws the panel and overlay. WinForms is only used for NotifyIcon
          (WPF has no tray icon), so keep its implicit usings off to avoid
@@ -31,7 +33,6 @@
        security fixes arrive without a republish. Not single-file: Whisper.net, foundry_local.dll and the ONNX Runtime
        preload all need their native DLLs beside Clicky.exe. `publish.ps1 -Giveaway` publishes self-contained for other PCs. -->
   <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
   </PropertyGroup>
 
