@@ -371,6 +371,23 @@ public sealed class VoiceKokoroCoverageTests : IDisposable
     }
 
     [Fact]
+    public async Task AV11Voice_KeepsItsPrerenderedLines_AfterAConfigSavePreparesTheSameVoiceAgain()
+    {
+        ToneModel model = new();
+        WriteV11Voice("af_sol", 0.1f);
+        using KokoroLocalSpeaker speaker = new((_, _, _) => Task.FromResult(Path.Combine(temporaryFolderPath, "model.onnx")), model.Load,
+            () => new KokoroLocalSpeakerTests.FakeWavePlayer(), new KokoroLocalSpeakerTests.RecordingFallbackSpeaker(), null, () => "speakers",
+            voiceName => Path.Combine(temporaryFolderPath, $"{voiceName.ToLowerInvariant()}.bin")) { PrerenderedLines = ["One moment."] };
+        await WaitForStatusAsync(speaker, () => speaker.Prepare(new VoiceSettings { KokoroVoice = "af_sol" }), "Voice model ready.");
+        speaker.Prepare(new VoiceSettings { KokoroVoice = "af_sol" }); // What any config save does, such as picking the answering backend.
+        int callsBefore = model.SynthesizeCallCount;
+
+        await speaker.SpeakAsync("One moment.", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(callsBefore, model.SynthesizeCallCount);
+    }
+
+    [Fact]
     public async Task LinesThatOnlyPoint_StartBeforeAnySound_OrInTurnOnceSpeechIsPlaying()
     {
         KokoroLocalSpeaker speaker = CreateSpeaker(new ToneModel());

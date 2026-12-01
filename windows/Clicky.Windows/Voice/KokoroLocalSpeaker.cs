@@ -472,7 +472,8 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
                 }
 
                 float speed = Speed;
-                if (prerendered is { } cache && cache.Voice == kokoroVoice && cache.Speed == speed &&
+                // By name: every config save reads a v1.1 voice from its file again, as a new object with the same features.
+                if (prerendered is { } cache && cache.Voice.Name == kokoroVoice.Name && cache.Speed == speed &&
                     cache.Samples.TryGetValue(spokenLine.Text, out float[]? prerenderedSamples))
                 {
                     QueueStartOfThisLine();
