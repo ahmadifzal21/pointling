@@ -2,16 +2,18 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.22000.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.22000.0</TargetFramework>
     <!-- Builds against the Windows 11 SDK (borderless capture) but still runs on Windows 10 2004+. -->
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Clicky.Windows</RootNamespace>
     <AssemblyName>Clicky</AssemblyName>
-    <!-- Foundry Local's runtime package sets RuntimeIdentifier to the SDK's (win-x64) when none is given, but only at build
-         time; listing it here makes restore produce the matching assets. Clicky only ships win-x64. -->
-    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <!-- Clicky only ships win-x64. Every build names it (Foundry Local 2.2.1 did this for us; 2.5 no longer does) so
+         foundry_local.dll and onnxruntime.dll land beside Clicky.exe, where FoundryLocalRuntime and the ORT preload load
+         them, in a plain `dotnet build` as in publish. The output path stays bin\<config>\<tfm>\. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
 
     <!-- WPF draws the panel and overlay. WinForms is only used for NotifyIcon
          (WPF has no tray icon), so keep its implicit usings off to avoid
@@ -22,20 +24,16 @@
     <!-- PerMonitorV2 DPI awareness lives in the manifest so every Win32 API
          we call reports physical pixels. See PORTING-PLAN.md "Coordinates". -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <!-- WFAC010 is a WinForms-only analyzer suggesting Application.SetHighDpiMode. This is a
+    <!-- WFAC010 (WFO0003 from .NET 9) is a WinForms-only analyzer suggesting Application.SetHighDpiMode. This is a
          WPF app, where the manifest is the correct place to declare DPI awareness. -->
-    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>
   </PropertyGroup>
 
-  <!-- Single-file, self-contained publish: `dotnet publish -c Release` → one Clicky.exe.
-       Only applied while publishing, so the (framework-dependent) test project can
-       still reference this project for normal builds. -->
+  <!-- Publish is a framework-dependent folder (windows/publish.ps1): it runs on the newest installed .NET patch, so runtime
+       security fixes arrive without a republish. Not single-file: Whisper.net, foundry_local.dll and the ONNX Runtime
+       preload all need their native DLLs beside Clicky.exe. `publish.ps1 -Giveaway` publishes self-contained for other PCs. -->
   <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <SelfContained>true</SelfContained>
-    <PublishSingleFile>true</PublishSingleFile>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
   </PropertyGroup>
 
   <ItemGroup>
@@ -60,41 +58,33 @@
     <PackageReference Include="KokoroSharp" Version="0.8.4" GeneratePathProperty="true" ExcludeAssets="build;buildTransitive" />
     <PackageReference Include="KokoroSharp.CPU" Version="0.8.4" />
     <!-- LLamaSharp (MIT) runs GGUF models through llama.cpp: the dictation correction model, qwen2.5-1.5b by default (E12). Vulkan reaches the GPU. -->
-    <PackageReference Include="LLamaSharp" Version="0.27.0" />
-    <PackageReference Include="LLamaSharp.Backend.Vulkan.Windows" Version="0.27.0" />
+    <PackageReference Include="LLamaSharp" Version="0.30.0" />
+    <PackageReference Include="LLamaSharp.Backend.Vulkan.Windows" Version="0.30.0" />
     <!-- Foundry Local (MIT, in-process): the live speech model, the default speech-to-text since E10 T10.8. -->
-    <PackageReference Include="Microsoft.AI.Foundry.Local" Version="2.2.1" />
+    <PackageReference Include="Microsoft.AI.Foundry.Local" Version="2.5.0" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
   </ItemGroup>
 
-  <!-- Kokoro voices (0.5 MB each) load from voices\ beside the exe (KokoroVoiceManager reads AppContext.BaseDirectory),
-       so they ship as loose files, not inside the single-file bundle. Only the top-level v1.0 voices: voices-zh needs the
-       separate Chinese model. -->
+  <!-- Kokoro voices (0.5 MB each) load from voices\ beside the exe (KokoroVoiceManager reads AppContext.BaseDirectory).
+       Only the top-level v1.0 voices: voices-zh needs the separate Chinese model. -->
   <ItemGroup>
     <None Include="$(PkgKokoroSharp)\content\voices\*.npy" Link="voices\%(Filename)%(Extension)" Visible="false"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- The voices above are Apache-2.0 (Kokoro): a copy of the license and the credits travel with every build. -->
     <None Include="..\..\CREDITS.md;..\..\LICENSE-APACHE;..\..\LICENSE" Visible="false"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- Whisper.net looks for its native DLLs only in runtimes\ next to the exe, not in the folder the single-file
-       bundle extracts to (a bundled publish fails with "Native Library not found in default paths"). So publish
-       ships Clicky.exe plus a runtimes\ folder holding just the win-x64 CPU and Vulkan builds. -->
+  <!-- Whisper.net looks for its native DLLs only in runtimes\ next to the exe, so publish keeps just the win-x64 CPU and
+       Vulkan builds there and drops the other platforms'. -->
   <Target Name="KeepWhisperNativeLibrariesBesideExe" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
       <!-- ONNX Runtime's import libraries (onnxruntime.lib) are for C++ linking only. -->
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.lib'" />
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('runtimes'))&#xA;                                        And !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Contains('win-x64'))" />
-      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('runtimes'))" ExcludeFromSingleFile="true" />
-      <!-- Foundry Local's runtime arrives as plain content, which would be packed into the bundle where P/Invoke can't load it;
-           keep foundry_local.dll beside Clicky.exe, with the ONNX Runtime DLLs it links against (onnxruntime, -genai,
-           providers_shared; Kokoro shares onnxruntime.dll) and its Windows ML helper. Bundled, those extract to a temp folder
-           foundry_local.dll can't see, and the SDK fails with "Dll was not found". -->
-      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="'%(Filename)' == 'foundry_local' Or '%(Filename)' == 'Microsoft.Windows.AI.MachineLearning' Or $([System.String]::Copy('%(Filename)').StartsWith('onnxruntime'))" ExcludeFromSingleFile="true" />
     </ItemGroup>
   </Target>
 

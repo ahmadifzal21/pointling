@@ -60,7 +60,7 @@ public sealed class InputTextInsertionCoverageTests
 
         Assert.Empty(platform.SentKeys);
         Assert.Equal("my secret", platform.ClipboardText);
-        Assert.Equal(BitConverter.GetBytes(0), ((MemoryStream)platform.LastCopied!.GetData("CanIncludeInClipboardHistory")).ToArray());
+        Assert.Equal(BitConverter.GetBytes(0), ((MemoryStream)platform.LastCopied!.GetData("CanIncludeInClipboardHistory")!).ToArray());
         Assert.Equal("Text insertion: PasswordField, copied only, restore not needed.", Assert.Single(platform.LogLines));
     }
 
@@ -217,7 +217,7 @@ public sealed class InputTextInsertionCoverageTests
         Assert.Equal(100, platform.Delays.Count(milliseconds => milliseconds == 20));
         Assert.Empty(platform.SentKeys); // Ctrl+Alt+V never goes out.
         Assert.Equal("x", platform.ClipboardText);
-        Assert.Equal(BitConverter.GetBytes(0), ((MemoryStream)platform.LastCopied!.GetData("CanIncludeInClipboardHistory")).ToArray());
+        Assert.Equal(BitConverter.GetBytes(0), ((MemoryStream)platform.LastCopied!.GetData("CanIncludeInClipboardHistory")!).ToArray());
     }
 
     // Pins current behaviour: only clipboard (COM/External) errors are handled; anything else escapes to the caller.
@@ -276,9 +276,9 @@ public sealed class InputTextInsertionCoverageTests
         DataObject data = TextInsertion.PrivateText("secret note");
 
         Assert.Equal("secret note", data.GetData(DataFormats.UnicodeText));
-        Assert.Equal(new byte[4], ((MemoryStream)data.GetData("ExcludeClipboardContentFromMonitorProcessing")).ToArray());
-        Assert.Equal(BitConverter.GetBytes(0), ((MemoryStream)data.GetData("CanIncludeInClipboardHistory")).ToArray());
-        Assert.Equal(BitConverter.GetBytes(0), ((MemoryStream)data.GetData("CanUploadToCloudClipboard")).ToArray());
+        Assert.Equal(new byte[4], ((MemoryStream)data.GetData("ExcludeClipboardContentFromMonitorProcessing")!).ToArray());
+        Assert.Equal(BitConverter.GetBytes(0), ((MemoryStream)data.GetData("CanIncludeInClipboardHistory")!).ToArray());
+        Assert.Equal(BitConverter.GetBytes(0), ((MemoryStream)data.GetData("CanUploadToCloudClipboard")!).ToArray());
     }
 
     [Theory]
@@ -402,7 +402,7 @@ file sealed class FakeTextInsertionPlatform : TextInsertion.ITextInsertionPlatfo
     {
         if (SetDataFailure is not null) throw SetDataFailure;
         LastCopied = data;
-        Copy([Text((string)data.GetData(DataFormats.UnicodeText))]);
+        Copy([Text((string)data.GetData(DataFormats.UnicodeText)!)]);
     }
 
     public void SetClipboardFormats(IReadOnlyList<ClipboardFormatData> formats)

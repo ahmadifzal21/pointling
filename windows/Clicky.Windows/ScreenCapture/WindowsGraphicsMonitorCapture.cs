@@ -121,7 +121,7 @@ internal sealed class WindowsGraphicsMonitorCapture : IDisposable
         try
         {
             Guid dxgiDeviceInterfaceId = DxgiDeviceInterfaceId;
-            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(d3d11DevicePointer, ref dxgiDeviceInterfaceId, out dxgiDevicePointer));
+            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(d3d11DevicePointer, in dxgiDeviceInterfaceId, out dxgiDevicePointer));
             Marshal.ThrowExceptionForHR(CreateDirect3D11DeviceFromDXGIDevice(dxgiDevicePointer, out winrtDevicePointer));
             return MarshalInterface<IDirect3DDevice>.FromAbi(winrtDevicePointer);
         }

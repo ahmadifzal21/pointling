@@ -39,7 +39,7 @@ project, not affiliated with Farza's team or their official app, [HeyClicky](htt
     own API with your key, or a server that speaks it). A local model keeps everything on your PC but needs a strong
     GPU: on a laptop's built-in graphics a 2B model took 3–11 s and pointed at the right thing about 2 times in 8, against
     Claude's 5 and Codex's 8.
-- **To build from source:** the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
+- **To build from source:** the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 - **Disk space:** about 1 GB for the speech models, downloaded on first run.
 
 A GPU isn't needed. Speech runs on the CPU (Whisper can use a Vulkan GPU if there is one).
@@ -52,19 +52,19 @@ A GPU isn't needed. Speech runs on the CPU (Whisper can use a Vulkan GPU if ther
 git clone https://github.com/ahmadifzal21/clicky-windows.git
 cd clicky-windows\windows
 dotnet build Clicky.Windows.sln -c Release
-.\Clicky.Windows\bin\Release\net8.0-windows10.0.22000.0\Clicky.exe
+.\Clicky.Windows\bin\Release\net10.0-windows10.0.22000.0\Clicky.exe
 ```
 
 ### A portable build
 
 ```powershell
-cd windows\Clicky.Windows
-dotnet publish -c Release
+pwsh -File windows\publish.ps1            # for this PC: uses the installed .NET, which keeps getting security patches
+pwsh -File windows\publish.ps1 -Giveaway  # for another PC: includes .NET, so nothing needs installing there
 ```
 
-The output in `bin\Release\net8.0-windows10.0.22000.0\win-x64\publish\` is a self-contained `Clicky.exe` (no .NET install
-needed) plus two folders that must stay next to it: `runtimes\` (the speech engine's native libraries) and `voices\` (the
-Kokoro voices). Copy the whole folder.
+The output is a folder in `windows\publish\` named after the commit, plus a zip of it (with a `.sha256` file) in
+`releases\`. `Clicky.exe` needs the DLLs and the `runtimes\` and `voices\` folders beside it, so copy the whole folder.
+Keep the previous zip until the new build has run for a day: it is the way back.
 
 ### What happens the first time
 

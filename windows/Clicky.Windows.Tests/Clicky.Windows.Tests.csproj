@@ -2,15 +2,15 @@
 
   <PropertyGroup>
     <!-- -windows so this project can reference the WPF app. -->
-    <TargetFramework>net8.0-windows10.0.22000.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.22000.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
 
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <!-- Foundry Local's runtime package sets RuntimeIdentifier to the SDK's (win-x64) when none is given, but only at build
-         time; listing it here makes restore produce the matching assets. Clicky only ships win-x64. -->
-    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <!-- Same as the app: win-x64 puts foundry_local.dll and onnxruntime.dll beside the test DLL, where the app's loaders look. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
   </PropertyGroup>
 
   <!-- Coverage gate: `dotnet test -p:CollectCoverage=true` fails below 100% line and branch on Clicky.Windows.
