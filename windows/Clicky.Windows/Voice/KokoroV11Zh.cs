@@ -74,7 +74,7 @@ internal static class KokoroV11Zh
     private static readonly HashSet<int> TokensWithoutASymbol =
         [.. "ꭧɚɥɻɤ↓→↗↘".Where(Tokenizer.Vocab.ContainsKey).Select(symbol => Tokenizer.Vocab[symbol])];
 
-    public static KokoroInference Load(string modelFilePath) => LoadByInputNames(modelFilePath, TokensWithoutASymbol.Contains);
+    public static KokoroInference Load(string modelFilePath, bool spinning) => LoadByInputNames(modelFilePath, spinning, TokensWithoutASymbol.Contains);
 
     /// <summary>A v1.1 voice file: raw float32 [510, 1, 256], the same shape KokoroSharp's .npy voices hold.</summary>
     public static KokoroVoice ReadVoice(string voiceFilePath)
@@ -91,9 +91,9 @@ internal static class KokoroV11Zh
     /// tokens; app threads), but with the token input found by type rather than by name.
     /// </summary>
     [ExcludeFromCodeCoverage(Justification = "Opens and runs a real ONNX model; Synthesize, which builds its inputs, is tested with a fake run.")]
-    private static KokoroInference LoadByInputNames(string modelFilePath, Func<int, bool> dropToken)
+    private static KokoroInference LoadByInputNames(string modelFilePath, bool spinning, Func<int, bool> dropToken)
     {
-        InferenceSession session = new(modelFilePath, new SessionOptions { InterOpNumThreads = 1 });
+        InferenceSession session = new(modelFilePath, KokoroInference.CreateSessionOptions(spinning));
         string tokensInput = session.InputMetadata.First(input => input.Value.ElementType == typeof(long)).Key;
 
         float[] Run(IReadOnlyCollection<NamedOnnxValue> inputs)

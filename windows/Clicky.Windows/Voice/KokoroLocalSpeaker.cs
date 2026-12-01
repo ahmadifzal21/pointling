@@ -80,12 +80,22 @@ internal static class SpokenLines
 internal sealed record KokoroInference(Func<int[], float[,,], float, float[]> Synthesize, Action Release)
 {
     [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Opens the real 320 MB Kokoro ONNX model; tests stand in a fake KokoroInference.")]
-    public static KokoroInference Load(string modelFilePath)
+    public static KokoroInference Load(string modelFilePath, bool spinning)
     {
-        // ORT's default threads (one per physical core, pinned) instead of KokoroSharp's 8 unpinned: 25 % faster first chunks
-        // on the Core Ultra 5 125H (KokoroInferenceBench, 12 Nov: 983 against 1311 ms median at 31 tokens).
-        KokoroModel kokoroModel = new(modelFilePath, new SessionOptions { InterOpNumThreads = 1 });
+        KokoroModel kokoroModel = new(modelFilePath, CreateSessionOptions(spinning));
         return new KokoroInference((tokens, voiceStyle, speed) => kokoroModel.Infer(tokens, voiceStyle, speed), kokoroModel.Dispose);
+    }
+
+    /// <summary>
+    /// Both Kokoro models' session options. ORT's default thread count (one per physical core, pinned) instead of KokoroSharp's 8
+    /// unpinned: 25 % faster first chunks (KokoroInferenceBench, 12 Nov). Spin-waiting off unless asked for: on a busy PC the
+    /// spinning threads stall each other (#48: 1,168–1,222 against 2,890–3,618 ms per chunk with 6 busy cores).
+    /// </summary>
+    internal static SessionOptions CreateSessionOptions(bool spinning)
+    {
+        SessionOptions options = new() { InterOpNumThreads = 1 };
+        options.AddSessionConfigEntry("session.intra_op.allow_spinning", spinning ? "1" : "0");
+        return options;
     }
 }
 
@@ -137,7 +147,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
 
     /// <summary>The voice name, download progress and cancellation -> the model file for that voice (v1.0, or v1.1 for its voices).</summary>
     private readonly Func<string, Action<int>, CancellationToken, Task<string>> ensureModelDownloadedAsync;
-    private readonly Func<string, KokoroInference> loadKokoroInference;
+    private readonly Func<string, bool, KokoroInference> loadKokoroInference;
     private readonly Func<string, string> getV11VoiceFilePath;
     private readonly KokoroAudioOutput audioOutput;
     private readonly ITextToSpeechSpeaker fallbackSpeaker;
@@ -246,15 +256,15 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
             ? KokoroV11Zh.EnsureDownloadedAsync(voiceName, reportDownloadPercent, cancellationToken)
             : EnsureModelDownloadedAsync(reportDownloadPercent, cancellationToken);
 
-    internal static KokoroInference LoadModelFile(string modelFilePath) =>
-        KokoroV11Zh.IsModelFile(modelFilePath) ? KokoroV11Zh.Load(modelFilePath) : KokoroInference.Load(modelFilePath);
+    internal static KokoroInference LoadModelFile(string modelFilePath, bool spinning) =>
+        KokoroV11Zh.IsModelFile(modelFilePath) ? KokoroV11Zh.Load(modelFilePath, spinning) : KokoroInference.Load(modelFilePath, spinning);
 
     /// <summary>
     /// Takes the download, model, sound output and fallback voice so tests run without the network, the model or speakers,
     /// and the wait between load attempts so they needn't wait 30 s.
     /// </summary>
     internal KokoroLocalSpeaker(Func<string, Action<int>, CancellationToken, Task<string>> ensureModelDownloadedAsync,
-        Func<string, KokoroInference> loadKokoroInference, Func<IWavePlayer> createWavePlayer, ITextToSpeechSpeaker fallbackSpeaker,
+        Func<string, bool, KokoroInference> loadKokoroInference, Func<IWavePlayer> createWavePlayer, ITextToSpeechSpeaker fallbackSpeaker,
         Func<int, TimeSpan>? getRetryDelayAfterFailedAttempts = null, Func<string?>? getDefaultOutputDeviceId = null,
         Func<string, string>? getV11VoiceFilePath = null)
     {
@@ -381,10 +391,10 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
             queuedByteCount += sampleBytes.Length;
         }
 
-        // What each turn's speed depended on: the spin setting (spin=default until it is configurable), voice, first-chunk rule,
+        // What each turn's speed depended on: spin-waiting as the model was loaded, voice, first-chunk rule,
         // and the PC's free memory and CPU load since windowStart.
         string DescribeSpeechConditions(MachineLoad.CpuTimes windowStart) =>
-            $"spin=default voice={kokoroVoice.Name} firstChunk={voiceSettings.KokoroFirstChunk.ToString().ToLowerInvariant()} " +
+            $"spin={(isLoadedWithSpinning ? "on" : "off")} voice={kokoroVoice.Name} firstChunk={voiceSettings.KokoroFirstChunk.ToString().ToLowerInvariant()} " +
             MachineLoad.Describe(windowStart);
 
         double GetAudioSeconds(float[] samples) => samples.Length / (double)KokoroPlayback.waveFormat.SampleRate;
@@ -575,6 +585,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
 
     /// <summary>Whether the loaded model is v1.1-zh; a voice of the other model needs a restart (the model loads once).</summary>
     private bool? isLoadedModelV11;
+    private bool isLoadedWithSpinning;
 
     private void SelectVoice(string kokoroVoiceName)
     {
@@ -642,7 +653,8 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
             if (KokoroV11Zh.IsV11Voice(voiceName)) SelectVoice(voiceName); // Its voice file has just been downloaded too.
             ReportStatus("Loading voice model...");
             Stopwatch loadStopwatch = Stopwatch.StartNew();
-            kokoroInference = await Task.Run(() => loadKokoroInference(modelFilePath), cancellationToken);
+            bool spinning = voiceSettings.KokoroSpinning;
+            kokoroInference = await Task.Run(() => loadKokoroInference(modelFilePath, spinning), cancellationToken);
             KokoroInference warmUpInference = kokoroInference;
             // The first synthesis also loads the phonemizer's dictionaries (measured 3.5 s to first sound cold against
             // ~2 s warm), so pay that now rather than on the first reply. Skipped when no voice files were found.
@@ -655,6 +667,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
 
             loadedKokoroInference = kokoroInference;
             isLoadedModelV11 = KokoroV11Zh.IsV11Voice(voiceName);
+            isLoadedWithSpinning = spinning;
             _ = audioOutput.GetOrOpenAsync(); // Open the sound device now too, so the first reply doesn't wait for it.
             Console.WriteLine($"Kokoro loaded and warmed up in {loadStopwatch.ElapsedMilliseconds} ms from {modelFilePath}");
             if (selectedKokoroVoice is { } prerenderVoice && PrerenderedLines.Count > 0)

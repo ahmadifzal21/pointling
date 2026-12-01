@@ -375,6 +375,13 @@ public sealed class VoiceSettings
     public KokoroFirstChunk KokoroFirstChunk { get; set; } = KokoroFirstChunk.Line;
 
     /// <summary>
+    /// Lets ONNX Runtime's Kokoro threads spin-wait between steps (ORT's own default). Off by default: when other programs hold
+    /// the cores, spinning threads stall each other and made answer chunks about 2.5× slower (#48). Kept for the on/off A/B and
+    /// as the rollback; read when the model loads, so a change applies at the next launch.
+    /// </summary>
+    public bool KokoroSpinning { get; set; }
+
+    /// <summary>
     /// Seconds after the key release before a voice question still waiting for its answer hears a short waiting phrase
     /// ("one moment."); 0 turns waiting phrases off.
     /// </summary>

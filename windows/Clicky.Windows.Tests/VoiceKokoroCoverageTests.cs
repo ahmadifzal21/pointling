@@ -268,8 +268,8 @@ public sealed class VoiceKokoroCoverageTests : IDisposable
     [Fact]
     public void LoadingAModelFileThatIsntThere_FailsWithOnnxRuntimesError_ForEitherModel()
     {
-        Assert.ThrowsAny<OnnxRuntimeException>(() => KokoroLocalSpeaker.LoadModelFile(Path.Combine(KokoroV11Zh.FolderPath, $"missing-{Guid.NewGuid():N}.onnx")));
-        Assert.ThrowsAny<OnnxRuntimeException>(() => KokoroLocalSpeaker.LoadModelFile(Path.Combine(temporaryFolderPath, "missing.onnx")));
+        Assert.ThrowsAny<OnnxRuntimeException>(() => KokoroLocalSpeaker.LoadModelFile(Path.Combine(KokoroV11Zh.FolderPath, $"missing-{Guid.NewGuid():N}.onnx"), spinning: false));
+        Assert.ThrowsAny<OnnxRuntimeException>(() => KokoroLocalSpeaker.LoadModelFile(Path.Combine(temporaryFolderPath, "missing.onnx"), spinning: true));
     }
 
     // ---- KokoroLocalSpeaker ----
@@ -282,7 +282,7 @@ public sealed class VoiceKokoroCoverageTests : IDisposable
         public int SynthesizeCallCount => Volatile.Read(ref synthesizeCallCount);
         public List<int> ChunkLengths { get; } = [];
 
-        public KokoroInference Load(string modelFilePath) => new((tokens, _, _) =>
+        public KokoroInference Load(string modelFilePath, bool spinning) => new((tokens, _, _) =>
         {
             Interlocked.Increment(ref synthesizeCallCount);
             lock (ChunkLengths) ChunkLengths.Add(tokens.Length);

@@ -260,7 +260,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
     /// <summary>Stands in for the ONNX model: a short tone per chunk, optionally slow, optionally failing on chosen calls.</summary>
     private sealed class FakeKokoroModel
     {
-        public static readonly Func<string, KokoroInference> NeverLoaded = _ => throw new InvalidOperationException("no model in this test");
+        public static readonly Func<string, bool, KokoroInference> NeverLoaded = (_, _) => throw new InvalidOperationException("no model in this test");
 
         private int synthesizeCallCount;
         public System.Collections.Concurrent.ConcurrentQueue<float> Speeds { get; } = new();
@@ -271,7 +271,13 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         public int ReleaseCount => Volatile.Read(ref releaseCount);
         public bool IsReleased => ReleaseCount > 0;
 
-        public KokoroInference Load(string modelFilePath) => new(Synthesize, () => Interlocked.Increment(ref releaseCount));
+        public bool? LoadedWithSpinning { get; private set; }
+
+        public KokoroInference Load(string modelFilePath, bool spinning)
+        {
+            LoadedWithSpinning = spinning;
+            return new(Synthesize, () => Interlocked.Increment(ref releaseCount));
+        }
 
         private float[] Synthesize(int[] tokens, float[,,] voiceStyle, float speed)
         {
@@ -408,11 +414,37 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         Assert.Matches(@"synth \d+ for \d+ tokens, \d+\.\d s of audio, output wait", kokoroTimingLines[2]); // The no-filler turn.
         foreach (string kokoroTimingLine in kokoroTimingLines)
         {
-            Assert.Matches(@" spin=default voice=af_heart firstChunk=phrase availMB=\d+ cpu=\d+%$", kokoroTimingLine);
+            Assert.Matches(@" spin=off voice=af_heart firstChunk=phrase availMB=\d+ cpu=\d+%$", kokoroTimingLine);
             foreach (string field in new[] { "spin=", "voice=", "firstChunk=", "availMB=", "cpu=" })
                 Assert.Single(System.Text.RegularExpressions.Regex.Matches(kokoroTimingLine, field));
         }
     }
+
+    [Theory]
+    [InlineData(false, "off")]
+    [InlineData(true, "on")]
+    public async Task SpinWaiting_IsLoadedAsConfigured_AndEachTurnSaysWhichItWas(bool spinning, string logged)
+    {
+        FakeKokoroModel fakeKokoroModel = new();
+        (KokoroLocalSpeaker kokoroLocalSpeaker, _) = await CreateReadySpeakerAsync(fakeKokoroModel, voiceSettings: new VoiceSettings { KokoroSpinning = spinning });
+        StringWriter capturedConsole = new();
+        TextWriter originalConsoleOut = Console.Out;
+        Console.SetOut(TextWriter.Synchronized(capturedConsole));
+        try
+        {
+            await kokoroLocalSpeaker.SpeakAsync("That's the Save button.", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            Console.SetOut(originalConsoleOut);
+        }
+
+        Assert.Equal(spinning, fakeKokoroModel.LoadedWithSpinning);
+        Assert.Contains($" spin={logged} ", Assert.Single(capturedConsole.ToString().Split(Environment.NewLine), line => line.StartsWith("Kokoro first sound after")));
+    }
+
+    [Fact]
+    public void SpinWaiting_IsOffByDefault() => Assert.False(new VoiceSettings().KokoroSpinning);
 
     [Theory]
     [InlineData(0.9, 0.9f)]
