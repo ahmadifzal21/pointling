@@ -93,6 +93,18 @@ public sealed class ClickyConfiguration
     public bool SaveTurns { get; set; }
 
     /// <summary>
+    /// Writes conversation text to Clicky's log, for debugging: transcripts, replies, dictated phrases and notes, forgotten
+    /// facts. Off by default: the log then holds timings, lengths and call names only. Replaces <c>dictation.logText</c>.
+    /// </summary>
+    public bool LogText { get; set; }
+
+    /// <summary>
+    /// saveTurns records only until this local date and time (e.g. "2026-12-12"), so a trial can't be left recording by mistake.
+    /// With no end date nothing is recorded.
+    /// </summary>
+    public DateTime? SaveTurnsUntil { get; set; }
+
+    /// <summary>
     /// "Start with Windows" (a per-user Run registry value). On start the app sets this from the registry, which is the
     /// truth; changing it here (panel, tray or the file) writes or removes the registry value.
     /// </summary>
@@ -272,12 +284,6 @@ public sealed class DictationSettings
     /// notepad's X cancels). It needs a non-modifier key, which Clicky swallows; "" turns the shortcut off.
     /// </summary>
     public string Shortcut { get; set; } = "ctrl+alt+space";
-
-    /// <summary>
-    /// Writes what each dictation heard, and each phrase before and after correction, to Clicky's log, for tuning. Off by
-    /// default: otherwise dictated text never reaches the log.
-    /// </summary>
-    public bool LogText { get; set; }
 
     /// <summary>Corrects each spoken phrase with a local model; off leaves the free rule cleanup only.</summary>
     public bool Polish { get; set; } = true;

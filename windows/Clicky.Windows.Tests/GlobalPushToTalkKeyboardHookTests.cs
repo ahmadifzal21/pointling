@@ -20,9 +20,9 @@ public sealed class GlobalPushToTalkKeyboardHookTests
         SendKey(VK_F24, isKeyUp: false);
         SendKey(VK_F24, isKeyUp: true);
         Assert.True(SpinWait.SpinUntil(() => observedEvents.Count(e => e.VirtualKeyCode == VK_F24) >= 2, TimeSpan.FromSeconds(5)));
-        Assert.Equal(
-            new[] { new LowLevelKeyboardEvent(VK_F24, true), new LowLevelKeyboardEvent(VK_F24, false) },
-            observedEvents.Where(e => e.VirtualKeyCode == VK_F24).ToArray());
+        LowLevelKeyboardEvent[] f24Events = observedEvents.Where(e => e.VirtualKeyCode == VK_F24).ToArray();
+        Assert.Equal(new[] { true, false }, f24Events.Select(e => e.IsKeyDown).ToArray());
+        Assert.All(f24Events, e => Assert.NotEqual(0u, e.TimeMilliseconds)); // Windows' own time for each key.
 
         keyboardHook.Dispose();
         Assert.False(keyboardHook.IsInstalled);

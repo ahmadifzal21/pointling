@@ -606,7 +606,7 @@ file sealed class ManagerRig : IDisposable
 }
 
 /// <summary>Records the trace messages written on the thread that made it (other tests trace in parallel).</summary>
-file sealed class ThreadTraceCapture : TraceListener
+internal sealed class ThreadTraceCapture : TraceListener
 {
     private readonly int threadId = Environment.CurrentManagedThreadId;
     private readonly List<string> messages = [];

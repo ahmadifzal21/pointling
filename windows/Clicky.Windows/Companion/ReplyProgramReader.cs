@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using Clicky.Windows.Logging;
 
 namespace Clicky.Windows.Companion;
 
@@ -122,7 +123,7 @@ internal sealed class ReplyProgramReader
                     Consume(position);
                     return false;
                 }
-                Trace.TraceWarning($"Reply program ended inside a call: {text[position..].Trim()}");
+                Trace.TraceWarning($"Reply program ended inside a call{(ClickyLogFile.LogText ? $": {text[position..].Trim()}" : "")}.");
                 Consume(text.Length);
                 return false;
             default:

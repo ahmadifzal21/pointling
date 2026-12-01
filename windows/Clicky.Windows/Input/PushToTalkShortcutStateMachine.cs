@@ -21,8 +21,10 @@ public enum PushToTalkShortcutTransition
 /// </summary>
 public sealed class PushToTalkShortcutStateMachine
 {
+    private const uint VK_LCONTROL = 0xA2, VK_RMENU = 0xA5;
     private readonly HashSet<uint> heldModifierVirtualKeyCodes = [];
     private bool isTriggerKeyHeld;
+    private uint? lastLeftControlDownTime;
 
     public PushToTalkShortcutStateMachine(PushToTalkShortcut shortcut)
     {
@@ -36,6 +38,15 @@ public sealed class PushToTalkShortcutStateMachine
     public PushToTalkShortcutTransition HandleKeyboardEvent(LowLevelKeyboardEvent keyboardEvent)
     {
         uint virtualKeyCode = keyboardEvent.VirtualKeyCode;
+        if (keyboardEvent.IsKeyDown && virtualKeyCode == VK_LCONTROL) lastLeftControlDownTime = keyboardEvent.TimeMilliseconds;
+        // AltGr (ctrl+alt on many layouts) arrives as Left Ctrl and Right Alt downs with the same time: typing an AltGr
+        // character is not the shortcut, so both are ignored. A real Ctrl, then Right Alt a moment later, still counts.
+        if (keyboardEvent.IsKeyDown && virtualKeyCode == VK_RMENU && keyboardEvent.TimeMilliseconds == lastLeftControlDownTime)
+        {
+            heldModifierVirtualKeyCodes.Remove(VK_LCONTROL);
+            return Shortcut.TriggerVirtualKeyCode is null ? SetShortcutPressed(AreRequiredModifiersHeld()) : PushToTalkShortcutTransition.None;
+        }
+
         if (ModifierForVirtualKey(virtualKeyCode) != PushToTalkModifierKeys.None)
         {
             bool didHeldModifiersChange = keyboardEvent.IsKeyDown

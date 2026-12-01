@@ -135,11 +135,13 @@ public class ScreenQuestionAnswerTests
 
             StaTestThread.WaitFor(runner.AnswerAsync("where is it", turnId: turnId));
 
-            Assert.Equal([CompanionTurnEventKind.TurnStarted, CompanionTurnEventKind.TranscriptReady, CompanionTurnEventKind.CaptureDone,
-                    CompanionTurnEventKind.ReplyReady, CompanionTurnEventKind.SpeechQueued, CompanionTurnEventKind.SpeechStarted, CompanionTurnEventKind.AnswerHeard, CompanionTurnEventKind.TurnEnded],
+            Assert.Equal([CompanionTurnEventKind.TurnStarted, CompanionTurnEventKind.TranscriptReady, CompanionTurnEventKind.CaptureStarted,
+                    CompanionTurnEventKind.CaptureDone, CompanionTurnEventKind.RequestBuilt, CompanionTurnEventKind.ReplyReady,
+                    CompanionTurnEventKind.SpeechQueued, CompanionTurnEventKind.SpeechStarted, CompanionTurnEventKind.AnswerHeard, CompanionTurnEventKind.TurnEnded],
                 turnEventLog.ReadTurn(turnId).Select(turnEvent => turnEvent.Kind));
-            Assert.Equal("over there. [POINT:none]", turnEventLog.ReadTurn(turnId)[3].Text);
-            Assert.Matches(@"^Turn 1 timing from release: transcript [\d.]+ s, capture [\d.]+ s, answer [\d.]+ s, first line [\d.]+ s, first sound [\d.]+ s, answer heard [\d.]+ s, done [\d.]+ s$",
+            Assert.Equal("over there. [POINT:none]", turnEventLog.ReadTurn(turnId)[5].Text);
+            Assert.Matches(@"^Turn 1 timing from release: transcript [\d.]+ s, capture started [\d.]+ s, capture [\d.]+ s, request built [\d.]+ s \(OCR wait [\d.]+ s\), " +
+                @"answer [\d.]+ s, first line [\d.]+ s, first sound [\d.]+ s, answer heard [\d.]+ s, done [\d.]+ s$",
                 CompanionTurnTiming.Describe(turnEventLog.ReadTurn(turnId)));
         });
 
@@ -405,7 +407,7 @@ public class ScreenQuestionAnswerTests
     }
 
     [Fact]
-    public void AfterReadingWebText_AReplyCanNotStopABackgroundJob() =>
+    public void AfterReadingWebText_AReplyStopsABackgroundJobOnlyFromItsCard() =>
         StaTestThread.Run(() =>
         {
             string root = Path.Combine(Path.GetTempPath(), "clicky-gate-" + Guid.NewGuid().ToString("N"));
@@ -426,10 +428,15 @@ public class ScreenQuestionAnswerTests
                     """)]);
             TypedScreenQuestionRunner runner = new(cursorOverlayManager, displayMonitorCatalog, router, new CompanionConversationHistory(),
                 textToSpeechSpeaker: new FakeSpeaker()) { AgentJobs = jobs };
+            List<(string Body, Action? Action)> cards = [];
+            runner.ShowResultCard = (_, body, _, action) => cards.Add((body, action));
 
             StaTestThread.WaitFor(runner.AnswerAsync("what does this page say"));
 
             Assert.Equal(Clicky.Windows.Agents.AgentJobStatus.Working, job.Status);
+            Assert.Contains("after reading web search results.", Assert.Single(cards).Body);
+            cards[0].Action!();
+            Assert.Equal(Clicky.Windows.Agents.AgentJobStatus.Stopped, job.Status);
         });
 
     [Fact]

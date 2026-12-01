@@ -1,4 +1,5 @@
 using Clicky.Windows.Input;
+using Clicky.Windows.Logging;
 using Clicky.Windows.Voice;
 
 namespace Clicky.Windows.Tests;
@@ -241,6 +242,8 @@ public sealed class VoiceDictationNotepadCoverageTests
     [Theory]
     [InlineData((int)TextInsertionResult.FocusMoved, "Another window came to the front")]
     [InlineData((int)TextInsertionResult.Failed, "Couldn't type the note in.")]
+    [InlineData((int)TextInsertionResult.ModifiersHeld, "A key was still held down")]
+    [InlineData((int)TextInsertionResult.PasswordField, "Not typed into a password field.")]
     public void ANoteThatCantBeTypedIn_StaysOpen_UntilTheXOrTheNextDictation(int result, string expectedStatus) => StaTestThread.Run(() =>
     {
         FakeLiveTranscription live = Live("hello");
@@ -281,8 +284,8 @@ public sealed class VoiceDictationNotepadCoverageTests
     [Fact]
     public void TheTenMinuteLimit_PutsTheNoteOnTheClipboardInstead_AndLogsTheTextWhenAsked() => StaTestThread.Run(() =>
     {
-        bool logTextBefore = DictationPolish.LogText;
-        DictationPolish.LogText = true;
+        bool logTextBefore = ClickyLogFile.LogText;
+        ClickyLogFile.LogText = true;
         try
         {
             FakeLiveTranscription live = Live("hello there");
@@ -305,7 +308,7 @@ public sealed class VoiceDictationNotepadCoverageTests
         }
         finally
         {
-            DictationPolish.LogText = logTextBefore;
+            ClickyLogFile.LogText = logTextBefore;
         }
     });
 

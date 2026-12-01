@@ -1,4 +1,5 @@
 using Clicky.Windows.Companion;
+using Clicky.Windows.Logging;
 
 namespace Clicky.Windows.Tests;
 
@@ -28,6 +29,27 @@ public sealed class ReplyProgramReaderTests
         Assert.Equal(true, call.Arguments[3]);
         Assert.Null(call.Arguments[4]);
         Assert.Equal(end, """trace([[1, 2], [3.5, -4]], 'it\'s "here"\n', {r: 12, "color": "#fff"}, true, null);""".Length);
+    }
+
+    [Fact]
+    public void AReplyThatEndsInsideACall_IsReported_WithItsTextOnlyWithLogTextOn()
+    {
+        using ThreadTraceCapture traceCapture = new();
+        bool logTextBefore = ClickyLogFile.LogText;
+        try
+        {
+            ClickyLogFile.LogText = false;
+            Assert.Empty(Feed(new ReplyProgramReader(), "say(\"the quince is"));
+            ClickyLogFile.LogText = true;
+            Assert.Empty(Feed(new ReplyProgramReader(), "say(\"the quince is"));
+        }
+        finally
+        {
+            ClickyLogFile.LogText = logTextBefore;
+        }
+
+        Assert.Equal(["Reply program ended inside a call.", "Reply program ended inside a call: say(\"the quince is."],
+            traceCapture.Messages.Where(message => message.Contains("ended inside a call")).ToArray());
     }
 
     [Theory]

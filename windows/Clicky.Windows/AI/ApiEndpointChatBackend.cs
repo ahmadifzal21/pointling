@@ -116,7 +116,7 @@ internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettin
             ? AnthropicMessagesProtocol.BuildRequestJson(companionChatRequest, requestSettings.Model, requestSettings.GetMaxTokens())
             : OpenAiChatProtocol.BuildRequestJson(companionChatRequest, requestSettings.Model, useMaxCompletionTokens, requestSettings.GetMaxTokens());
         HttpRequestMessage httpRequest = new(HttpMethod.Post, requestUri) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-        string apiKey = requestSettings.ApiKey?.Trim() ?? "";
+        string apiKey = UserSecret.RevealKey(requestSettings.ApiKey, "apiEndpoint.apiKey");
         if (isAnthropicFormat)
         {
             httpRequest.Headers.Add("anthropic-version", AnthropicMessagesProtocol.ApiVersion);

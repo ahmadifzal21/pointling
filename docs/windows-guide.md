@@ -279,6 +279,7 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | `startWithWindows` | Start Clicky when you sign in. |
 | `readBrowserPage` | Send the visible text of the Chrome or Edge page with each question. |
 | `saveTurns` | Developer option: save each turn's screenshots, request and reply to `%LOCALAPPDATA%\Clicky\turns` (for the bench). Off by default. |
+| `logText` | Developer option: also write what you said, Clicky's replies, dictated text and remembered facts to the log, for debugging. Off by default: the log then holds timings, lengths and names only. Replaces `dictation.logText`. |
 | `claudeCodeCli.model` | `sonnet` (default, fastest), `opus` (about 1 s slower, points better) or `haiku` (no faster here). Any Claude Code model name works. |
 | `codexCli.model` | `gpt-6-luna` (default: the fastest and most accurate Codex model in the bench), `gpt-6.1-sol`, `gpt-6.1-terra`, any other Codex model, or `null` for your `~/.codex/config.toml` choice. |
 | `claudeCodeCli.effort` | How long Claude thinks: `low` (default, fastest), `medium`, `high`. |
@@ -330,8 +331,8 @@ API endpoint you set up (and, for a service like OpenRouter, the model's company
 **What stays visible only to you.** Clicky's cursor, drawings and panel are excluded from screenshots and screen sharing.
 Text read from under your highlight is never written to the log, and password boxes are never read.
 
-**Logs.** `%LOCALAPPDATA%\Clicky\logs` (one file per day, the last 7 kept) contains what you said and what Clicky answered.
-Read a log before sharing it.
+**Logs.** `%LOCALAPPDATA%\Clicky\logs` (one file per day; files more than 7 days old are deleted) holds timings and status
+lines. What you said and what Clicky answered go there only with `logText` on. Read a log before sharing it.
 
 ## 9. Files Clicky keeps
 
@@ -418,7 +419,7 @@ dotnet test Clicky.Windows.Tests        # about 500 tests: parsing, pacing, draw
 - **Pointing and speed bench:** set `CLICKY_BENCH=1` to run the opt-in bench over `windows/bench/cases`. It asks each
   backend and model to find known controls and reports hits and timings to `windows/bench/results/`. Real cases can be
   captured with `saveTurns`.
-- **Architecture notes for coding agents:** [AGENTS.md](../AGENTS.md) and [windows/PORTING-PLAN.md](../windows/PORTING-PLAN.md).
+- **Architecture notes for coding agents:** [AGENTS.md](../AGENTS.md) and [windows/archive/PORTING-PLAN.md](../windows/archive/PORTING-PLAN.md).
 
 Pull requests are welcome. Please keep the safety rules in [section 8](#8-privacy-and-safety) intact.
 

@@ -75,6 +75,29 @@ public sealed class CompanionTurnEventLogTests
     }
 
     [Fact]
+    public void Timing_ShowsABackDatedCaptureStart_TheRequestsOcrWait_AndTheLanding_ButNoOtherStageText()
+    {
+        CompanionTurnEventLog turnEventLog = new();
+        TimeSpan pressCaptureStartedAt = turnEventLog.Elapsed;
+        Thread.Sleep(20); // Talking, before the release.
+        int turnId = turnEventLog.StartTurn("release");
+        turnEventLog.Append(turnId, CompanionTurnEventKind.TranscriptReady, "my private words");
+        turnEventLog.Append(turnId, CompanionTurnEventKind.CaptureStarted, happenedAt: pressCaptureStartedAt);
+        turnEventLog.Append(turnId, CompanionTurnEventKind.CaptureDone);
+        turnEventLog.Append(turnId, CompanionTurnEventKind.RequestBuilt, "OCR wait 0.12 s");
+        turnEventLog.Append(turnId, CompanionTurnEventKind.Pointed, "save");
+        turnEventLog.Append(turnId, CompanionTurnEventKind.PointerLanded);
+        turnEventLog.Append(turnId, CompanionTurnEventKind.TurnEnded);
+
+        string timingLine = CompanionTurnTiming.Describe(turnEventLog.ReadTurn(turnId));
+
+        Assert.Matches(@"^Turn 1 timing from release: transcript \d+\.\d\d s, capture started -\d+\.\d\d s, capture \d+\.\d\d s, " +
+            @"request built \d+\.\d\d s \(OCR wait 0\.12 s\), pointed \d+\.\d\d s, pointer landed \d+\.\d\d s, done \d+\.\d\d s$", timingLine);
+        Assert.DoesNotContain("private", timingLine);
+        Assert.DoesNotContain("save", timingLine);
+    }
+
+    [Fact]
     public void Panel_ShowsTheAnswerWithoutItsPointTag_AndFailures_AndIgnoresOtherEvents()
     {
         Assert.Equal("Answered: it's up top.",

@@ -6,3 +6,9 @@ build/
 releases/
 .claude/
 coding-plans/
+
+# Per-machine knowledge graph and verification output (plan v2 0.1, N16)
+graphify-out/
+reports/workflow-verification-evidence.json
+reports/verification-build/
+snaps/

@@ -11,7 +11,8 @@ namespace Clicky.Windows.AI;
 internal static class CodexCliProtocol
 {
     public static ProcessStartInfo BuildStartInfo(
-        CodexCliBackendSettings settings, IReadOnlyList<string> screenshotFilePaths, string lastMessageFilePath, string workingDirectory)
+        CodexCliBackendSettings settings, IReadOnlyList<string> screenshotFilePaths, string lastMessageFilePath, string workingDirectory,
+        bool isFallback = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(settings.ExecutablePath);
         var startInfo = new ProcessStartInfo(settings.ExecutablePath)
@@ -29,8 +30,8 @@ internal static class CodexCliProtocol
         };
         // --ignore-user-config skips config.toml (hooks, notify, custom provider, xhigh effort): ~6 s instead of 20-28 s per
         // answer. Login still comes from CODEX_HOME; codexCli.model in clicky.config.json picks the model.
-        // --search is a top-level flag, before exec: Codex's built-in web search, read-only (E11 T11.26).
-        if (settings.WebSearch) startInfo.ArgumentList.Add("--search");
+        // --search is a top-level flag, before exec: Codex's built-in web search, read-only (E11 T11.26). Never on a fallback run.
+        if (settings.WebSearch && !isFallback) startInfo.ArgumentList.Add("--search");
         string[] arguments =
         [
             "exec", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral", "--color", "never", "--json",

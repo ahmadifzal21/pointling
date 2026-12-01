@@ -35,6 +35,20 @@ public class CodexCliProtocolTests
     }
 
     [Fact]
+    public void BuildStartInfo_SearchesOnARoutedRun_ButNeverOnAFallbackRun()
+    {
+        CodexCliBackendSettings settings = new() { ExecutablePath = "codex", Model = null, ReasoningEffort = null, WebSearch = true };
+        string[] execArguments =
+        [
+            "exec", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral", "--color", "never", "--json",
+            "--output-last-message", "out.txt", "--image", "screen-1.jpg", "--", "-"
+        ];
+
+        Assert.Equal(["--search", .. execArguments], CodexCliProtocol.BuildStartInfo(settings, ["screen-1.jpg"], "out.txt", ".").ArgumentList);
+        Assert.Equal(execArguments, CodexCliProtocol.BuildStartInfo(settings, ["screen-1.jpg"], "out.txt", ".", isFallback: true).ArgumentList);
+    }
+
+    [Fact]
     public void BuildStartInfo_WithoutModelOrImages_OmitsThoseFlags()
     {
         var startInfo = CodexCliProtocol.BuildStartInfo(new CodexCliBackendSettings { Model = null, ReasoningEffort = null, WebSearch = false }, [], "out.txt", ".");

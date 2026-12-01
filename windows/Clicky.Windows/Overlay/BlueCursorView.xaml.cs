@@ -102,6 +102,9 @@ public partial class BlueCursorView : UserControl
     /// <summary>True from take-off until the buddy is back following the mouse.</summary>
     internal bool IsPointing => companionMotion != CompanionMotion.FollowingMouse;
 
+    /// <summary>Raised when a <see cref="PointAt"/> flight reaches its target.</summary>
+    internal event Action? LandedAtTarget;
+
     /// <summary>
     /// Flies from wherever the buddy is now to beside <paramref name="targetInOverlayDips"/>, says
     /// <paramref name="bubbleText"/> (or a random pointer phrase), holds, then flies back to the mouse.
@@ -297,6 +300,7 @@ public partial class BlueCursorView : UserControl
     private void StartPointingAtTarget()
     {
         companionMotion = CompanionMotion.PointingAtTarget;
+        LandedAtTarget?.Invoke();
         phaseElapsedSeconds = 0;
         EaseTriangleBackToRest();
         PointingBubbleText.Text = "";

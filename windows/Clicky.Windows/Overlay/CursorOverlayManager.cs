@@ -73,6 +73,9 @@ internal sealed class CursorOverlayManager : IDisposable
     /// <summary>Raised when the overlay is shown or hidden, or the voice state changes; the tray panel mirrors it.</summary>
     public event Action<bool, CompanionVoiceState>? CompanionStatusChanged;
 
+    /// <summary>The buddy reached what <see cref="PointAt"/> sent it to (the flight takes 0.6–1.4 s).</summary>
+    public event Action? PointerLanded;
+
     public bool IsOverlayVisible { get; private set; }
 
     /// <summary>Whether any overlay window is shown right now (even invisibly, during <see cref="WarmUp"/>).</summary>
@@ -166,7 +169,7 @@ internal sealed class CursorOverlayManager : IDisposable
         // Per-frame like the Mac's 16 ms tracking timer, but synced to WPF's own render so motion never tears.
         // Subscribed only while visible: a hidden Clicky should cost nothing.
         CompositionTarget.Rendering += FollowMouseForRenderedFrame;
-        CompanionStatusChanged?.Invoke(true, currentVoiceState);
+        CompanionStatusChanged?.Invoke(true, DisplayedVoiceState);
     }
 
     private void HideOverlays()
@@ -182,7 +185,7 @@ internal sealed class CursorOverlayManager : IDisposable
         if (!IsOverlayVisible) return;
         IsOverlayVisible = false;
         CompositionTarget.Rendering -= FollowMouseForRenderedFrame;
-        CompanionStatusChanged?.Invoke(false, currentVoiceState);
+        CompanionStatusChanged?.Invoke(false, DisplayedVoiceState);
     }
 
     private void FollowMouseForRenderedFrame(object? sender, EventArgs eventArgs)
@@ -356,11 +359,35 @@ internal sealed class CursorOverlayManager : IDisposable
     private CompanionVoiceState currentVoiceState = CompanionVoiceState.Idle;
     private string? currentResponseText;
 
+    /// <summary>While true, Listening is drawn (and reported to the panel) as Idle; the voice state itself is unchanged.</summary>
+    private bool isListeningCueHeld;
+
+    /// <summary>What the overlay and panel show: the voice state, except a held Listening cue.</summary>
+    private CompanionVoiceState DisplayedVoiceState =>
+        isListeningCueHeld && currentVoiceState == CompanionVoiceState.Listening ? CompanionVoiceState.Idle : currentVoiceState;
+
     public void SetVoiceState(CompanionVoiceState voiceState)
     {
         currentVoiceState = voiceState;
-        ForEachCompanionView(blueCursorView => blueCursorView.SetVoiceState(voiceState));
-        CompanionStatusChanged?.Invoke(IsOverlayVisible, voiceState);
+        ShowVoiceState();
+    }
+
+    /// <summary>
+    /// Holds back the Listening cue while a press waits for the microphone's first samples (words said before then are lost),
+    /// without changing the voice state that the walkthrough and announcements read.
+    /// </summary>
+    public void HoldListeningCue(bool isHeld)
+    {
+        if (isListeningCueHeld == isHeld) return;
+        isListeningCueHeld = isHeld;
+        ShowVoiceState();
+    }
+
+    private void ShowVoiceState()
+    {
+        CompanionVoiceState displayedVoiceState = DisplayedVoiceState;
+        ForEachCompanionView(blueCursorView => blueCursorView.SetVoiceState(displayedVoiceState));
+        CompanionStatusChanged?.Invoke(IsOverlayVisible, displayedVoiceState);
     }
 
     public void SetAudioPowerLevel(double audioPowerLevel) =>
@@ -403,7 +430,8 @@ internal sealed class CursorOverlayManager : IDisposable
             {
                 CursorOverlayWindow cursorOverlayWindow = createOverlayWindow(displayMonitor, displayMonitorCatalog.RequestRefresh);
                 cursorOverlayWindow.BlueCursorView.GetOverlaySettings = () => GetOverlaySettings();
-                cursorOverlayWindow.BlueCursorView.SetVoiceState(currentVoiceState);
+                cursorOverlayWindow.BlueCursorView.LandedAtTarget += () => PointerLanded?.Invoke();
+                cursorOverlayWindow.BlueCursorView.SetVoiceState(DisplayedVoiceState);
                 if (currentResponseText is not null) cursorOverlayWindow.BlueCursorView.ShowResponseText(currentResponseText);
                 replacementWindows.Add(cursorOverlayWindow);
                 if (!IsOverlayVisible) continue;
@@ -423,8 +451,23 @@ internal sealed class CursorOverlayManager : IDisposable
         cursorOverlayWindows = replacementWindows;
     }
 
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "The guard only fires when queuing the work runs out of " +
+        "memory, which a test can't cause; the work is QueueRaiseOverlays, which is tested.")]
     private void HandleForegroundChanged(IntPtr eventHook, uint eventType, IntPtr windowHandle,
         int objectId, int childId, uint eventThreadId, uint eventTime)
+    {
+        // Called straight from user32, outside WPF's exception handling: an exception escaping it ends Clicky (0xC000041D).
+        try
+        {
+            QueueRaiseOverlays();
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceWarning($"Overlay foreground hook failed: {exception.Message}");
+        }
+    }
+
+    private void QueueRaiseOverlays()
     {
         // Out-of-context callbacks arrive on the registering thread; defer until the new foreground is settled.
         if (isDisposed) return;

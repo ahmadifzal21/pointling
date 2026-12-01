@@ -42,7 +42,9 @@ public sealed class AppShellLoggingCoverageTests : IDisposable
         string logsFolderPath = Path.Combine(temporaryFolderPath, "logs");
         Directory.CreateDirectory(logsFolderPath);
         string OldLogPath(int day) => Path.Combine(logsFolderPath, $"clicky-202001{day:00}.log");
-        for (int day = 1; day <= 9; day++) File.WriteAllText(OldLogPath(day), "old");
+        for (int day = 1; day <= 4; day++) File.WriteAllText(OldLogPath(day), "old");
+        string yesterdaysLogPath = Path.Combine(logsFolderPath, $"clicky-{DateTime.Now.AddDays(-1):yyyyMMdd}.log");
+        File.WriteAllText(yesterdaysLogPath, "recent");
         File.SetAttributes(OldLogPath(1), FileAttributes.ReadOnly); // Deleting it is refused.
         ClickyLogFile.LogsFolderPath = logsFolderPath;
 
@@ -53,12 +55,13 @@ public sealed class AppShellLoggingCoverageTests : IDisposable
         Console.WriteLine("hello from the test");
         Trace.TraceWarning("a trace warning");
 
-        // Ten files, the newest seven kept: the three oldest go, except the two that can't be deleted right now.
+        // Only six files, but the 2020 ones are years old: they go, except the two that can't be deleted right now.
         Assert.True(File.Exists(OldLogPath(1)));
         Assert.True(File.Exists(OldLogPath(2)));
         Assert.False(File.Exists(OldLogPath(3)));
-        Assert.True(File.Exists(OldLogPath(4)));
-        string todaysLogPath = Directory.GetFiles(logsFolderPath, "clicky-*.log").Single(path => !Path.GetFileName(path).StartsWith("clicky-2020"));
+        Assert.False(File.Exists(OldLogPath(4)));
+        Assert.True(File.Exists(yesterdaysLogPath));
+        string todaysLogPath = Path.Combine(logsFolderPath, $"clicky-{DateTime.Now:yyyyMMdd}.log");
         string todaysLog;
         using (StreamReader logReader = new(new FileStream(todaysLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)))
             todaysLog = logReader.ReadToEnd();

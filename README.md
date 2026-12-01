@@ -106,7 +106,8 @@ Under `dictation` in `clicky.config.json`:
     (17 of 24), so choose it for a slow PC.
   - Other GGUF names: `qwen2.5-0.5b-gguf`, `gemma-3-1b`, `gemma-3-4b`, `gemma-3-12b`, `gemma-3n-e2b`, `gemma-3n-e4b` and `quill-0.8b`.
   - Any Foundry Local chat model's alias also works.
-- `logText`: `false` by default. `true` writes each dictation, before and after correction, to Clicky's log, for tuning.
+- To see dictated text in Clicky's log (each phrase before and after correction), set the top-level `logText` to `true`;
+  `dictation.logText` is no longer read.
 
 Two limits: Windows doesn't let Clicky type into apps running as administrator, so the note is left on the clipboard
 instead. When Clicky restores your clipboard after typing, it only puts back text; an image you had copied is not
@@ -122,7 +123,7 @@ the official [HeyClicky for Mac](https://www.heyclicky.com/for-mac).
 
 - [docs/windows-guide.md](docs/windows-guide.md): the complete guide to Clicky for Windows.
 - [docs/mac.md](docs/mac.md): building and running the original Mac app.
-- [windows/PORTING-PLAN.md](windows/PORTING-PLAN.md): how each Mac part maps to its Windows counterpart.
+- [windows/archive/PORTING-PLAN.md](windows/archive/PORTING-PLAN.md): how each Mac part maps to its Windows counterpart.
 - [AGENTS.md](AGENTS.md): architecture notes for coding agents (Claude Code, Codex) working on this repo.
 
 ## Credits

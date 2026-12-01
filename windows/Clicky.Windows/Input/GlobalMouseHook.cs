@@ -136,7 +136,9 @@ internal sealed class GlobalMouseHook : IDisposable, Companion.IMouseEventSource
 
     private IntPtr HandleLowLevelMouseEvent(int hookCode, IntPtr mouseMessage, IntPtr mouseHookStructPointer)
     {
-        if (hookCode >= 0)
+        // A handler bug (or running out of memory reading the struct) must never break the mouse for the whole machine, and an
+        // exception escaping into user32 ends Clicky (0xC000041D).
+        try
         {
             LowLevelMouseEventKind? kind = (int)mouseMessage switch
             {
@@ -148,19 +150,15 @@ internal sealed class GlobalMouseHook : IDisposable, Companion.IMouseEventSource
                 WM_MOUSEWHEEL or WM_MOUSEHWHEEL => LowLevelMouseEventKind.Wheel,
                 _ => null
             };
-            if (kind is { } eventKind)
+            if (hookCode >= 0 && kind is { } eventKind)
             {
                 MouseHookStruct hookStruct = Marshal.PtrToStructure<MouseHookStruct>(mouseHookStructPointer);
-                try
-                {
-                    MouseEventObserved?.Invoke(new LowLevelMouseEvent(eventKind, hookStruct.Point.X, hookStruct.Point.Y, Environment.TickCount64));
-                }
-                catch (Exception exception)
-                {
-                    // A handler bug must never break the mouse for the whole machine.
-                    System.Diagnostics.Trace.TraceWarning($"Mouse hook handler failed: {exception.Message}");
-                }
+                MouseEventObserved?.Invoke(new LowLevelMouseEvent(eventKind, hookStruct.Point.X, hookStruct.Point.Y, Environment.TickCount64));
             }
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Mouse hook handler failed: {exception.Message}");
         }
         return nativeMethods.CallNextHook(mouseHookHandle, hookCode, mouseMessage, mouseHookStructPointer);
     }

@@ -1,10 +1,12 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Interop;
 using Clicky.Windows.AI;
 using Clicky.Windows.Companion;
+using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
 using Clicky.Windows.Overlay;
 using Clicky.Windows.ScreenCapture;
@@ -202,6 +204,119 @@ public sealed class CompanionPartsCoverageTests
         TurnRecorder.Save(fileInTheWay, 1, new CompanionChatRequest("system", [], [], "hi"), "hello", "codex", "timing");
 
         Assert.Equal("not a folder", File.ReadAllText(fileInTheWay));
+    }
+
+    private static string SavedTurnFolder(string turnsFolder, DateTime savedAt, int turnId, string? benchCaseFile = null)
+    {
+        string folder = Path.Combine(turnsFolder, $"{savedAt:yyyyMMdd-HHmmss}-{turnId}");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "reply.txt"), "private reply");
+        if (benchCaseFile is not null) File.WriteAllText(Path.Combine(folder, benchCaseFile), "{}");
+        return folder;
+    }
+
+    [Fact]
+    public void Pruning_DeletesTurnsOlderThan14Days_ButKeepsBenchCasesAndOtherFolders()
+    {
+        using CompanionPartsTempFolder folder = new();
+        DateTime now = new(2026, 11, 28, 12, 0, 0);
+        string fifteenDaysOld = SavedTurnFolder(folder.Path, now.AddDays(-15), 1);
+        string thirteenDaysOld = SavedTurnFolder(folder.Path, now.AddDays(-13), 2);
+        string pointingCase = SavedTurnFolder(folder.Path, now.AddDays(-30), 3, "expect.json");
+        string routingCase = SavedTurnFolder(folder.Path, now.AddDays(-30), 4, "route-label.txt");
+        string notATurn = Path.Combine(folder.Path, "my notes");
+        Directory.CreateDirectory(notATurn);
+        string badDate = Path.Combine(folder.Path, "20261399-000000-5");
+        Directory.CreateDirectory(badDate);
+
+        TurnRecorder.Prune(folder.Path, now);
+
+        Assert.False(Directory.Exists(fifteenDaysOld));
+        Assert.All(new[] { thirteenDaysOld, pointingCase, routingCase, notATurn, badDate }, kept => Assert.True(Directory.Exists(kept), kept));
+    }
+
+    [Fact]
+    public void Pruning_KeepsOnlyTheNewest200UnlabelledTurns()
+    {
+        using CompanionPartsTempFolder folder = new();
+        DateTime now = new(2026, 11, 28, 12, 0, 0);
+        string[] newestFirst = Enumerable.Range(0, 201).Select(index => SavedTurnFolder(folder.Path, now.AddMinutes(-index), index)).ToArray();
+        string oldBenchCase = SavedTurnFolder(folder.Path, now.AddDays(-1), 999, "expect.json");
+
+        TurnRecorder.Prune(folder.Path, now);
+
+        Assert.False(Directory.Exists(newestFirst[200])); // The 201st newest.
+        Assert.True(Directory.Exists(newestFirst[199]));
+        Assert.True(Directory.Exists(oldBenchCase)); // Not counted against the cap.
+        Assert.Equal(201, Directory.GetDirectories(folder.Path).Length);
+    }
+
+    [Fact]
+    public void Saving_PrunesToo_AndAMissingFolderIsNothingToPrune()
+    {
+        using CompanionPartsTempFolder folder = new();
+        string expired = SavedTurnFolder(folder.Path, DateTime.Now.AddDays(-20), 1);
+
+        TurnRecorder.Save(folder.Path, 2, new CompanionChatRequest("system", [], [], "hi"), "hello", "codex", "timing");
+
+        Assert.False(Directory.Exists(expired));
+        Assert.EndsWith("-2", Assert.Single(Directory.GetDirectories(folder.Path)));
+        TurnRecorder.Prune(Path.Combine(folder.Path, "missing"), DateTime.Now);
+    }
+
+    [Fact]
+    public void Pruning_SkipsAFolderItCanNotDelete()
+    {
+        using CompanionPartsTempFolder folder = new();
+        DateTime now = new(2026, 11, 28, 12, 0, 0);
+        string locked = SavedTurnFolder(folder.Path, now.AddDays(-20), 1);
+        string expired = SavedTurnFolder(folder.Path, now.AddDays(-21), 2);
+
+        using (File.Open(Path.Combine(locked, "reply.txt"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            TurnRecorder.Prune(folder.Path, now);
+        }
+
+        Assert.True(File.Exists(Path.Combine(locked, "reply.txt")));
+        Assert.False(Directory.Exists(expired));
+    }
+
+    private sealed class FixedLocalClock(DateTime localNow) : TimeProvider
+    {
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public override DateTimeOffset GetUtcNow() => new(DateTime.SpecifyKind(localNow, DateTimeKind.Utc));
+    }
+
+    [Fact]
+    public void Turns_AreSavedOnlyBeforeTheEndDate_AndNeverWithoutOne()
+    {
+        ClickyConfiguration configuration = new() { SaveTurns = true, SaveTurnsUntil = new DateTime(2026, 12, 12) };
+        List<string> logLines = [];
+        bool SavesAt(DateTime localNow) => new TurnSavingSwitch(() => configuration, new FixedLocalClock(localNow), logLines.Add).ShouldSave();
+
+        Assert.True(SavesAt(new DateTime(2026, 12, 11, 23, 59, 0)));
+        Assert.False(SavesAt(new DateTime(2026, 12, 12, 0, 0, 0)));
+        Assert.False(SavesAt(new DateTime(2027, 1, 1)));
+        configuration.SaveTurns = false;
+        Assert.False(SavesAt(new DateTime(2026, 12, 1)));
+        Assert.Empty(logLines);
+
+        configuration.SaveTurns = true;
+        configuration.SaveTurnsUntil = null;
+        TurnSavingSwitch noEndDate = new(() => configuration, new FixedLocalClock(new DateTime(2026, 12, 1)), logLines.Add);
+        Assert.False(noEndDate.ShouldSave());
+        Assert.False(noEndDate.ShouldSave());
+        Assert.Equal("saveTurns needs saveTurnsUntil: no turn is saved without an end date.", Assert.Single(logLines)); // Once.
+    }
+
+    [Fact]
+    public void TheEndDate_IsReadFromTheConfigFile_AsADate()
+    {
+        ClickyConfiguration configuration = JsonSerializer.Deserialize<ClickyConfiguration>("""{ "saveTurns": true, "saveTurnsUntil": "2026-12-12" }""",
+            ClickyConfigurationStore.ConfigurationJsonSerializerOptions)!;
+
+        Assert.Equal(new DateTime(2026, 12, 12), configuration.SaveTurnsUntil);
+        Assert.Null(new ClickyConfiguration().SaveTurnsUntil);
     }
 
     // ---- RoutingEmbeddingClassifier ----

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows.Threading;
 using Clicky.Windows.Input;
+using Clicky.Windows.Logging;
 
 namespace Clicky.Windows.Voice;
 
@@ -116,7 +117,7 @@ internal sealed class DictationNotepadSession
         maximumDurationTimer.Start();
         try
         {
-            await microphoneRecorder.StartAsync();
+            await microphoneRecorder.StartAsync(MicrophoneRecorder.DictationOpenKind);
         }
         catch (MicrophoneUnavailableException microphoneUnavailableException)
         {
@@ -142,7 +143,7 @@ internal sealed class DictationNotepadSession
         long transcriptMs = sinceStop.ElapsedMilliseconds;
         if (thisGeneration != generation) return;
         transcript.SetHeardText(heardText);
-        if (DictationPolish.LogText) Console.WriteLine($"Dictation heard: \"{heardText}\"");
+        if (ClickyLogFile.LogText) Console.WriteLine($"Dictation heard: \"{heardText}\"");
         await FinishPolishingAsync(thisGeneration);
         if (thisGeneration != generation) return;
         sessionCancellation.Cancel(); // A correction still running is dropped; its phrase goes in rule-cleaned.
@@ -168,7 +169,7 @@ internal sealed class DictationNotepadSession
         // Into the window in front now: people often start talking, then click where the text should go (13 Nov test).
         TextInsertionResult result = await insertText(getForegroundWindow(), note);
         Console.WriteLine($"Dictation notepad: {note.Length} characters, {result}; transcript {transcriptMs} ms and typed in {sinceStop.ElapsedMilliseconds} ms after the stop."
-            + (DictationPolish.LogText ? $" Note: \"{note}\"" : ""));
+            + (ClickyLogFile.LogText ? $" Note: \"{note}\"" : ""));
         if (thisGeneration != generation) return;
         if (result == TextInsertionResult.Inserted)
         {
@@ -180,6 +181,8 @@ internal sealed class DictationNotepadSession
         {
             TextInsertionResult.FocusMoved => "Another window came to the front, so nothing was typed. The note is on the clipboard: paste it with Ctrl+V.",
             TextInsertionResult.WindowIsElevated => "That window runs as administrator, and Windows blocks typing into it. The note is on the clipboard.",
+            TextInsertionResult.PasswordField => "Not typed into a password field. The note is on the clipboard.",
+            TextInsertionResult.ModifiersHeld => "A key was still held down, so nothing was typed. Release the keys, then paste with Ctrl+V.",
             _ => "Couldn't type the note in. Close this and try again.",
         });
     }

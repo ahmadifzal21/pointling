@@ -68,7 +68,13 @@ internal sealed partial class HistoryPeekWindow : Window
         this.displayMonitorCatalog = displayMonitorCatalog;
         this.conversationLog = conversationLog;
         this.getPushToTalkShortcut = getPushToTalkShortcut;
-        foregroundChanged = (_, _, window, _, _, _, _) => RememberForeground(window);
+        // Called straight from user32, outside WPF's exception handling: an exception escaping it ends Clicky (0xC000041D). Only
+        // Windows calls it, and only running out of memory makes it throw; RememberForeground is what the tests cover.
+        foregroundChanged = [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage] (_, _, window, _, _, _, _) =>
+        {
+            try { RememberForeground(window); }
+            catch (Exception exception) { Trace.TraceWarning($"History peek foreground hook failed: {exception.Message}"); }
+        };
         IsPointerBlocked = () => IsMouseButtonPressed() || IsFullscreenAppInFront();
         Now = () => clock.Elapsed;
         InitializeComponent();
