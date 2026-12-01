@@ -39,7 +39,7 @@ project, not affiliated with Farza's team or their official app, [HeyClicky](htt
     own API with your key, or a server that speaks it). A local model keeps everything on your PC but needs a strong
     GPU: on a laptop's built-in graphics a 2B model took 3–11 s and pointed at the right thing about 2 times in 8, against
     Claude's 5 and Codex's 8.
-- **To build from source:** the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
+- **To build from source:** the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 - **Disk space:** about 1 GB for the speech models, downloaded on first run.
 
 A GPU isn't needed. Speech runs on the CPU (Whisper can use a Vulkan GPU if there is one).
@@ -52,7 +52,7 @@ A GPU isn't needed. Speech runs on the CPU (Whisper can use a Vulkan GPU if ther
 git clone https://github.com/ahmadifzal21/clicky-windows.git
 cd clicky-windows\windows
 dotnet build Clicky.Windows.sln -c Release
-.\Clicky.Windows\bin\Release\net8.0-windows10.0.22000.0\Clicky.exe
+.\Clicky.Windows\bin\Release\net10.0-windows10.0.22000.0\Clicky.exe
 ```
 
 ### A portable build

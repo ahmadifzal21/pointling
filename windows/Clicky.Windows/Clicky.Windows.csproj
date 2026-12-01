@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.22000.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.22000.0</TargetFramework>
     <!-- Builds against the Windows 11 SDK (borderless capture) but still runs on Windows 10 2004+. -->
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
@@ -22,9 +22,9 @@
     <!-- PerMonitorV2 DPI awareness lives in the manifest so every Win32 API
          we call reports physical pixels. See PORTING-PLAN.md "Coordinates". -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <!-- WFAC010 is a WinForms-only analyzer suggesting Application.SetHighDpiMode. This is a
+    <!-- WFAC010 (WFO0003 from .NET 9) is a WinForms-only analyzer suggesting Application.SetHighDpiMode. This is a
          WPF app, where the manifest is the correct place to declare DPI awareness. -->
-    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>
   </PropertyGroup>
 
   <!-- Publish is a framework-dependent folder (windows/publish.ps1): it runs on the newest installed .NET patch, so runtime

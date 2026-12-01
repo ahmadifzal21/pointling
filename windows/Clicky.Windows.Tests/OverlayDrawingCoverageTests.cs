@@ -223,7 +223,7 @@ public sealed class OverlayDrawingCoverageTests
         Assert.Equal(2, Shapes(viewport).Children.Count);
         Assert.IsType<RotateTransform3D>(Shapes(viewport).Transform);
         WrapPanel legend = (WrapPanel)content.Children[2];
-        StackPanel entry = (StackPanel)Assert.Single(legend.Children);
+        StackPanel entry = (StackPanel)Assert.Single(legend.Children)!;
         Assert.Equal("base", ((TextBlock)entry.Children[1]).Text);
         Assert.Equal(Colors.Red, ((SolidColorBrush)((Border)entry.Children[0]).Background).Color);
     });

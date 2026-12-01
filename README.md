@@ -15,7 +15,7 @@ flies its cursor to the right button, draws on your screen, and walks you throug
 
 | Folder | What it is | Status |
 |---|---|---|
-| [`windows/`](windows/) | **Clicky for Windows**: a WPF / .NET 8 tray app | Actively developed here |
+| [`windows/`](windows/) | **Clicky for Windows**: a WPF / .NET 10 tray app | Actively developed here |
 | [`leanring-buddy/`](leanring-buddy/) | **Clicky for Mac**: Farza's original Swift menu-bar app (the folder name's typo is his, and it stays) | As Farza published it |
 | [`worker/`](worker/) | A Cloudflare Worker that holds API keys for the Mac app | From Farza's repo |
 
@@ -46,14 +46,14 @@ it works inside.
 ## Quick start (Windows)
 
 You need Windows 10 (version 2004 or later) or Windows 11 on x64, a microphone, the
-[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) to build, and one AI backend: the
+[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) to build, and one AI backend: the
 [Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI (recommended) or the Codex CLI, installed and logged in.
 
 ```powershell
 git clone https://github.com/ahmadifzal21/clicky-windows.git
 cd clicky-windows\windows
 dotnet build Clicky.Windows.sln -c Release
-.\Clicky.Windows\bin\Release\net8.0-windows10.0.22000.0\Clicky.exe
+.\Clicky.Windows\bin\Release\net10.0-windows10.0.22000.0\Clicky.exe
 ```
 
 Clicky appears in the system tray. The first start downloads the speech models (about 0.5 to 1 GB, progress shows in the

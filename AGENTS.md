@@ -147,7 +147,7 @@ IMPORTANT: Follow these naming rules strictly. Clarity is the top priority.
 
 ## Windows Port (`windows/`)
 
-A C# / .NET 8 WPF port of the Mac app, published by `windows/publish.ps1` as a framework-dependent folder (`Clicky.exe` with its native DLLs beside it, a `runtimes\` folder for Whisper's native DLLs and a `voices\` folder for Kokoro's voices), plus a hashed rollback zip in `releases\`. It lives entirely in `windows/`; the Mac code and `worker/` are not touched by it. The porting plan, Swift → Windows mapping, coordinate model, and step list are in `windows/PORTING-PLAN.md`.
+A C# / .NET 10 WPF port of the Mac app, published by `windows/publish.ps1` as a framework-dependent folder (`Clicky.exe` with its native DLLs beside it, a `runtimes\` folder for Whisper's native DLLs and a `voices\` folder for Kokoro's voices), plus a hashed rollback zip in `releases\`. It lives entirely in `windows/`; the Mac code and `worker/` are not touched by it. The porting plan, Swift → Windows mapping, coordinate model, and step list are in `windows/PORTING-PLAN.md`.
 
 ### Windows Architecture
 
