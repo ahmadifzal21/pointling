@@ -58,6 +58,9 @@ public partial class App : Application
         DisplayMonitorCatalog displayMonitorCatalog = new();
         Console.WriteLine($"Clicky config loaded from {clickyConfigurationStore.ConfigurationFilePath}");
         Console.WriteLine(ClickyLogFile.DescribeBuildIdentity(clickyConfigurationStore.CurrentConfiguration));
+        // In the background: the CLI takes a second to answer. A version change between launches marks a Codex trial day invalid.
+        _ = Task.Run([ExcludeFromCodeCoverage] async () => Console.WriteLine(await AI.CodexCliChatBackend.DescribeVersionAsync(
+            AI.CodexCliProtocol.BuildVersionStartInfo(clickyConfigurationStore.CurrentConfiguration.CodexCli.ExecutablePath), TimeSpan.FromSeconds(15))));
         // Memory now and every 15 minutes, so a slowdown or crash can be read from the log (the dispatcher keeps the timer alive).
         Console.WriteLine(MachineLoad.DescribeMemory());
         _ = new DispatcherTimer(TimeSpan.FromMinutes(15), DispatcherPriority.Background,

@@ -42,6 +42,9 @@ internal enum CompanionTurnEventKind
     /// <summary>The cursor reached what it points at, 0.6–1.4 s after <see cref="Pointed"/>.</summary>
     PointerLanded,
 
+    /// <summary>Text: the answer's token counts (<see cref="AI.TokenUsage"/>), when the backend reports them. Not a stage.</summary>
+    TokensUsed,
+
     /// <summary>Text: the error shown in the bubble.</summary>
     Failed,
     Cancelled,
@@ -163,7 +166,8 @@ internal static class CompanionTurnTiming
     /// <summary>
     /// E.g. "Turn 3 timing from release: transcript 0.92 s, capture 0.93 s, answer 9.80 s, first sound 11.40 s, done 15.10 s".
     /// Only the first event of each stage counts. Stage texts stay out (they hold the transcript and reply), except request
-    /// built's OCR wait.
+    /// built's OCR wait. The answer's token counts follow, e.g. " · tokens in=19351 cached=11776 created=0 out=5": the last
+    /// reported, so a fallback's counts replace a failed backend's.
     /// </summary>
     public static string Describe(IReadOnlyList<CompanionTurnEvent> turnEvents)
     {
@@ -174,6 +178,7 @@ internal static class CompanionTurnTiming
             .GroupBy(turnEvent => turnEvent.Kind).Select(stageEvents => stageEvents.First()).OrderBy(turnEvent => turnEvent.Sequence)
             .Select(turnEvent => string.Create(System.Globalization.CultureInfo.InvariantCulture,
                 $"{StageNames[turnEvent.Kind]} {(turnEvent.Elapsed - turnStarted.Elapsed).TotalSeconds:0.00} s{(turnEvent.Kind == CompanionTurnEventKind.RequestBuilt ? $" ({turnEvent.Text})" : "")}"));
-        return $"Turn {turnStarted.TurnId} timing from {turnStarted.Text}: {string.Join(", ", stages)}";
+        CompanionTurnEvent? tokensUsed = turnEvents.LastOrDefault(turnEvent => turnEvent.Kind == CompanionTurnEventKind.TokensUsed);
+        return $"Turn {turnStarted.TurnId} timing from {turnStarted.Text}: {string.Join(", ", stages)}{(tokensUsed is null ? "" : $" · tokens {tokensUsed.Text}")}";
     }
 }

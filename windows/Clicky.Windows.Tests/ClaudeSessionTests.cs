@@ -142,12 +142,13 @@ public sealed class ClaudeSessionTests : IDisposable
     }
 
     [Fact]
-    public void ResultLine_CountsCachedInputTokensToo()
+    public void ResultLine_KeepsTheThreeInputCountsApart_AndTheirSumAsInput()
     {
         Assert.True(ClaudeSessionProcess.IsResultLine(
-            """{"type":"result","subtype":"success","usage":{"input_tokens":4,"cache_read_input_tokens":60000,"cache_creation_input_tokens":12}}""",
-            out int inputTokens));
-        Assert.Equal(60016, inputTokens);
+            """{"type":"result","subtype":"success","usage":{"input_tokens":4,"cache_read_input_tokens":60000,"cache_creation_input_tokens":12,"output_tokens":9}}""",
+            out TokenUsage? usage));
+        Assert.Equal(new TokenUsage(60016, 60000, 12, 9), usage);
+        Assert.Equal("in=60016 cached=60000 created=12 out=9", usage!.ToString());
         Assert.False(ClaudeSessionProcess.IsResultLine("""{"type":"assistant","result":"x"}""", out _));
     }
 

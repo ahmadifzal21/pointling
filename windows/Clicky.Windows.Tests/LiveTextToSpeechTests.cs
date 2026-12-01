@@ -32,7 +32,7 @@ public sealed class LiveTextToSpeechTests(ITestOutputHelper output)
         if (!IsEnabled) return;
         string modelFilePath = await KokoroLocalSpeaker.EnsureModelDownloadedAsync(_ => { }, CancellationToken.None)
             .WaitAsync(TimeSpan.FromMinutes(20));
-        KokoroInference kokoroInference = KokoroInference.Load(modelFilePath);
+        KokoroInference kokoroInference = KokoroInference.Load(modelFilePath, spinning: false);
         try
         {
             KokoroVoice heartVoice = KokoroVoiceManager.GetVoice("af_heart");

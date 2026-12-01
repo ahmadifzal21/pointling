@@ -268,8 +268,8 @@ public sealed class VoiceKokoroCoverageTests : IDisposable
     [Fact]
     public void LoadingAModelFileThatIsntThere_FailsWithOnnxRuntimesError_ForEitherModel()
     {
-        Assert.ThrowsAny<OnnxRuntimeException>(() => KokoroLocalSpeaker.LoadModelFile(Path.Combine(KokoroV11Zh.FolderPath, $"missing-{Guid.NewGuid():N}.onnx")));
-        Assert.ThrowsAny<OnnxRuntimeException>(() => KokoroLocalSpeaker.LoadModelFile(Path.Combine(temporaryFolderPath, "missing.onnx")));
+        Assert.ThrowsAny<OnnxRuntimeException>(() => KokoroLocalSpeaker.LoadModelFile(Path.Combine(KokoroV11Zh.FolderPath, $"missing-{Guid.NewGuid():N}.onnx"), spinning: false));
+        Assert.ThrowsAny<OnnxRuntimeException>(() => KokoroLocalSpeaker.LoadModelFile(Path.Combine(temporaryFolderPath, "missing.onnx"), spinning: true));
     }
 
     // ---- KokoroLocalSpeaker ----
@@ -282,7 +282,7 @@ public sealed class VoiceKokoroCoverageTests : IDisposable
         public int SynthesizeCallCount => Volatile.Read(ref synthesizeCallCount);
         public List<int> ChunkLengths { get; } = [];
 
-        public KokoroInference Load(string modelFilePath) => new((tokens, _, _) =>
+        public KokoroInference Load(string modelFilePath, bool spinning) => new((tokens, _, _) =>
         {
             Interlocked.Increment(ref synthesizeCallCount);
             lock (ChunkLengths) ChunkLengths.Add(tokens.Length);
@@ -368,6 +368,23 @@ public sealed class VoiceKokoroCoverageTests : IDisposable
         Assert.True(model.SynthesizeCallCount >= 2, "warm-up and the line");
         lock (statuses) Assert.StartsWith("Restart Clicky to use the Kokoro voice \"af_heart\"", statuses[^1]);
         speaker.Dispose();
+    }
+
+    [Fact]
+    public async Task AV11Voice_KeepsItsPrerenderedLines_AfterAConfigSavePreparesTheSameVoiceAgain()
+    {
+        ToneModel model = new();
+        WriteV11Voice("af_sol", 0.1f);
+        using KokoroLocalSpeaker speaker = new((_, _, _) => Task.FromResult(Path.Combine(temporaryFolderPath, "model.onnx")), model.Load,
+            () => new KokoroLocalSpeakerTests.FakeWavePlayer(), new KokoroLocalSpeakerTests.RecordingFallbackSpeaker(), null, () => "speakers",
+            voiceName => Path.Combine(temporaryFolderPath, $"{voiceName.ToLowerInvariant()}.bin")) { PrerenderedLines = ["One moment."] };
+        await WaitForStatusAsync(speaker, () => speaker.Prepare(new VoiceSettings { KokoroVoice = "af_sol" }), "Voice model ready.");
+        speaker.Prepare(new VoiceSettings { KokoroVoice = "af_sol" }); // What any config save does, such as picking the answering backend.
+        int callsBefore = model.SynthesizeCallCount;
+
+        await speaker.SpeakAsync("One moment.", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(callsBefore, model.SynthesizeCallCount);
     }
 
     [Fact]

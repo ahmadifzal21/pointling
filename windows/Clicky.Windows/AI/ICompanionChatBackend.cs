@@ -10,6 +10,15 @@ namespace Clicky.Windows.AI;
 /// <param name="ImageLabel">Label sent alongside the image; matches the Mac wording.</param>
 public sealed record LabeledScreenshotImage(byte[] JpegImageBytes, string ImageLabel);
 
+/// <summary>
+/// One answer's token counts. <paramref name="Input"/> counts every prompt token, cached ones included (Claude reports them apart,
+/// Codex inside), so Cached / Input is the cache's share for either backend.
+/// </summary>
+public sealed record TokenUsage(int Input, int Cached, int CacheWritten, int Output)
+{
+    public override string ToString() => $"in={Input} cached={Cached} created={CacheWritten} out={Output}";
+}
+
 /// <summary>One prior exchange, so the model remembers the conversation (Mac keeps the last 10).</summary>
 public sealed record ConversationExchange(string UserTranscript, string AssistantResponse);
 
@@ -34,6 +43,9 @@ public sealed record CompanionChatRequest(
 
     /// <summary>Called (on the backend's thread) when the model used web search this turn: its results are untrusted text.</summary>
     public Action? OnWebContent { get; init; }
+
+    /// <summary>Called (on the backend's thread) with the answer's token counts, when the backend reports them.</summary>
+    public Action<TokenUsage>? OnTokenUsage { get; init; }
 
     /// <summary>
     /// Sent to the fallback after the routed backend failed: Codex runs it without web search, so injected screen text can't

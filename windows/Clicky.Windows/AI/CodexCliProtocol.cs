@@ -116,6 +116,52 @@ internal static class CodexCliProtocol
         }
     }
 
+    /// <summary>
+    /// The token counts in a <c>turn.completed</c> event line (<c>{"type":"turn.completed","usage":{"input_tokens":…,
+    /// "cached_input_tokens":…,"cache_write_input_tokens":…,"output_tokens":…}}</c>, codex-cli 0.163), else null. Codex's
+    /// input_tokens already include the cached ones.
+    /// </summary>
+    public static TokenUsage? TryGetTurnUsage(string outputLine)
+    {
+        if (!outputLine.Contains("\"turn.completed\"", StringComparison.Ordinal)) return null;
+        try
+        {
+            using System.Text.Json.JsonDocument eventDocument = System.Text.Json.JsonDocument.Parse(outputLine);
+            System.Text.Json.JsonElement root = eventDocument.RootElement;
+            return root.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                   root.TryGetProperty("type", out var eventType) && eventType.ValueKind == System.Text.Json.JsonValueKind.String &&
+                   eventType.GetString() == "turn.completed" &&
+                   root.TryGetProperty("usage", out var usage) && usage.ValueKind == System.Text.Json.JsonValueKind.Object
+                ? new TokenUsage(ClaudeSessionProcess.ReadCount(usage, "input_tokens"), ClaudeSessionProcess.ReadCount(usage, "cached_input_tokens"),
+                    ClaudeSessionProcess.ReadCount(usage, "cache_write_input_tokens"), ClaudeSessionProcess.ReadCount(usage, "output_tokens"))
+                : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The log line for one Codex answer: the model and effort Clicky passes (no prompt text), so a trial can tell when they
+    /// changed. "default" means Codex picks its own model: --ignore-user-config skips config.toml.
+    /// </summary>
+    public static string DescribeRun(CodexCliBackendSettings settings, bool isFallback) =>
+        $"Codex start: model={(string.IsNullOrWhiteSpace(settings.Model) ? "default" : settings.Model)} " +
+        $"effort={(string.IsNullOrWhiteSpace(settings.ReasoningEffort) ? "default" : settings.ReasoningEffort)} " +
+        $"search={(settings.WebSearch && !isFallback ? "on" : "off")}";
+
+    /// <summary><c>codex --version</c>, for the launch log.</summary>
+    public static ProcessStartInfo BuildVersionStartInfo(string executablePath) => new(executablePath)
+    {
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        RedirectStandardInput = true,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        ArgumentList = { "--version" }
+    };
+
     /// <param name="lastMessageText">Contents of the -o file, or null if Codex never wrote it.</param>
     public static string ParseResponse(string? lastMessageText, string standardError, int exitCode)
     {

@@ -160,6 +160,90 @@ public sealed class KokoroInferenceBench
     }
 
     /// <summary>
+    /// #48: ORT spin-waiting on against off, through the app's own loader, for the v1.0 model (af_heart) and the v1.1 one
+    /// (af_sol, when downloaded). Sound check first: 10 fixed lines rendered both ways, the largest sample difference (≤ 1e-4
+    /// means the voice is unchanged). Then one first-sized chunk with 0, 6 and 12 busy threads: 2 warm-ups, then 7 runs per
+    /// setting, alternating, 300 ms apart so one session's spinning has stopped before the other runs. Opt-in with
+    /// CLICKY_KOKORO_SPIN_BENCH=1 (about 6 min). Writes bench/results/kokoro-spin-*.md.
+    /// </summary>
+    [Fact]
+    public void CompareSpinWaitingUnderLoad()
+    {
+        if (Environment.GetEnvironmentVariable("CLICKY_KOKORO_SPIN_BENCH") is not { Length: > 0 }) return;
+        string[] soundLines =
+        [
+            "It's right there.", "Click the Save button at the top.", "Open the File menu, then choose Save As.",
+            "That's the settings gear, in the top right corner.", "Sure, one moment.", "The total comes to $1249.50.",
+            "Press Control and C to copy it.", "You'll find it under View, then Zoom.", "No, that one's the trash can.",
+            "Drag the slider to the left to make it quieter."
+        ];
+        const string timedLine = "Click the blue Save button in the top right corner.";
+        List<(string Model, string Path, KokoroVoice Voice)> models =
+            [("v1.0", Path.Combine(ModelFileDownload.ModelsFolderPath, "kokoro-v1.0.onnx"), KokoroVoiceManager.GetVoice("af_heart"))];
+        string v11Model = Path.Combine(KokoroV11Zh.FolderPath, "model.onnx");
+        if (File.Exists(v11Model) && File.Exists(KokoroV11Zh.VoiceFilePath("af_sol")))
+            models.Add(("v1.1", v11Model, KokoroV11Zh.ReadVoice(KokoroV11Zh.VoiceFilePath("af_sol"))));
+
+        StringBuilder report = new($"# Kokoro spin-waiting A/B {DateTime.Now:yyyy-MM-dd HH:mm}\n\n{Environment.ProcessorCount} logical processors, " +
+                                   $"power: {PowerLine()}. ms of one synthesis of \"{timedLine}\"; median / max of 7 per cell.\n\n" +
+                                   "| Model | Voice | Max sample diff, 10 lines | Busy threads | Spin on | Spin off | On ÷ off |\n|---|---|---|---|---|---|---|\n");
+        foreach ((string modelName, string modelPath, KokoroVoice voice) in models)
+        {
+            string langCode = KokoroLangCodeHelper.GetLangCode(voice);
+            KokoroInference spinOn = KokoroLocalSpeaker.LoadModelFile(modelPath, spinning: true);
+            KokoroInference spinOff = KokoroLocalSpeaker.LoadModelFile(modelPath, spinning: false);
+            try
+            {
+                double maxDiff = 0;
+                foreach (string line in soundLines)
+                {
+                    int[] lineTokens = Tokenizer.Tokenize(KokoroLocalSpeaker.PrepareForSpeech(line), langCode);
+                    float[] on = spinOn.Synthesize(lineTokens, voice.Features, 1f), off = spinOff.Synthesize(lineTokens, voice.Features, 1f);
+                    maxDiff = on.Length != off.Length ? double.PositiveInfinity : Math.Max(maxDiff, on.Zip(off, (a, b) => Math.Abs(a - b)).Max());
+                }
+
+                int[] tokens = Tokenizer.Tokenize(timedLine, langCode);
+                foreach (int busyThreadCount in new[] { 0, 6, 12 })
+                {
+                    using CancellationTokenSource stopBusy = new();
+                    Thread[] busyThreads = [.. Enumerable.Range(0, busyThreadCount).Select(_ => new Thread(() =>
+                    {
+                        double value = 1;
+                        while (!stopBusy.IsCancellationRequested) value = Math.Sqrt(value + 1);
+                    }) { IsBackground = true })];
+                    foreach (Thread busyThread in busyThreads) busyThread.Start();
+                    List<double> onMs = [], offMs = [];
+                    for (int run = 0; run < 9; run++)
+                        foreach ((KokoroInference inference, List<double> times) in new[] { (spinOn, onMs), (spinOff, offMs) })
+                        {
+                            Thread.Sleep(300);
+                            long start = Stopwatch.GetTimestamp();
+                            inference.Synthesize(tokens, voice.Features, 1f);
+                            if (run >= 2) times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                        }
+                    stopBusy.Cancel();
+                    foreach (Thread busyThread in busyThreads) busyThread.Join();
+                    onMs.Sort();
+                    offMs.Sort();
+                    report.AppendLine($"| {modelName} ({tokens.Length} tok) | {voice.Name} | {maxDiff:G3} | {busyThreadCount} | {onMs[3]:F0} / {onMs[^1]:F0} | " +
+                                      $"{offMs[3]:F0} / {offMs[^1]:F0} | {onMs[3] / offMs[3]:F2} |");
+                    Console.WriteLine($"{modelName} busy {busyThreadCount} done");
+                }
+            }
+            finally
+            {
+                spinOn.Release();
+                spinOff.Release();
+            }
+        }
+        Directory.CreateDirectory(ResultsFolder);
+        string resultsFile = Path.Combine(ResultsFolder, $"kokoro-spin-{DateTime.Now:yyyyMMdd-HHmm}.md");
+        File.WriteAllText(resultsFile, report.ToString());
+        Console.WriteLine(report);
+        Console.WriteLine($"Bench results: {resultsFile}");
+    }
+
+    /// <summary>
     /// Kokoro first-sound plan, item 1: the first chunk capped at 30 (today), 20 or 15 tokens. Per cap and line: how the line is
     /// split, the first chunk's synthesis time (median of 5, the app's thread setting), and a WAV of the whole line as the app
     /// plays it (chunks back to back, KokoroSharp's pause after punctuation) for a listening check. Opt-in with

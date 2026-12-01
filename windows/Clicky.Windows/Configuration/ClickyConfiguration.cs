@@ -197,7 +197,10 @@ public sealed class CodexCliBackendSettings
     /// <summary>Path to the codex executable. A bare name is resolved on PATH.</summary>
     public string ExecutablePath { get; set; } = "codex";
 
-    /// <summary>Passed as -m. Null uses whatever ~/.codex/config.toml defaults to. Luna: fastest and most accurate pointer in the 2026-11-09 bench.</summary>
+    /// <summary>
+    /// Passed as --model. Null lets Codex pick its own default, which can change with a CLI update (Clicky passes
+    /// --ignore-user-config, so ~/.codex/config.toml is skipped). Luna: fastest and most accurate pointer in the 2026-11-09 bench.
+    /// </summary>
     public string? Model { get; set; } = "gpt-6-luna";
 
     /// <summary>Passed as -c model_reasoning_effort=... Low cuts most of Codex's thinking time before the first word.</summary>
@@ -370,6 +373,13 @@ public sealed class VoiceSettings
     /// most say lines are spoken whole, so no word ends up said as a sentence end ("words", the old cut, is the rollback).
     /// </summary>
     public KokoroFirstChunk KokoroFirstChunk { get; set; } = KokoroFirstChunk.Line;
+
+    /// <summary>
+    /// Lets ONNX Runtime's Kokoro threads spin-wait between steps (ORT's own default). Off by default: when other programs hold
+    /// the cores, spinning threads stall each other and made answer chunks about 2.5× slower (#48). Kept for the on/off A/B and
+    /// as the rollback; read when the model loads, so a change applies at the next launch.
+    /// </summary>
+    public bool KokoroSpinning { get; set; }
 
     /// <summary>
     /// Seconds after the key release before a voice question still waiting for its answer hears a short waiting phrase
