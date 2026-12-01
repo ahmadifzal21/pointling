@@ -62,9 +62,8 @@ panel). Then hold **Ctrl + Alt**, ask "what am I looking at?", and let go.
 To make a portable build you can copy to another PC:
 
 ```powershell
-cd windows\Clicky.Windows
-dotnet publish -c Release
-# -> bin\Release\net8.0-windows10.0.22000.0\win-x64\publish\  (copy the whole folder)
+pwsh -File windows\publish.ps1 -Giveaway
+# -> windows\publish\<commit>-selfcontained\ (copy the whole folder) and releases\Clicky-Windows-<commit>-selfcontained.zip
 ```
 
 ### Voice settings

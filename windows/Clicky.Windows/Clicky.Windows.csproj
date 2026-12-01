@@ -27,15 +27,12 @@
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
 
-  <!-- Single-file, self-contained publish: `dotnet publish -c Release` → one Clicky.exe.
-       Only applied while publishing, so the (framework-dependent) test project can
-       still reference this project for normal builds. -->
+  <!-- Publish is a framework-dependent folder (windows/publish.ps1): it runs on the newest installed .NET patch, so runtime
+       security fixes arrive without a republish. Not single-file: Whisper.net, foundry_local.dll and the ONNX Runtime
+       preload all need their native DLLs beside Clicky.exe. `publish.ps1 -Giveaway` publishes self-contained for other PCs. -->
   <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <SelfContained>true</SelfContained>
-    <PublishSingleFile>true</PublishSingleFile>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
   </PropertyGroup>
 
   <ItemGroup>
@@ -70,31 +67,23 @@
     <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
   </ItemGroup>
 
-  <!-- Kokoro voices (0.5 MB each) load from voices\ beside the exe (KokoroVoiceManager reads AppContext.BaseDirectory),
-       so they ship as loose files, not inside the single-file bundle. Only the top-level v1.0 voices: voices-zh needs the
-       separate Chinese model. -->
+  <!-- Kokoro voices (0.5 MB each) load from voices\ beside the exe (KokoroVoiceManager reads AppContext.BaseDirectory).
+       Only the top-level v1.0 voices: voices-zh needs the separate Chinese model. -->
   <ItemGroup>
     <None Include="$(PkgKokoroSharp)\content\voices\*.npy" Link="voices\%(Filename)%(Extension)" Visible="false"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- The voices above are Apache-2.0 (Kokoro): a copy of the license and the credits travel with every build. -->
     <None Include="..\..\CREDITS.md;..\..\LICENSE-APACHE;..\..\LICENSE" Visible="false"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- Whisper.net looks for its native DLLs only in runtimes\ next to the exe, not in the folder the single-file
-       bundle extracts to (a bundled publish fails with "Native Library not found in default paths"). So publish
-       ships Clicky.exe plus a runtimes\ folder holding just the win-x64 CPU and Vulkan builds. -->
+  <!-- Whisper.net looks for its native DLLs only in runtimes\ next to the exe, so publish keeps just the win-x64 CPU and
+       Vulkan builds there and drops the other platforms'. -->
   <Target Name="KeepWhisperNativeLibrariesBesideExe" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
       <!-- ONNX Runtime's import libraries (onnxruntime.lib) are for C++ linking only. -->
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.lib'" />
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('runtimes'))&#xA;                                        And !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Contains('win-x64'))" />
-      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('runtimes'))" ExcludeFromSingleFile="true" />
-      <!-- Foundry Local's runtime arrives as plain content, which would be packed into the bundle where P/Invoke can't load it;
-           keep foundry_local.dll beside Clicky.exe, with the ONNX Runtime DLLs it links against (onnxruntime, -genai,
-           providers_shared; Kokoro shares onnxruntime.dll) and its Windows ML helper. Bundled, those extract to a temp folder
-           foundry_local.dll can't see, and the SDK fails with "Dll was not found". -->
-      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="'%(Filename)' == 'foundry_local' Or '%(Filename)' == 'Microsoft.Windows.AI.MachineLearning' Or $([System.String]::Copy('%(Filename)').StartsWith('onnxruntime'))" ExcludeFromSingleFile="true" />
     </ItemGroup>
   </Target>
 

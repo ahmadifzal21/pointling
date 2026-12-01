@@ -147,7 +147,7 @@ IMPORTANT: Follow these naming rules strictly. Clarity is the top priority.
 
 ## Windows Port (`windows/`)
 
-A C# / .NET 8 WPF port of the Mac app, published as a self-contained single-file `Clicky.exe` plus a `runtimes\` folder for Whisper's native DLLs and a `voices\` folder for Kokoro's voices. It lives entirely in `windows/`; the Mac code and `worker/` are not touched by it. The porting plan, Swift → Windows mapping, coordinate model, and step list are in `windows/PORTING-PLAN.md`.
+A C# / .NET 8 WPF port of the Mac app, published by `windows/publish.ps1` as a framework-dependent folder (`Clicky.exe` with its native DLLs beside it, a `runtimes\` folder for Whisper's native DLLs and a `voices\` folder for Kokoro's voices), plus a hashed rollback zip in `releases\`. It lives entirely in `windows/`; the Mac code and `worker/` are not touched by it. The porting plan, Swift → Windows mapping, coordinate model, and step list are in `windows/PORTING-PLAN.md`.
 
 ### Windows Architecture
 
@@ -255,7 +255,8 @@ dotnet build                                   # debug build
 dotnet test                                    # unit tests
 dotnet test Clicky.Windows.Tests -p:CollectCoverage=true -- xUnit.ParallelizeTestCollections=false   # coverage gate: fails below 100% line + branch
 dotnet run --project Clicky.Windows            # run (tray icon appears)
-dotnet publish Clicky.Windows -c Release -o publish   # → publish/Clicky.exe (single file) + publish/runtimes/ (Whisper natives) + publish/voices/ (Kokoro voices); ship all three
+pwsh -File publish.ps1 -Smoke                 # → publish/<sha>/ (framework-dependent, the daily app) + releases/Clicky-Windows-<sha>.zip + .sha256; -Smoke launches a copy and checks models load and natives come from the folder
+pwsh -File publish.ps1 -Giveaway              # self-contained folder + zip for a PC without .NET
 ```
 
 `windows/nuget.config` pins restore to nuget.org, so builds don't depend on the user-level NuGet config.

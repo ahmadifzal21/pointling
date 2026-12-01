@@ -51,6 +51,9 @@ public partial class App : Application
         }
 
         ClickyLogFile.Start();
+        // Before any voice model loads, so Kokoro and Foundry bind this folder's ONNX Runtime, not System32's.
+        Console.WriteLine(OnnxRuntimePreload.Preload(AppContext.BaseDirectory,
+            [ExcludeFromCodeCoverage] (libraryPath) => System.Runtime.InteropServices.NativeLibrary.TryLoad(libraryPath, out _)));
         ClickyConfigurationStore clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreateDefault();
         DisplayMonitorCatalog displayMonitorCatalog = new();
         Console.WriteLine($"Clicky config loaded from {clickyConfigurationStore.ConfigurationFilePath}");

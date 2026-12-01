@@ -58,13 +58,13 @@ dotnet build Clicky.Windows.sln -c Release
 ### A portable build
 
 ```powershell
-cd windows\Clicky.Windows
-dotnet publish -c Release
+pwsh -File windows\publish.ps1            # for this PC: uses the installed .NET, which keeps getting security patches
+pwsh -File windows\publish.ps1 -Giveaway  # for another PC: includes .NET, so nothing needs installing there
 ```
 
-The output in `bin\Release\net8.0-windows10.0.22000.0\win-x64\publish\` is a self-contained `Clicky.exe` (no .NET install
-needed) plus two folders that must stay next to it: `runtimes\` (the speech engine's native libraries) and `voices\` (the
-Kokoro voices). Copy the whole folder.
+The output is a folder in `windows\publish\` named after the commit, plus a zip of it (with a `.sha256` file) in
+`releases\`. `Clicky.exe` needs the DLLs and the `runtimes\` and `voices\` folders beside it, so copy the whole folder.
+Keep the previous zip until the new build has run for a day: it is the way back.
 
 ### What happens the first time
 
