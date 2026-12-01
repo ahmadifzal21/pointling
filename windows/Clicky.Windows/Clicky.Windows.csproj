@@ -60,7 +60,7 @@
     <PackageReference Include="LLamaSharp" Version="0.30.0" />
     <PackageReference Include="LLamaSharp.Backend.Vulkan.Windows" Version="0.30.0" />
     <!-- Foundry Local (MIT, in-process): the live speech model, the default speech-to-text since E10 T10.8. -->
-    <PackageReference Include="Microsoft.AI.Foundry.Local" Version="2.2.1" />
+    <PackageReference Include="Microsoft.AI.Foundry.Local" Version="2.5.0" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
