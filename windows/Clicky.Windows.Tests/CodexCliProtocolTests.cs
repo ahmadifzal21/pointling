@@ -16,6 +16,64 @@ public class CodexCliProtocolTests
     }
 
     [Fact]
+    public void TurnUsage_IsReadFromTurnCompleted_AsCapturedFromCodexCli0163()
+    {
+        Assert.Equal(new TokenUsage(19351, 11776, 0, 5), CodexCliProtocol.TryGetTurnUsage(
+            """{"type":"turn.completed","usage":{"input_tokens":19351,"cached_input_tokens":11776,"cache_write_input_tokens":0,"output_tokens":5,"reasoning_output_tokens":0}}"""));
+        Assert.Null(CodexCliProtocol.TryGetTurnUsage("""{"type":"turn.started"}"""));
+        Assert.Null(CodexCliProtocol.TryGetTurnUsage("\"turn.completed\""));
+        Assert.Null(CodexCliProtocol.TryGetTurnUsage("""{"note":"turn.completed"}"""));
+        Assert.Null(CodexCliProtocol.TryGetTurnUsage("""{"type":1,"note":"turn.completed"}"""));
+        Assert.Null(CodexCliProtocol.TryGetTurnUsage("""{"type":"item.completed","note":"turn.completed"}"""));
+        Assert.Null(CodexCliProtocol.TryGetTurnUsage("""{"type":"turn.completed"}"""));
+        Assert.Null(CodexCliProtocol.TryGetTurnUsage("""{"type":"turn.completed","usage":7}"""));
+        Assert.Null(CodexCliProtocol.TryGetTurnUsage("""{"type":"turn.completed","usage":{"""));
+    }
+
+    [Fact]
+    public void DescribeRun_NamesTheModelEffortAndSearch_WithoutPromptText()
+    {
+        CodexCliBackendSettings pinned = new() { Model = "gpt-6-luna", ReasoningEffort = "low", WebSearch = true };
+        Assert.Equal("Codex start: model=gpt-6-luna effort=low search=on", CodexCliProtocol.DescribeRun(pinned, isFallback: false));
+        Assert.Equal("Codex start: model=gpt-6-luna effort=low search=off", CodexCliProtocol.DescribeRun(pinned, isFallback: true));
+        Assert.Equal("Codex start: model=default effort=default search=off",
+            CodexCliProtocol.DescribeRun(new CodexCliBackendSettings { Model = null, ReasoningEffort = " ", WebSearch = false }, isFallback: false));
+    }
+
+    [Fact]
+    public void BuildVersionStartInfo_AsksForTheVersionWithRedirectedPipes()
+    {
+        var startInfo = CodexCliProtocol.BuildVersionStartInfo("codex");
+
+        Assert.Equal("codex", startInfo.FileName);
+        Assert.Equal(["--version"], startInfo.ArgumentList);
+        Assert.True(startInfo.RedirectStandardInput && startInfo.RedirectStandardOutput && startInfo.RedirectStandardError);
+        Assert.False(startInfo.UseShellExecute);
+    }
+
+    [Fact]
+    public async Task DescribeVersion_ReportsTheVersion_OrWhyItIsUnknown()
+    {
+        Assert.Equal("Codex CLI: codex-cli 9.9.9",
+            await CodexCliChatBackend.DescribeVersionAsync(PowerShellStartInfo("Write-Output 'codex-cli 9.9.9'"), TimeSpan.FromSeconds(30)));
+        Assert.Equal("Codex CLI version unknown: exit code 3",
+            await CodexCliChatBackend.DescribeVersionAsync(PowerShellStartInfo("exit 3"), TimeSpan.FromSeconds(30)));
+        Assert.StartsWith("Codex CLI version unknown: ",
+            await CodexCliChatBackend.DescribeVersionAsync(CodexCliProtocol.BuildVersionStartInfo("clicky-no-such-codex.exe"), TimeSpan.FromSeconds(30)));
+        Assert.StartsWith("Codex CLI version unknown: ",
+            await CodexCliChatBackend.DescribeVersionAsync(PowerShellStartInfo("Start-Sleep -Seconds 20"), TimeSpan.FromMilliseconds(300)));
+    }
+
+    private static System.Diagnostics.ProcessStartInfo PowerShellStartInfo(string script)
+    {
+        var startInfo = CodexCliProtocol.BuildVersionStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+            "WindowsPowerShell", "v1.0", "powershell.exe"));
+        startInfo.ArgumentList.Clear();
+        foreach (string argument in new[] { "-NoProfile", "-NonInteractive", "-Command", script }) startInfo.ArgumentList.Add(argument);
+        return startInfo;
+    }
+
+    [Fact]
     public void BuildStartInfo_IsReadOnlyEphemeralWithOneImageFlagPerScreenshotAndPromptOnStdin()
     {
         var startInfo = CodexCliProtocol.BuildStartInfo(

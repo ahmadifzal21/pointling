@@ -613,7 +613,11 @@ internal sealed class TypedScreenQuestionRunner(
                     [.. appNotes, editNote, highlightLine ?? "", pageLine ?? "", conversationHistory.EarlierSummary ?? "", .. TurnContextSources.SelectMany(source => source())]);
                 if (screenTextLine is not null) turnContext += "\n" + screenTextLine;
                 CompanionChatRequest request = CompanionScreenQuestion.BuildChatRequest(userPrompt, screenCaptures, conversationHistory.GetExchanges())
-                    with { TurnContext = turnContext, HistoryVersion = conversationHistory.Version, OnWebContent = () => MarkUntrusted("web") };
+                    with
+                    {
+                        TurnContext = turnContext, HistoryVersion = conversationHistory.Version, OnWebContent = () => MarkUntrusted("web"),
+                        OnTokenUsage = usage => TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.TokensUsed, usage.ToString())
+                    };
                 // Keyword routing (E12 T12.5): a question picks its backend; a walkthrough's follow-ups stay with the one it picked.
                 ChatBackendKind? chosenBackend = trigger.IsWalkthrough ? walkthroughBackend : chatBackendRouter.ChooseBackendForQuestion(userQuestion);
                 if (!trigger.IsWalkthrough) walkthroughBackend = chosenBackend;

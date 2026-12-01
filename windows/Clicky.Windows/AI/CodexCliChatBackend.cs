@@ -60,6 +60,7 @@ internal sealed class CodexCliChatBackend(Func<CodexCliBackendSettings> getSetti
         Action<string>? onTextDelta = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        Console.WriteLine(CodexCliProtocol.DescribeRun(settings, companionChatRequest.IsFallback));
         // A prestarted run was started with --search, so a fallback request starts its own run without it.
         using PrestartedCliProcess? prestarted = companionChatRequest.IsFallback ? null : prestartedProcess.Take(matchKey =>
             PrestartKey.MatchKeySuits(matchKey, companionChatRequest.LabeledScreenshotImages, settings));
@@ -69,6 +70,7 @@ internal sealed class CodexCliChatBackend(Func<CodexCliBackendSettings> getSetti
         Action<string>? onOutputLine = outputLine =>
         {
             if (companionChatRequest.OnWebContent is { } onWebContent && outputLine.Contains("\"web_search\"", StringComparison.Ordinal)) onWebContent();
+            if (companionChatRequest.OnTokenUsage is { } onTokenUsage && CodexCliProtocol.TryGetTurnUsage(outputLine) is { } usage) onTokenUsage(usage);
             if (onTextDelta is not null && CodexCliProtocol.TryGetAgentMessageText(outputLine) is { Length: > 0 } messageText) onTextDelta(messageText);
         };
         try
@@ -108,6 +110,23 @@ internal sealed class CodexCliChatBackend(Func<CodexCliBackendSettings> getSetti
         finally
         {
             if (prestarted is null) await DeleteRequestDirectoryAsync(requestDirectory).ConfigureAwait(false); // A prestarted run cleans up on dispose.
+        }
+    }
+
+    /// <summary>
+    /// "Codex CLI: codex-cli 0.163.0" for the launch log, so a CLI auto-update shows up between launches; or why the version
+    /// couldn't be read. Never throws.
+    /// </summary>
+    internal static async Task<string> DescribeVersionAsync(ProcessStartInfo versionStartInfo, TimeSpan timeout)
+    {
+        try
+        {
+            (string output, _, int exitCode) = await CliChatProcess.RunAsync(versionStartInfo, "", timeout, CancellationToken.None).ConfigureAwait(false);
+            return exitCode == 0 ? $"Codex CLI: {output.Trim()}" : $"Codex CLI version unknown: exit code {exitCode}";
+        }
+        catch (Exception exception) when (exception is Win32Exception or TimeoutException)
+        {
+            return $"Codex CLI version unknown: {exception.Message}";
         }
     }
 

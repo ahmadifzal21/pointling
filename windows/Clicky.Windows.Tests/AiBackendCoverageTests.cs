@@ -326,29 +326,39 @@ public sealed class AiBackendCoverageTests
         Assert.True(ClaudeSessionProcess.IsResultLine("""{"type":"result","num_turns":"0"}""", out _));
         Assert.True(ClaudeSessionProcess.IsResultLine("""{"type":"result","num_turns":2}""", out _));
         Assert.False(ClaudeSessionProcess.IsResultLine("""{"type":"result","num_turns":0,"is_error":"yes"}""", out _));
-        Assert.True(ClaudeSessionProcess.IsResultLine("""{"type":"result","usage":"lots"}""", out int notCounted));
-        Assert.Equal(0, notCounted);
+        Assert.True(ClaudeSessionProcess.IsResultLine("""{"type":"result","usage":"lots"}""", out TokenUsage? notCounted));
+        Assert.Null(notCounted);
         Assert.True(ClaudeSessionProcess.IsResultLine("""{"type":"result","usage":{"input_tokens":5000000000,"cache_read_input_tokens":7}}""",
-            out int tooBigSkipped));
-        Assert.Equal(7, tooBigSkipped);
+            out TokenUsage? tooBigSkipped));
+        Assert.Equal(new TokenUsage(7, 7, 0, 0), tooBigSkipped);
     }
 
-    // BUG: IsResultLine only catches JsonException, but a well-formed line with a non-string "type", a non-number token count or a
-    // fractional num_turns throws InvalidOperationException / FormatException out of RunTurnAsync. The turn then fails with a
-    // confusing error instead of the line being skipped. Pinned as it is today.
+    // Every output line now passes through IsResultLine (for its token counts), so a well-formed line with an odd value type is
+    // skipped or counted as 0 instead of failing the turn.
     [Fact]
-    public void ResultLine_WithWrongValueTypes_Throws()
+    public void ResultLine_WithWrongValueTypes_IsSkippedOrCountedAsZero()
     {
-        Assert.Throws<InvalidOperationException>(() => ClaudeSessionProcess.IsResultLine("""{"type":7,"result":1}""", out _));
-        Assert.Throws<InvalidOperationException>(() =>
-            ClaudeSessionProcess.IsResultLine("""{"type":"result","usage":{"input_tokens":"12"}}""", out _));
-        Assert.Throws<FormatException>(() => ClaudeSessionProcess.IsResultLine("""{"type":"result","num_turns":1.5}""", out _));
+        Assert.False(ClaudeSessionProcess.IsResultLine("""{"type":7,"result":1}""", out _));
+        Assert.True(ClaudeSessionProcess.IsResultLine("""{"type":"result","usage":{"input_tokens":"12","output_tokens":3}}""", out TokenUsage? usage));
+        Assert.Equal(new TokenUsage(0, 0, 0, 3), usage);
+        Assert.True(ClaudeSessionProcess.IsResultLine("""{"type":"result","num_turns":1.5}""", out _)); // Not a zero-turn acknowledgement.
     }
 
     // ---- ClaudeCodeCliChatBackend ------------------------------------------------------------------------------------------
 
     private static string ResultLine(string result, int inputTokens) =>
         "@echo {\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"" + result + "\",\"usage\":{\"input_tokens\":" + inputTokens + "}}";
+
+    [Fact]
+    public async Task ASessionResultWithoutUsage_CountsNoInputTokens()
+    {
+        using FakeCliFolder folder = new();
+        string script = folder.WriteScript("claude.cmd", "@echo {\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"plain\"}", WaitForStdin);
+        using ClaudeSessionProcess session = ClaudeSessionProcess.Start(RedirectedStartInfo(script), "key", MissingPromptFilePath());
+
+        Assert.Contains("\"plain\"", await session.RunTurnAsync("{}\n", TimeSpan.FromSeconds(15), CancellationToken.None, null));
+        Assert.Equal(0, session.LastInputTokens);
+    }
 
     [Fact]
     public async Task WornOutAndReplacementReasons_FollowTheSessionsState()
@@ -422,11 +432,13 @@ public sealed class AiBackendCoverageTests
         {
             int webContentCalls = 0;
             List<string> textDeltas = [];
+            List<TokenUsage> usages = [];
             string reply = await backend.GetResponseTextAsync(
-                new CompanionChatRequest("system", [], [], "what's new?") { HistoryVersion = 0, OnWebContent = () => webContentCalls++ },
+                new CompanionChatRequest("system", [], [], "what's new?") { HistoryVersion = 0, OnWebContent = () => webContentCalls++, OnTokenUsage = usages.Add },
                 CancellationToken.None, textDeltas.Add);
             Assert.Equal("hi there", reply);
             Assert.Equal(1, webContentCalls);
+            Assert.Equal([new TokenUsage(70_000, 0, 0, 0)], usages);
             Assert.Equal(["hi"], textDeltas); // The empty delta is not passed on.
 
             backend.Prestart("system", []); // 70k input tokens: worn out, so a fresh session starts now.
@@ -517,8 +529,10 @@ public sealed class AiBackendCoverageTests
         Assert.Equal("one process answer", await backend.GetResponseTextAsync(new("system", [], [], "hello"), CancellationToken.None));
         Assert.Equal(1, folder.CountLines("starts.log")); // The request took the prestarted process.
 
-        Assert.Equal("one process answer", await backend.GetResponseTextAsync(new("system", [], [], "again"), CancellationToken.None));
+        List<TokenUsage> usages = [];
+        Assert.Equal("one process answer", await backend.GetResponseTextAsync(new("system", [], [], "again") { OnTokenUsage = usages.Add }, CancellationToken.None));
         Assert.Equal(2, folder.CountLines("starts.log"));
+        Assert.Empty(usages); // Its result line has no usage.
 
         backend.Prestart("system", []);
         await WaitUntil(() => folder.CountLines("starts.log") >= 3, "the prestarted process started");
@@ -583,6 +597,7 @@ public sealed class AiBackendCoverageTests
         "@if exist screen-1.jpg echo image>> \"%~dp0images.log\"",
         "@echo {\"type\":\"item.started\",\"item\":{\"type\":\"web_search\"}}",
         "@echo {\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"" + answer + "\"}}",
+        "@echo {\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":19351,\"cached_input_tokens\":11776,\"cache_write_input_tokens\":0,\"output_tokens\":5}}",
         $"@echo {answer}> last-message.txt",
         "@exit /b 0"
     ];
@@ -603,12 +618,14 @@ public sealed class AiBackendCoverageTests
         backend.Prestart("system", [new([], "screen 1 of 1")]); // A walkthrough step: the screenshot doesn't exist yet.
         int webContentCalls = 0;
         List<string> textDeltas = [];
+        List<TokenUsage> usages = [];
         string reply = await backend.GetResponseTextAsync(
-            new CompanionChatRequest("system", [new([0xFF, 0xD8], "screen 1 of 1")], [], "hello") { OnWebContent = () => webContentCalls++ },
+            new CompanionChatRequest("system", [new([0xFF, 0xD8], "screen 1 of 1")], [], "hello") { OnWebContent = () => webContentCalls++, OnTokenUsage = usages.Add },
             CancellationToken.None, textDeltas.Add);
 
         Assert.Equal("from codex", reply);
         Assert.Equal(1, webContentCalls);
+        Assert.Equal([new TokenUsage(19351, 11776, 0, 5)], usages); // Only the turn.completed line carries counts.
         Assert.Equal(["from codex"], textDeltas);
         Assert.Equal(1, folder.CountLines("starts.log"));
         Assert.Equal(1, folder.CountLines("images.log"));

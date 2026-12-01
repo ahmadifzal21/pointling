@@ -84,6 +84,8 @@ internal sealed class ClaudeCodeCliChatBackend(Func<ClaudeCodeCliBackendSettings
         Action<string>? onOutputLine = outputLine =>
         {
             if (companionChatRequest.OnWebContent is { } onWebContent && ClaudeCodeCliProtocol.IsToolUse(outputLine)) onWebContent();
+            if (companionChatRequest.OnTokenUsage is { } onTokenUsage && ClaudeSessionProcess.IsResultLine(outputLine, out TokenUsage? usage)
+                && usage is not null) onTokenUsage(usage);
             if (onTextDelta is not null && ClaudeCodeCliProtocol.TryGetTextDelta(outputLine) is { Length: > 0 } textDelta) onTextDelta(textDelta);
         };
         try

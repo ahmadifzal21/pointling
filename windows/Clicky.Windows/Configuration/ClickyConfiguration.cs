@@ -197,7 +197,10 @@ public sealed class CodexCliBackendSettings
     /// <summary>Path to the codex executable. A bare name is resolved on PATH.</summary>
     public string ExecutablePath { get; set; } = "codex";
 
-    /// <summary>Passed as -m. Null uses whatever ~/.codex/config.toml defaults to. Luna: fastest and most accurate pointer in the 2026-11-09 bench.</summary>
+    /// <summary>
+    /// Passed as --model. Null lets Codex pick its own default, which can change with a CLI update (Clicky passes
+    /// --ignore-user-config, so ~/.codex/config.toml is skipped). Luna: fastest and most accurate pointer in the 2026-11-09 bench.
+    /// </summary>
     public string? Model { get; set; } = "gpt-6-luna";
 
     /// <summary>Passed as -c model_reasoning_effort=... Low cuts most of Codex's thinking time before the first word.</summary>

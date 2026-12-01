@@ -90,9 +90,9 @@ internal sealed class ClaudeSessionProcess : IDisposable
                 {
                     turnOutput.AppendLine(outputLine);
                     onOutputLine?.Invoke(outputLine);
-                    if (IsResultLine(outputLine, out int inputTokens))
+                    if (IsResultLine(outputLine, out TokenUsage? usage))
                     {
-                        LastInputTokens = inputTokens;
+                        LastInputTokens = usage?.Input ?? 0;
                         Interlocked.Exchange(ref idleSinceTimestamp, timeProvider.GetTimestamp());
                         return turnOutput.ToString();
                     }
@@ -112,24 +112,26 @@ internal sealed class ClaudeSessionProcess : IDisposable
         }
     }
 
-    /// <summary>True for the turn's <c>result</c> line; its input tokens include the cached and newly cached ones.</summary>
-    internal static bool IsResultLine(string outputLine, out int inputTokens)
+    /// <summary>True for the turn's <c>result</c> line; <paramref name="usage"/> is its token counts, or null if it has none.</summary>
+    internal static bool IsResultLine(string outputLine, out TokenUsage? usage)
     {
-        inputTokens = 0;
+        usage = null;
         if (!outputLine.Contains("\"result\"", StringComparison.Ordinal)) return false;
         try
         {
             using JsonDocument document = JsonDocument.Parse(outputLine);
             JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out JsonElement type) || type.GetString() != "result") return false;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out JsonElement type)
+                || type.ValueKind != JsonValueKind.String || type.GetString() != "result") return false;
             // Replayed history (shouldQuery false) is acknowledged with an empty, error-free result of zero turns, a varying number
             // of them; taking one as the answer failed every turn after an idle restart. Errors still end the turn.
-            if (root.TryGetProperty("num_turns", out JsonElement turns) && turns.ValueKind == JsonValueKind.Number && turns.GetInt32() == 0
+            if (root.TryGetProperty("num_turns", out JsonElement turns) && turns.ValueKind == JsonValueKind.Number
+                && turns.TryGetInt32(out int turnCount) && turnCount == 0
                 && !(root.TryGetProperty("is_error", out JsonElement isError) && isError.ValueKind == JsonValueKind.True)) return false;
-            if (root.TryGetProperty("usage", out JsonElement usage) && usage.ValueKind == JsonValueKind.Object)
+            if (root.TryGetProperty("usage", out JsonElement counts) && counts.ValueKind == JsonValueKind.Object)
             {
-                foreach (string field in new[] { "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens" })
-                    if (usage.TryGetProperty(field, out JsonElement count) && count.TryGetInt32(out int tokens)) inputTokens += tokens;
+                int cached = ReadCount(counts, "cache_read_input_tokens"), written = ReadCount(counts, "cache_creation_input_tokens");
+                usage = new TokenUsage(ReadCount(counts, "input_tokens") + cached + written, cached, written, ReadCount(counts, "output_tokens"));
             }
             return true;
         }
@@ -138,6 +140,10 @@ internal sealed class ClaudeSessionProcess : IDisposable
             return false;
         }
     }
+
+    /// <summary>A token count from a usage object; 0 when it's missing, not a number or too big.</summary>
+    internal static int ReadCount(JsonElement usage, string field) =>
+        usage.TryGetProperty(field, out JsonElement count) && count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out int tokens) ? tokens : 0;
 
     private async Task PumpOutputAsync()
     {

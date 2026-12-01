@@ -75,6 +75,19 @@ public sealed class CompanionTurnEventLogTests
     }
 
     [Fact]
+    public void Timing_EndsWithTheLastReportedTokenCounts_WhichAreNotAStage()
+    {
+        CompanionTurnEventLog turnEventLog = new();
+        int turnId = turnEventLog.StartTurn("release");
+        turnEventLog.Append(turnId, CompanionTurnEventKind.TokensUsed, "in=10 cached=0 created=0 out=1"); // The routed backend, then it failed.
+        turnEventLog.Append(turnId, CompanionTurnEventKind.TokensUsed, new Clicky.Windows.AI.TokenUsage(19351, 11776, 0, 5).ToString());
+        turnEventLog.Append(turnId, CompanionTurnEventKind.TurnEnded);
+
+        Assert.Matches(@"^Turn 1 timing from release: done \d+\.\d\d s · tokens in=19351 cached=11776 created=0 out=5$",
+            CompanionTurnTiming.Describe(turnEventLog.ReadTurn(turnId)));
+    }
+
+    [Fact]
     public void Timing_ShowsABackDatedCaptureStart_TheRequestsOcrWait_AndTheLanding_ButNoOtherStageText()
     {
         CompanionTurnEventLog turnEventLog = new();

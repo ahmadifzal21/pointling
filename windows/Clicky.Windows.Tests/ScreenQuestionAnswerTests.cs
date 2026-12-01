@@ -145,6 +145,39 @@ public class ScreenQuestionAnswerTests
                 CompanionTurnTiming.Describe(turnEventLog.ReadTurn(turnId)));
         });
 
+    /// <summary>Reports its token counts the way the CLI backends do, then replies.</summary>
+    private sealed class TokenReportingBackend(TokenUsage usage) : ICompanionChatBackend
+    {
+        public ChatBackendKind BackendKind => ChatBackendKind.ClaudeCodeCli;
+        public string DisplayName => "token-reporting fake";
+
+        public Task<string> GetResponseTextAsync(CompanionChatRequest companionChatRequest, CancellationToken cancellationToken,
+            Action<string>? onTextDelta = null)
+        {
+            companionChatRequest.OnTokenUsage?.Invoke(usage);
+            return Task.FromResult("over there. [POINT:none]");
+        }
+    }
+
+    [Fact]
+    public void Turn_PutsTheBackendsTokenCountsOnItsTimingLine() =>
+        StaTestThread.Run(() =>
+        {
+            using DisplayMonitorCatalog displayMonitorCatalog = new();
+            using CursorOverlayManager cursorOverlayManager = new(displayMonitorCatalog, isCursorAlwaysVisible: false);
+            ChatBackendRouter router = new(() => new JobBackendRouting { Answer = ChatBackendKind.ClaudeCodeCli, Fallback = null },
+                [new TokenReportingBackend(new TokenUsage(60016, 60000, 12, 9))]);
+            CompanionTurnEventLog turnEventLog = new();
+            TypedScreenQuestionRunner runner = new(cursorOverlayManager, displayMonitorCatalog, router, new CompanionConversationHistory(),
+                textToSpeechSpeaker: new FakeSpeaker(), turnEventLog: turnEventLog);
+            int turnId = turnEventLog.StartTurn("release");
+
+            StaTestThread.WaitFor(runner.AnswerAsync("where is it", turnId: turnId));
+
+            Assert.Matches(@"^Turn 1 timing from release: .*, done [\d.]+ s · tokens in=60016 cached=60000 created=12 out=9$",
+                CompanionTurnTiming.Describe(turnEventLog.ReadTurn(turnId)));
+        });
+
     /// <summary>A voice turn (it has a turn id, started at the "release") with the given backend and waiting-phrase delay.</summary>
     private static (FakeSpeaker Speaker, CompanionTurnEventLog Log) RunVoiceTurn(ICompanionChatBackend backend, TimeSpan? waitingPhraseDelay,
         bool isVoice = true, TimeSpan? cancelAfter = null, Func<TimeSpan, CancellationToken, Task>? waitBeforeFiller = null)
