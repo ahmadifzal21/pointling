@@ -12,3 +12,4 @@ graphify-out/
 reports/workflow-verification-evidence.json
 reports/verification-build/
 snaps/
+__pycache__/
