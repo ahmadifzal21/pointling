@@ -51,10 +51,10 @@ $dumpsBefore = Get-DumpCount
 # One launch: copy the folder, start it with $configPath beside the exe, wait for $required log lines, check where the
 # native DLLs came from, quit from the tray.
 function Test-Launch([string]$name, [string]$configPath, [string[]]$required) {
-    & $verify start -AppFrom $publishDir -ConfigFrom $configPath | Out-Host
-    $state = Get-Content $verifyState -Raw | ConvertFrom-Json
     $failures = @()
     try {
+        & $verify start -AppFrom $publishDir -ConfigFrom $configPath | Out-Host
+        $state = Get-Content $verifyState -Raw | ConvertFrom-Json
         $deadline = (Get-Date).AddSeconds(120)
         do {
             Start-Sleep -Seconds 1
@@ -67,8 +67,11 @@ function Test-Launch([string]$name, [string]$configPath, [string[]]$required) {
         if (-not ($modules.ModuleName -match '^onnxruntime\.dll$')) { $failures += 'onnxruntime.dll is not loaded' }
         $failures += $modules | Where-Object { -not $_.FileName.StartsWith($state.appDir, 'OrdinalIgnoreCase') } |
             ForEach-Object { "$($_.ModuleName) loaded from outside the app folder: $($_.FileName)" }
+    } catch {
+        $failures += "launch check stopped early: $($_.Exception.Message)"
     } finally {
-        & $verify stop | Out-Host
+        # A failed start (e.g. the tray icon not found) still leaves Clicky running; stop it so the next launch can start.
+        if (Test-Path $verifyState) { & $verify stop | Out-Host }
     }
     # Write-Host: anything written to the output stream would become part of the return value.
     if ($failures) { Write-Host "SMOKE $name FAILED:"; $failures | ForEach-Object { Write-Host "  $_" } }
