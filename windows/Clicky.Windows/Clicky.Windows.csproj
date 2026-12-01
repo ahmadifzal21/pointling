@@ -57,8 +57,8 @@
     <PackageReference Include="KokoroSharp" Version="0.8.4" GeneratePathProperty="true" ExcludeAssets="build;buildTransitive" />
     <PackageReference Include="KokoroSharp.CPU" Version="0.8.4" />
     <!-- LLamaSharp (MIT) runs GGUF models through llama.cpp: the dictation correction model, qwen2.5-1.5b by default (E12). Vulkan reaches the GPU. -->
-    <PackageReference Include="LLamaSharp" Version="0.27.0" />
-    <PackageReference Include="LLamaSharp.Backend.Vulkan.Windows" Version="0.27.0" />
+    <PackageReference Include="LLamaSharp" Version="0.30.0" />
+    <PackageReference Include="LLamaSharp.Backend.Vulkan.Windows" Version="0.30.0" />
     <!-- Foundry Local (MIT, in-process): the live speech model, the default speech-to-text since E10 T10.8. -->
     <PackageReference Include="Microsoft.AI.Foundry.Local" Version="2.2.1" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
