@@ -57,7 +57,8 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             Stop: () => _ = StopAsync(meeting),
             CopyText: Companion.CompanionActions.Copy,
             OpenFile: filePath => Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true }),
-            SetPeopleCount: count => SetPeopleCount(meeting, count, setByUser: true)));
+            SetPeopleCount: count => SetPeopleCount(meeting, count, setByUser: true),
+            SetMicTranscribed: isOn => meeting.MicTranscribedByUser = isOn));
         // A clearly new voice past the count: the meeting window is checked now, and the count goes up only if it shows someone joined.
         meeting.Speakers.VoiceBeyondExpected += meeting.Attendees.RequestCheck;
         meeting.Panel.Show();
@@ -190,6 +191,8 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             {
                 // The sound output sends nothing while the call is quiet: that time becomes silence, so every source keeps one clock.
                 TimeSpan start = arrivedAt - TimeSpan.FromSeconds(samples.Length / (double)SpeechClip.SampleRateHertz);
+                // Muted in the call, or switched off on the panel: the user's mic is heard as silence, so the clock runs on.
+                if (source == MeetingAudioSource.Microphone && (!meeting.MicTranscribedByUser || meeting.MicMutedInCall)) samples = new float[samples.Length];
                 MeetingChannelSegmenter segmenter = meeting.Segmenters[source];
                 segmenter.AppendSilenceUntil(start);
                 segmenter.Append(samples);
@@ -205,6 +208,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             string documentNote = documents.UsedFiles.Count == 0 ? $"no documents in {documentsFolder}" : $"{documents.UsedFiles.Count} document(s) loaded";
             // A service that already turned the key down said so during start-up; that stays in the status.
             if (meeting.Configuration.Meeting.ReadNames) _ = Task.Run(() => ReadAttendeesAsync(meeting, session));
+            _ = Task.Run(() => FollowMuteAsync(meeting));
             ShowStatus(meeting, $"Listening ({documentNote}). Paste the consent note in the meeting chat.{missingKeyNote}" +
                 (meeting.CloudProblem is { } problem ? " " + problem : ""));
             Console.WriteLine($"Meeting started: {documents.UsedFiles.Count} document(s), {documents.Text.Length} characters.");
@@ -307,6 +311,30 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         }
     }
 
+    /// <summary>
+    /// Reads the meeting app's mute button every second: while the user is muted there, Clicky leaves their mic out too. When
+    /// no mute button can be read (the call window closed, a share toolbar hides it), the last known state stays.
+    /// </summary>
+    private async Task FollowMuteAsync(MeetingRun meeting)
+    {
+        while (!meeting.IsStopping)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            try
+            {
+                if (MeetingWindowFinder.PickMeetingWindow(MeetingWindowFinder.EnumerateTopLevelWindows()) is not { } window) continue;
+                if (MeetingMuteWatch.IsMuted(MeetingMuteWatch.ReadButtonNames(window.Window.Handle)) is not { } muted || muted == meeting.MicMutedInCall) continue;
+                meeting.MicMutedInCall = muted;
+                Console.WriteLine($"Meeting: {(muted ? "muted" : "unmuted")} in {window.Platform}; your mic is {(muted ? "left out" : "transcribed again")}.");
+                await dispatcher.InvokeAsync(() => meeting.Panel?.SetMicMutedInCall(muted));
+            }
+            catch (Exception exception)
+            {
+                Console.WriteLine($"Meeting: couldn't read the mute button ({exception.GetType().Name}).");
+            }
+        }
+    }
+
     /// <summary>The panel's − / + for the running meeting, for the recording harness.</summary>
     internal void SetPeopleCount(int count)
     {
@@ -397,6 +425,8 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         public Dictionary<MeetingAudioSource, Func<CloudStream>> StreamStarters { get; } = [];
         public string? CloudName { get; set; }
         public volatile bool PeopleCountSetByUser;
+        public volatile bool MicTranscribedByUser = true;
+        public volatile bool MicMutedInCall;
         public volatile string? CloudProblem;
 
         /// <summary>The source's live stream, started on its first audio; null when the meeting isn't streamed or is stopping.</summary>

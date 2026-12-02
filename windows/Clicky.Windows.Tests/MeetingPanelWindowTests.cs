@@ -26,7 +26,8 @@ public sealed class MeetingPanelWindowTests
                 Stop: () => Calls.Add("stop"),
                 CopyText: text => { Copied.Add(text); return CopySucceeds; },
                 OpenFile: path => Opened.Add(path),
-                SetPeopleCount: count => Calls.Add($"people {count}")),
+                SetPeopleCount: count => Calls.Add($"people {count}"),
+                SetMicTranscribed: isOn => Calls.Add($"mic {isOn}")),
                 registerHotkey: handle => { Registered.Add(handle); return hotkeyFree; },
                 unregisterHotkey: handle => Unregistered.Add(handle)) { Opacity = 0 };
             Panel.Show();
@@ -57,7 +58,7 @@ public sealed class MeetingPanelWindowTests
         {
             Click(rig.Button("Answer now"));
             Click(rig.Button("Search web"));
-            ToggleButton auto = Descendants<ToggleButton>(rig.Panel).Single();
+            ToggleButton auto = Descendants<ToggleButton>(rig.Panel).Single(toggle => ((string)toggle.Content).StartsWith("Auto"));
             auto.IsChecked = false;
             Assert.Equal("Auto answers: off", auto.Content);
             auto.IsChecked = true;
@@ -103,6 +104,30 @@ public sealed class MeetingPanelWindowTests
             Click(rig.Button("Copy consent note"));
             Assert.Equal([MeetingPanelWindow.ConsentNoteFor(null, readsNames: true)], rig.Copied);
             Assert.StartsWith(statusStart, rig.Panel.Status);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void MyMic_CanBeSwitchedOff_AndShowsWhenTheCallHasItMuted() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            ToggleButton mic() => Descendants<ToggleButton>(rig.Panel).Single(toggle => ((string)toggle.Content).StartsWith("My mic"));
+            Assert.Equal("My mic: on", mic().Content);
+            rig.Panel.SetMicMutedInCall(true);
+            Assert.Equal("My mic: muted in the call", mic().Content);
+            mic().IsChecked = false;
+            Assert.Equal("My mic: off", mic().Content);
+            rig.Panel.SetMicMutedInCall(false);
+            Assert.Equal("My mic: off", mic().Content); // Off on the panel stays off.
+            mic().IsChecked = true;
+            Assert.Equal("My mic: on", mic().Content);
+            Assert.Equal(["mic False", "mic True"], rig.Calls);
         }
         finally
         {

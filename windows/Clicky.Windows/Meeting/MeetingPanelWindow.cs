@@ -13,8 +13,9 @@ namespace Clicky.Windows.Meeting;
 
 /// <summary>What the panel's buttons and hotkey do; the meeting controller supplies them.</summary>
 /// <param name="SetPeopleCount">How many people are on the call, you included; 0 for "Auto" (not known).</param>
+/// <param name="SetMicTranscribed">Whether what the user's microphone hears is transcribed (the panel's "My mic" switch).</param>
 internal sealed record MeetingPanelActions(Action AnswerNow, Action SearchWeb, Action<bool> SetAutoAnswer, Action Stop,
-    Func<string, bool> CopyText, Action<string> OpenFile, Action<int>? SetPeopleCount = null);
+    Func<string, bool> CopyText, Action<string> OpenFile, Action<int>? SetPeopleCount = null, Action<bool>? SetMicTranscribed = null);
 
 /// <summary>
 /// The meeting's small always-on-top panel: suggested answers (newest first), the last few transcript lines, and the
@@ -72,6 +73,8 @@ internal sealed class MeetingPanelWindow : Window
     private int peopleCount;
     private readonly TextBlock sourceText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
     private readonly Button stopButton;
+    private readonly ToggleButton micToggle;
+    private bool micMutedInCall;
     private readonly Button answerButton;
     private readonly Button searchButton;
     private IntPtr handle;
@@ -119,6 +122,14 @@ internal sealed class MeetingPanelWindow : Window
         };
         autoToggle.Checked += (_, _) => { autoToggle.Content = "Auto answers: on"; actions.SetAutoAnswer(true); };
         autoToggle.Unchecked += (_, _) => { autoToggle.Content = "Auto answers: off"; actions.SetAutoAnswer(false); };
+        micToggle = new ToggleButton
+        {
+            IsChecked = true, Padding = new Thickness(10, 4, 10, 4), Foreground = Brushes.White, Background = Ink, BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand, ToolTip = "Off: nothing your microphone hears is transcribed. Clicky also leaves it out while you're muted in the call."
+        };
+        micToggle.Checked += (_, _) => { actions.SetMicTranscribed?.Invoke(true); ShowMicState(); };
+        micToggle.Unchecked += (_, _) => { actions.SetMicTranscribed?.Invoke(false); ShowMicState(); };
+        ShowMicState();
         Button fewerPeople = PanelButton("−", () => ChangePeopleCount(peopleCount <= 2 ? 0 : peopleCount - 1));
         Button morePeople = PanelButton("+", () => ChangePeopleCount(peopleCount == 0 ? 2 : Math.Min(peopleCount + 1, MaximumPeopleCount)));
         AutomationProperties.SetName(fewerPeople, "Fewer people on the call");
@@ -130,7 +141,7 @@ internal sealed class MeetingPanelWindow : Window
         people.Children.Add(morePeople);
         SetPeopleCount(0);
         WrapPanel controls = new() { Margin = new Thickness(0, 10, 0, 0) };
-        foreach (UIElement control in new UIElement[] { answerButton, searchButton, autoToggle, consentButton, people })
+        foreach (UIElement control in new UIElement[] { answerButton, searchButton, autoToggle, micToggle, consentButton, people })
         {
             if (control is FrameworkElement element) element.Margin = new Thickness(0, 0, 8, 6);
             controls.Children.Add(control);
@@ -185,6 +196,16 @@ internal sealed class MeetingPanelWindow : Window
     internal bool IsHotkeyRegistered => isHotkeyRegistered;
 
     public void SetStatus(string status) => statusText.Text = status;
+
+    /// <summary>The meeting app says the user is muted (or not): the switch shows that their mic is left out meanwhile.</summary>
+    public void SetMicMutedInCall(bool muted)
+    {
+        micMutedInCall = muted;
+        ShowMicState();
+    }
+
+    private void ShowMicState() =>
+        micToggle.Content = micToggle.IsChecked != true ? "My mic: off" : micMutedInCall ? "My mic: muted in the call" : "My mic: on";
 
     /// <summary>People on the call, you included; 0 (or 1) shows "Auto". Set when Clicky works the number out itself.</summary>
     public void SetPeopleCount(int count)
