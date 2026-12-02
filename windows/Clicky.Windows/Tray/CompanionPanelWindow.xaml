@@ -119,9 +119,15 @@
                            Foreground="{StaticResource DS.Warning}" />
             </Border>
 
-            <Button Margin="8,8,8,0" Style="{StaticResource DS.PanelButton}" Click="HandleOpenConfigurationFileButtonClick">
-                <TextBlock Text="Open config file" />
-            </Button>
+            <!-- Settings beside Open config file, in one row, so the panel doesn't grow taller. -->
+            <UniformGrid Margin="8,8,8,0" Rows="1">
+                <Button Style="{StaticResource DS.PanelButton}" Click="HandleSettingsButtonClick">
+                    <TextBlock Text="Settings" />
+                </Button>
+                <Button Style="{StaticResource DS.PanelButton}" Click="HandleOpenConfigurationFileButtonClick">
+                    <TextBlock Text="Open config file" />
+                </Button>
+            </UniformGrid>
 
             <Button Margin="8,4,8,0" Style="{StaticResource DS.PanelButton}" Click="HandleOpenMemoryFileButtonClick">
                 <TextBlock Text="Open memory file" />

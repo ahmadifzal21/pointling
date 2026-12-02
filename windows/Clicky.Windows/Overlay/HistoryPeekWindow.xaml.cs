@@ -116,8 +116,8 @@ internal sealed partial class HistoryPeekWindow : Window
     /// <summary>Applies the history settings: the reveal and hide times and whether hovering opens the peek at all.</summary>
     public void Apply(HistorySettings historySettings)
     {
-        hoverDwell.RevealTime = TimeSpan.FromSeconds(Math.Clamp(historySettings.RevealSeconds, 0.3, 5));
-        hoverDwell.HideDelay = TimeSpan.FromSeconds(Math.Clamp(historySettings.HideSeconds, 0.1, 5));
+        hoverDwell.RevealTime = historySettings.GetRevealTime();
+        hoverDwell.HideDelay = historySettings.GetHideDelay();
         if (historySettings.HoverReveal)
         {
             pointerTimer.Start();

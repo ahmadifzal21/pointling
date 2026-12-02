@@ -16,7 +16,8 @@ internal sealed record BackendRoutingPickerRow(
     IReadOnlyList<BackendPickerOption> Options,
     Func<ClickyConfiguration, object?> GetSelectedValue,
     Action<ClickyConfiguration, object?> SetSelectedValue,
-    ChatBackendKind? ShownWhenAnswerIs = null)
+    ChatBackendKind? ShownWhenAnswerIs = null,
+    bool ShownInPanel = true)
 {
     public bool IsSelected(ClickyConfiguration configuration, BackendPickerOption option) =>
         Equals(GetSelectedValue(configuration), option.Value);
@@ -37,6 +38,12 @@ internal static class BackendRoutingPickerRows
         configuration => configuration.Dictation.SpeechModel.Trim().ToLowerInvariant() is DictationSettings.ParakeetSpeechModel or DictationSettings.ApiSpeechModel
             ? configuration.Dictation.SpeechModel.Trim().ToLowerInvariant() : DictationSettings.NemotronSpeechModel,
         (configuration, value) => configuration.Dictation.SpeechModel = (string)value!);
+
+    /// <summary>What hears a meeting. Tray only: six choices are too wide for the panel's segments.</summary>
+    public static BackendRoutingPickerRow MeetingTranscription { get; } = new("Meetings", "Meeting transcription",
+        MeetingTranscriptionSettings.Providers.Select(provider => new BackendPickerOption(MeetingTranscriptionSettings.DisplayName(provider), provider)).ToArray(),
+        configuration => configuration.Meeting.Transcription.GetProvider(),
+        (configuration, value) => configuration.Meeting.Transcription.Provider = (string)value!, ShownInPanel: false);
 
     public static IReadOnlyList<BackendRoutingPickerRow> All { get; } =
     [
@@ -61,6 +68,7 @@ internal static class BackendRoutingPickerRows
                 ? ApiEndpointSettings.AnthropicFormat : ApiEndpointSettings.OpenAiFormat,
             (configuration, value) => configuration.ApiEndpoint.ApiFormat = (string)value!, ChatBackendKind.ApiEndpoint),
         DictationModel,
+        MeetingTranscription,
     ];
 
     /// <summary>Starts the editors and folders the tray opens. A test seam: tests record the starts instead of opening windows.</summary>

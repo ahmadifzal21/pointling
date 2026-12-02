@@ -89,6 +89,9 @@ public partial class App : Application
         parts.DisplayMonitorCatalog = displayMonitorCatalog;
         parts.CompanionPanelWindow = companionPanelWindow;
         companionPanelWindow.QuitRequested += Shutdown;
+        // The key tester is set where the meeting services are built; while it is null, Settings and the key dialog hide Test.
+        Settings.ApiKeyTester? apiKeyTester = null;
+        companionPanelWindow.SettingsRequested += [ExcludeFromCodeCoverage] () => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester);
         CursorOverlayManager cursorOverlayManager = new(displayMonitorCatalog,
             clickyConfigurationStore.CurrentConfiguration.IsClickyCursorAlwaysVisible);
         parts.CursorOverlayManager = cursorOverlayManager;
@@ -209,7 +212,9 @@ public partial class App : Application
             testPointingRequested: pointingTestTour.Run, speakTestLineRequested: parts.SpeakTestLine,
             saveDebugScreenshotsRequested: parts.SaveDebugScreenshots, quitRequested: Shutdown,
             showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory,
-            meetingRequested: meetingController.Toggle);
+            meetingRequested: meetingController.Toggle,
+            settingsRequested: [ExcludeFromCodeCoverage] (pageName) => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester, pageName),
+            meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester));
         meetingController.RunningChanged += trayContextMenu.SetMeetingRunning;
         trayIconManager = new TrayIconManager(trayContextMenu.ContextMenuStrip);
         trayIconManager.TrayIconLeftClicked += companionPanelWindow.TogglePanel;
