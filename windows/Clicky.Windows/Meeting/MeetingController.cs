@@ -58,12 +58,8 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             CopyText: Companion.CompanionActions.Copy,
             OpenFile: filePath => Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true }),
             SetPeopleCount: count => SetPeopleCount(meeting, count, setByUser: true)));
-        // A clearly new voice past the count: someone probably joined, so the count goes up and the panel says so.
-        meeting.Speakers.SpeakerBeyondExpected += speakerCount =>
-        {
-            SetPeopleCount(meeting, speakerCount + 1, setByUser: false);
-            ShowStatus(meeting, $"A new voice joined: now {speakerCount + 1} people on the call. Press − if that's wrong.");
-        };
+        // A clearly new voice past the count: the meeting window is checked now, and the count goes up only if it shows someone joined.
+        meeting.Speakers.VoiceBeyondExpected += meeting.Attendees.RequestCheck;
         meeting.Panel.Show();
         meeting.Timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
             (_, _) => meeting.Panel?.SetElapsed(DateTime.Now - meeting.StartedAt), dispatcher);
@@ -155,12 +151,13 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             MeetingSession session = new(new MeetingSessionParts(
                 Transcribe: transcribe,
                 // A cloud line too short to compare voices is labelled with the closest speaker so far.
-                SpeakerOf: samples => meeting.Speakers.Assign(samples.Length < SpeechClip.SampleRateHertz / 2 ? null : embedder.Embed(samples),
+                SpeakerOf: samples => meeting.Speakers.Classify(samples.Length < SpeechClip.SampleRateHertz / 2 ? null : embedder.Embed(samples),
                     samples.Length / (double)SpeechClip.SampleRateHertz),
                 LiveBackend: meeting.Backends[0], SearchBackend: meeting.Backends[1], NotesBackend: meeting.Backends[2],
                 DocumentsText: documents.Text, DocumentNames: documents.UsedFiles, IsClickySpeaking: isClickySpeaking,
                 RegroupSpeakers: meeting.Speakers.Regroup,
-                SpeakerNames: () => meeting.Attendees.NamesBySpeaker))
+                SpeakerNames: () => meeting.Attendees.NamesBySpeaker,
+                UncertainFinalSpeakers: () => meeting.Speakers.UncertainFinalSpeakers))
             {
                 AutoAnswer = meeting.Configuration.Meeting.AutoAnswer
             };
@@ -296,9 +293,10 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
                 meeting.Attendees.Snapped(now);
                 while (!meeting.IsStopping && (meeting.Capture?.MeetingTime ?? TimeSpan.Zero) < now + transcriptCatchUp)
                     await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
-                meeting.Attendees.Add(snapshot, session.Transcript.Snapshot());
+                (int highlighted, int talking) = meeting.Attendees.Add(snapshot, session.Transcript.Snapshot());
                 Console.WriteLine($"Meeting names: {window.Platform} window read at {now:hh\\:mm\\:ss}: {snapshot.AttendeeCount?.ToString() ?? "unknown"} people " +
-                    $"({snapshot.CountSource}), {meeting.Attendees.NamesBySpeaker.Count} speaker(s) named so far.");
+                    $"({snapshot.CountSource}, {snapshot.Layout}), {highlighted} highlighted, {talking} voice(s) talking, " +
+                    $"{meeting.Attendees.NamesBySpeaker.Count} speaker(s) named so far.");
                 if (meeting.Attendees.AttendeeCount is { } count && (!meeting.PeopleCountSetByUser || count > meeting.Speakers.ExpectedSpeakers + 1))
                     SetPeopleCount(meeting, count, setByUser: false);
             }

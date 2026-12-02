@@ -22,7 +22,8 @@ internal sealed class MeetingSuggestion(int id, MeetingSuggestionKind kind, Meet
 
 /// <summary>What a meeting session needs from the rest of the app; tests pass fakes.</summary>
 /// <param name="Transcribe">Speech to text for one piece (16 kHz mono), called on the session's decode thread.</param>
-/// <param name="SpeakerOf">A "Them" piece's speaker number within this meeting; voices are compared in memory only.</param>
+/// <param name="SpeakerOf">A "Them" piece's speaker number within this meeting, with an id when it is a guess the end decides
+/// again; voices are compared in memory only.</param>
 /// <param name="LiveBackend">Answers questions from a warm session that holds the meeting documents (no web search).</param>
 /// <param name="SearchBackend">The same, with web search, for the search button.</param>
 /// <param name="NotesBackend">The one pass after the call that writes the summary and action items.</param>
@@ -31,7 +32,7 @@ internal sealed class MeetingSuggestion(int id, MeetingSuggestionKind kind, Meet
 /// <param name="SpeakerNames">After the call: names read from the meeting window, by the speaker numbers used during the call.</param>
 internal sealed record MeetingSessionParts(
     Func<float[], string> Transcribe,
-    Func<float[], int> SpeakerOf,
+    Func<float[], SpeakerAssignment> SpeakerOf,
     ICompanionChatBackend LiveBackend,
     ICompanionChatBackend SearchBackend,
     ICompanionChatBackend NotesBackend,
@@ -39,7 +40,8 @@ internal sealed record MeetingSessionParts(
     IReadOnlyList<string> DocumentNames,
     Func<bool> IsClickySpeaking,
     Func<IReadOnlyDictionary<int, int>>? RegroupSpeakers = null,
-    Func<IReadOnlyDictionary<int, string>>? SpeakerNames = null);
+    Func<IReadOnlyDictionary<int, string>>? SpeakerNames = null,
+    Func<IReadOnlyList<int>>? UncertainFinalSpeakers = null);
 
 /// <summary>
 /// One meeting: audio pieces from the two channels become transcript lines ("Me" for the microphone, "Speaker N" for the
@@ -64,6 +66,9 @@ internal sealed class MeetingSession
     /// voice check names a service speaker once, on a line long enough to trust, and its later lines follow the service.
     /// </summary>
     private readonly Dictionary<string, int> speakerOfServiceSpeaker = [];
+
+    /// <summary>Lines whose speaker was a guess, with the id the end of the meeting decides them by (decode thread only).</summary>
+    private readonly Dictionary<MeetingLine, int> uncertainIdOfLine = new(ReferenceEqualityComparer.Instance);
     private readonly Task decoding;
     private readonly SemaphoreSlim answering = new(1, 1);
     private readonly List<ConversationExchange> liveExchanges = [];
@@ -113,11 +118,17 @@ internal sealed class MeetingSession
         {
             string text;
             string speaker;
+            int? uncertainId = null;
             try
             {
                 text = (transcribedText ?? parts.Transcribe(piece.Samples)).Trim();
                 if (text.Length == 0) continue;
-                speaker = piece.Channel == MeetingChannel.Me ? "Me" : $"Speaker {SpeakerNumber(piece, serviceSpeaker)}";
+                if (piece.Channel == MeetingChannel.Me) speaker = "Me";
+                else
+                {
+                    SpeakerAssignment assignment = SpeakerNumber(piece, serviceSpeaker);
+                    (speaker, uncertainId) = ($"Speaker {assignment.Speaker}", assignment.UncertainId);
+                }
             }
             catch (Exception exception)
             {
@@ -131,18 +142,21 @@ internal sealed class MeetingSession
                 continue;
             }
             Transcript.Add(line);
+            if (uncertainId is { } id) uncertainIdOfLine[line] = id;
             LineAdded?.Invoke(line);
             if (piece.Channel == MeetingChannel.Them && AutoAnswer && QuestionDetector.IsQuestion(text)) _ = AnswerAutomaticallyAsync(line);
         }
     }
 
     /// <summary>A "Them" line's speaker: the one its service speaker was matched to, else the voice check's answer.</summary>
-    private int SpeakerNumber(MeetingAudioPiece piece, string? serviceSpeaker)
+    private SpeakerAssignment SpeakerNumber(MeetingAudioPiece piece, string? serviceSpeaker)
     {
-        if (serviceSpeaker is not null && speakerOfServiceSpeaker.TryGetValue(serviceSpeaker, out int known)) return known;
-        int speaker = parts.SpeakerOf(piece.Samples);
-        if (serviceSpeaker is not null && piece.End - piece.Start >= TrustedVoicePrintLength) speakerOfServiceSpeaker[serviceSpeaker] = speaker;
-        return speaker;
+        if (serviceSpeaker is not null && speakerOfServiceSpeaker.TryGetValue(serviceSpeaker, out int known)) return new SpeakerAssignment(known);
+        SpeakerAssignment assignment = parts.SpeakerOf(piece.Samples);
+        // A guess isn't kept for the service speaker: its next long line is checked again.
+        if (serviceSpeaker is not null && assignment.UncertainId is null && piece.End - piece.Start >= TrustedVoicePrintLength)
+            speakerOfServiceSpeaker[serviceSpeaker] = assignment.Speaker;
+        return assignment;
     }
 
     /// <summary>The same length the voice check needs before it starts a new speaker (<see cref="SpeakerClusterer.MinimumNewSpeakerSeconds"/>).</summary>
@@ -284,6 +298,7 @@ internal sealed class MeetingSession
     private void TidyTranscript()
     {
         IReadOnlyDictionary<int, int> finalSpeaker = parts.RegroupSpeakers?.Invoke() ?? new Dictionary<int, int>();
+        IReadOnlyList<int> uncertainFinal = parts.UncertainFinalSpeakers?.Invoke() ?? [];
         int FinalNumber(int liveNumber) => finalSpeaker.GetValueOrDefault(liveNumber, liveNumber);
         // A merged speaker takes the name of whichever of its parts was named first.
         Dictionary<int, string> nameOfFinal = [];
@@ -295,7 +310,9 @@ internal sealed class MeetingSession
             .Select(line =>
             {
                 if (line.Speaker == "Me") return line;
-                int speaker = FinalNumber(int.Parse(line.Speaker["Speaker ".Length..]));
+                // A guess made while past the count is decided by the end's own check, already in final numbers.
+                int speaker = uncertainIdOfLine.TryGetValue(line, out int uncertainId) && uncertainId < uncertainFinal.Count
+                    ? uncertainFinal[uncertainId] : FinalNumber(int.Parse(line.Speaker["Speaker ".Length..]));
                 return line with { Speaker = nameOfFinal.TryGetValue(speaker, out string? name) ? name : $"Speaker {speaker}" };
             }));
     }

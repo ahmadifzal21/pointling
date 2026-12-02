@@ -52,22 +52,27 @@ public sealed class MeetingSessionTests : IDisposable
         public bool IsClickySpeaking { get; set; }
         public Dictionary<float, string> Texts { get; } = [];
         public Dictionary<float, int> Speakers { get; } = [];
+        public Dictionary<float, int> Uncertain { get; } = []; // Pieces whose speaker is a guess, by their uncertain id.
         public List<MeetingSuggestion> Changes { get; } = [];
         public List<(int Id, MeetingSuggestionState State)> StateLog { get; } = []; // Each change as it happened: the object itself moves on.
         public List<MeetingLine> Lines { get; } = [];
         public MeetingSession Session { get; }
 
         public Rig(string documents = "", Func<CompanionChatRequest, string>? liveReply = null, Func<CompanionChatRequest, string>? notesReply = null,
-            bool isWatched = true, Func<IReadOnlyDictionary<int, int>>? regroupSpeakers = null, Func<IReadOnlyDictionary<int, string>>? speakerNames = null)
+            bool isWatched = true, Func<IReadOnlyDictionary<int, int>>? regroupSpeakers = null, Func<IReadOnlyDictionary<int, string>>? speakerNames = null,
+            Func<IReadOnlyList<int>>? uncertainFinalSpeakers = null)
         {
             Live = new ScriptedBackend(liveReply ?? (_ => "Yes, by Friday.\n- The draft is ready"));
             Notes = new ScriptedBackend(notesReply ?? (_ => NotesJson));
             Session = new MeetingSession(new MeetingSessionParts(
                 Transcribe: samples => Texts.TryGetValue(samples[0], out string? text) ? text : throw new InvalidOperationException("no model"),
-                SpeakerOf: samples => Speakers.GetValueOrDefault(samples[0], 1),
+                SpeakerOf: samples => Uncertain.TryGetValue(samples[0], out int uncertainId)
+                    ? new SpeakerAssignment(Speakers.GetValueOrDefault(samples[0], 1), uncertainId)
+                    : new SpeakerAssignment(Speakers.GetValueOrDefault(samples[0], 1)),
                 LiveBackend: Live, SearchBackend: Search, NotesBackend: Notes,
                 DocumentsText: documents, DocumentNames: documents.Length > 0 ? ["brief.pdf"] : [],
-                IsClickySpeaking: () => IsClickySpeaking, RegroupSpeakers: regroupSpeakers, SpeakerNames: speakerNames));
+                IsClickySpeaking: () => IsClickySpeaking, RegroupSpeakers: regroupSpeakers, SpeakerNames: speakerNames,
+                UncertainFinalSpeakers: uncertainFinalSpeakers));
             if (!isWatched) return;
             Session.SuggestionChanged += suggestion =>
             {
@@ -352,6 +357,26 @@ public sealed class MeetingSessionTests : IDisposable
         Assert.Equal(["Speaker 1: Can you confirm the launch date for the dashboard?", "Me: Yes, Friday.", "Speaker 1: That works for us.", "Speaker 2: Bye"],
             rig.Session.Transcript.Snapshot().OrderBy(line => line.Start).Select(line => $"{line.Speaker}: {line.Text}"));
         Assert.DoesNotContain("**[00:20] Me:**", File.ReadAllText(notesPath));
+    }
+
+    [Fact]
+    public async Task ALineWhoseSpeakerWasAGuess_IsDecidedAtTheEnd_AndAGuessDoesntFixAServiceSpeaker()
+    {
+        Rig rig = new(regroupSpeakers: () => new Dictionary<int, int> { [1] = 1, [2] = 2 }, uncertainFinalSpeakers: () => [2]);
+        rig.Speakers[1f] = 1;
+        rig.Uncertain[1f] = 0; // Labelled Speaker 1 for now; the end decides it is Speaker 2.
+        rig.Speakers[2f] = 2;
+        void Add(float id, double start, string text) => rig.Session.AddTranscribedPiece(
+            new MeetingAudioPiece(MeetingChannel.Them, TimeSpan.FromSeconds(start), TimeSpan.FromSeconds(start + 4), [id]), text, "1:0");
+        Add(1f, 0, "Sorry, I joined late.");
+        Add(2f, 5, "No problem."); // Same service speaker: checked again, since the first was only a guess.
+        Add(2f, 10, "Let's start.");
+        await WaitForAsync(() => rig.LineCount == 3);
+        Assert.Equal(["Speaker 1", "Speaker 2", "Speaker 2"], rig.Lines.Select(line => line.Speaker));
+
+        await rig.Session.FinishAsync(folder, new DateTime(2026, 12, 3, 9, 30, 0), TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        Assert.Equal(["Speaker 2", "Speaker 2", "Speaker 2"], rig.Session.Transcript.Snapshot().OrderBy(line => line.Start).Select(line => line.Speaker));
     }
 
     [Fact]

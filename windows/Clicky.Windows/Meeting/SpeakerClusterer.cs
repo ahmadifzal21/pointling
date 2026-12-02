@@ -18,6 +18,9 @@ namespace Clicky.Windows.Meeting;
 /// it; a clearly different voice still does, and is announced (<see cref="SpeakerBeyondExpected"/>), since someone may have
 /// joined. Everything is in memory and goes with <see cref="Clear"/> or the clusterer itself; no names, no enrolment.
 /// </summary>
+/// <summary>A speaker number, and an id when it is a guess the end of the meeting decides again.</summary>
+internal readonly record struct SpeakerAssignment(int Speaker, int? UncertainId = null);
+
 internal sealed class SpeakerClusterer(
     float similarityThreshold = SpeakerClusterer.DefaultSimilarityThreshold,
     float newSpeakerThreshold = SpeakerClusterer.DefaultNewSpeakerThreshold)
@@ -60,23 +63,35 @@ internal sealed class SpeakerClusterer(
         set => expectedSpeakers = Math.Max(value, 0);
     }
 
-    /// <summary>A clearly different voice became a speaker past <see cref="ExpectedSpeakers"/>: the new speaker count.</summary>
-    public event Action<int>? SpeakerBeyondExpected;
+    /// <summary>
+    /// A clearly different voice was heard with all <see cref="ExpectedSpeakers"/> found. It is labelled the closest speaker and
+    /// marked uncertain, not made a new one: on real calls one person's voice prints vary enough to look new (2 Dec 2026, a
+    /// Teams call with 3 others gave 13 "new" voices). The meeting checks the screen; if someone joined, it raises the count.
+    /// </summary>
+    public event Action? VoiceBeyondExpected;
 
     // Each speaker's length-weighted sum of member embeddings: its cosine similarity is the same as its mean's.
     private readonly List<float[]> speakerSums = [];
+    // Voices labelled the closest speaker while past the count, decided again by Regroup.
+    private readonly List<float[]> uncertainVoices = [];
+    private int[] uncertainFinalSpeakers = [];
     private readonly List<double> speakerSeconds = [];
     private int previousLabel; // 0 until the first utterance.
 
     public int SpeakerCount => speakerSums.Count;
 
+    /// <summary>The speaker of the next utterance (see <see cref="Classify"/>).</summary>
+    public int Assign(float[]? embedding, double seconds) => Classify(embedding, seconds).Speaker;
+
     /// <summary>
-    /// The 1-based speaker of the next utterance, <paramref name="seconds"/> long. A null embedding (a piece too short to embed)
-    /// goes to the previous utterance's speaker, or speaker 1 at the start, and changes no speaker.
+    /// The 1-based speaker of the next utterance, <paramref name="seconds"/> long, and an id when that label is only a guess to
+    /// decide again at the end (<see cref="UncertainFinalSpeakers"/>). A null embedding (a piece too short to embed) goes to the
+    /// previous utterance's speaker, or speaker 1 at the start, and changes no speaker.
     /// </summary>
-    public int Assign(float[]? embedding, double seconds)
+    public SpeakerAssignment Classify(float[]? embedding, double seconds)
     {
         int label;
+        int? uncertainId = null;
         if (embedding is null) label = Math.Max(previousLabel, 1);
         else if (speakerSums.Count == 0) label = StartSpeaker(embedding, seconds);
         else
@@ -90,11 +105,14 @@ internal sealed class SpeakerClusterer(
                 AddWeighted(speakerSums[best], embedding, seconds);
                 (label, outcome) = (best + 1, "joined");
             }
-            else if (bestSimilarity < newSpeakerThreshold)
+            else if (bestSimilarity < newSpeakerThreshold && ExpectedSpeakers > 0 && speakerSums.Count >= ExpectedSpeakers)
             {
-                (label, outcome) = (StartSpeaker(embedding, seconds), "new");
-                if (ExpectedSpeakers > 0 && label > ExpectedSpeakers) SpeakerBeyondExpected?.Invoke(label);
+                uncertainId = uncertainVoices.Count;
+                uncertainVoices.Add(embedding);
+                (label, outcome) = (best + 1, "clearly new but all expected speakers found, labelled closest for now (uncertain)");
+                VoiceBeyondExpected?.Invoke();
             }
+            else if (bestSimilarity < newSpeakerThreshold) (label, outcome) = (StartSpeaker(embedding, seconds), "new");
             else if (seconds < MinimumNewSpeakerSeconds) (label, outcome) = (best + 1, "short, labelled closest");
             else if (ExpectedSpeakers > 0 && speakerSums.Count >= ExpectedSpeakers) (label, outcome) = (best + 1, "all expected speakers found, labelled closest");
             else (label, outcome) = (StartSpeaker(embedding, seconds), "new");
@@ -103,10 +121,16 @@ internal sealed class SpeakerClusterer(
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"Meeting speakers: {seconds:F1} s piece, best {bestSimilarity:F2} (Speaker {best + 1}){next}: {outcome}, Speaker {label}."));
         }
-        if (label <= speakerSeconds.Count) speakerSeconds[label - 1] += seconds;
+        if (label <= speakerSeconds.Count && uncertainId is null) speakerSeconds[label - 1] += seconds;
         previousLabel = label;
-        return label;
+        return new SpeakerAssignment(label, uncertainId);
     }
+
+    /// <summary>
+    /// After <see cref="Regroup"/>: each uncertain voice's final speaker, by its id. It goes to the closest final speaker, or,
+    /// when the count was raised since (someone joined) and it is clearly none of them, founds a new one.
+    /// </summary>
+    public IReadOnlyList<int> UncertainFinalSpeakers => uncertainFinalSpeakers;
 
     /// <summary>
     /// After the call: merges speakers whose centroids are at least the join threshold alike (one person split into two while
@@ -139,8 +163,23 @@ internal sealed class SpeakerClusterer(
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"Meeting speakers: Speaker {merge + 1} merged into Speaker {keep + 1} (centroids {similarity:F2} {reason})."));
         }
+        // Uncertain voices: the closest final speaker, or a new one while the (raised) count allows.
+        int[] uncertainGroups = new int[uncertainVoices.Count];
+        for (int uncertainId = 0; uncertainId < uncertainVoices.Count; uncertainId++)
+        {
+            float[] voice = uncertainVoices[uncertainId];
+            int closest = groups.MaxBy(group => Cosine(speakerSums[group], voice));
+            if (Cosine(speakerSums[closest], voice) < newSpeakerThreshold && groups.Count < ExpectedSpeakers)
+            {
+                closest = StartSpeaker(voice, 1) - 1;
+                groups.Add(closest);
+            }
+            else AddWeighted(speakerSums[closest], voice, 1);
+            uncertainGroups[uncertainId] = closest;
+        }
         // Groups keep their earliest member as the key, so their order is the order speakers first appeared.
         Dictionary<int, int> newLabel = groups.Select((group, index) => (group, index)).ToDictionary(pair => pair.group, pair => pair.index + 1);
+        uncertainFinalSpeakers = [.. uncertainGroups.Select(group => newLabel[group])];
         return Enumerable.Range(0, groupOf.Length).ToDictionary(speaker => speaker + 1, speaker => newLabel[groupOf[speaker]]);
     }
 
@@ -148,6 +187,8 @@ internal sealed class SpeakerClusterer(
     public void Clear()
     {
         speakerSums.Clear();
+        uncertainVoices.Clear();
+        uncertainFinalSpeakers = [];
         speakerSeconds.Clear();
         previousLabel = 0;
     }

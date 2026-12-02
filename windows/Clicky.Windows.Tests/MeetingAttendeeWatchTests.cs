@@ -25,12 +25,26 @@ public sealed class MeetingAttendeeWatchTests
     }
 
     [Fact]
+    public void AnUnlikelyVoice_AsksForAScreenshotAtOnce_AtMostEvery20Seconds()
+    {
+        MeetingAttendeeWatch watch = new();
+        Assert.False(watch.ShouldSnap(TimeSpan.FromSeconds(10), [Line(2, "Speaker 1")]));
+
+        watch.RequestCheck();
+        Assert.True(watch.ShouldSnap(TimeSpan.FromSeconds(12), []));
+        Assert.False(watch.ShouldSnap(TimeSpan.FromSeconds(14), [])); // Asked once, checked once.
+        watch.RequestCheck();
+        Assert.False(watch.ShouldSnap(TimeSpan.FromSeconds(20), [])); // Too soon after the last check: waits...
+        Assert.True(watch.ShouldSnap(TimeSpan.FromSeconds(32), [])); // ...and goes once 20 s have passed.
+    }
+
+    [Fact]
     public void Names_ComeFromScreenshotsTakenWhileOneVoiceTalked_AndThePanelShowsThem()
     {
         MeetingAttendeeWatch watch = new();
         Assert.Null(watch.AttendeeCount);
 
-        watch.Add(Snapshot(30, ["Priya", "Omar", "Ahmad"], ["Priya"], count: 3), [Line(10, "Speaker 2"), Line(27, "Speaker 1"), Line(40, "Speaker 2")]);
+        Assert.Equal((1, 1), watch.Add(Snapshot(30, ["Priya", "Omar", "Ahmad"], ["Priya"], count: 3), [Line(10, "Speaker 2"), Line(27, "Speaker 1"), Line(40, "Speaker 2")]));
         watch.Add(Snapshot(60, ["Priya", "Omar"], ["Omar"]), [Line(58, "Speaker 1"), Line(59, "Speaker 2")]); // Two talking: no vote.
 
         Assert.Equal(new Dictionary<int, string> { [1] = "Priya" }, watch.NamesBySpeaker);

@@ -25,6 +25,17 @@ internal sealed partial class MeetingAttendeeWatch
     private readonly HashSet<string> voicesHeard = [];
     private readonly object gate = new();
     private bool newVoiceSinceLastSnap;
+    private TimeSpan? lastRequestedCheck;
+    private bool checkRequested;
+
+    /// <summary>A screenshot asked for by an unlikely voice goes at most this often.</summary>
+    internal static readonly TimeSpan RequestedCheckSpacing = TimeSpan.FromSeconds(20);
+
+    /// <summary>An unlikely voice was heard: check the meeting window for someone new at the next tick (any thread).</summary>
+    public void RequestCheck()
+    {
+        lock (gate) checkRequested = true;
+    }
 
     /// <summary>Called every few seconds with the transcript so far: whether to take a screenshot now.</summary>
     public bool ShouldSnap(TimeSpan meetingTime, IReadOnlyList<MeetingLine> lines)
@@ -33,6 +44,12 @@ internal sealed partial class MeetingAttendeeWatch
         {
             foreach (MeetingLine line in lines)
                 if (voicesHeard.Add(line.Speaker) && voicesHeard.Count > 1) newVoiceSinceLastSnap = true;
+            if (checkRequested && (lastRequestedCheck is not { } last || meetingTime - last >= RequestedCheckSpacing))
+            {
+                checkRequested = false;
+                lastRequestedCheck = meetingTime;
+                return true;
+            }
             return schedule.ShouldSnap(meetingTime, voicesHeard.Count, newVoiceSinceLastSnap);
         }
     }
@@ -47,10 +64,15 @@ internal sealed partial class MeetingAttendeeWatch
         }
     }
 
-    /// <summary>A read screenshot, with the transcript once its lines for that moment have arrived.</summary>
-    public void Add(MeetingAttendeeSnapshot snapshot, IReadOnlyList<MeetingLine> lines)
+    /// <summary>
+    /// A read screenshot, with the transcript once its lines for that moment have arrived. Returns how many tiles were
+    /// highlighted and how many voices were talking then, for the log: a name is matched only when both are one.
+    /// </summary>
+    public (int Highlighted, int Talking) Add(MeetingAttendeeSnapshot snapshot, IReadOnlyList<MeetingLine> lines)
     {
-        lock (gate) names.AddSnapshot(snapshot, SpeakersTalkingAt(lines, snapshot.MeetingTime));
+        IReadOnlyList<string> talking = SpeakersTalkingAt(lines, snapshot.MeetingTime);
+        lock (gate) names.AddSnapshot(snapshot, talking);
+        return (snapshot.Speaking.Count, talking.Count);
     }
 
     /// <summary>The names found, cleaned (see <see cref="CleanName"/>); a name that could pass for another label is left out.</summary>

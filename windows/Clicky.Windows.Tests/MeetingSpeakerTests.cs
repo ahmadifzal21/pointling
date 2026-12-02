@@ -184,25 +184,60 @@ public sealed class MeetingSpeakerTests : IDisposable
     private const double Long = 3; // Seconds: enough speech to found a speaker.
 
     [Fact]
-    public void Clusterer_WithTheExpectedCountReached_ABorderlineVoiceIsTheClosest_ButAClearlyNewOneIsSomeoneWhoJoined()
+    public void Clusterer_WithTheExpectedCountReached_AnyNewSoundingVoiceIsTheClosest_AClearlyNewOneMarkedUncertain_AndTheScreenChecked()
     {
         using ConsoleCapture console = new();
         SpeakerClusterer clusterer = new() { ExpectedSpeakers = 2 };
-        List<int> beyond = [];
-        clusterer.SpeakerBeyondExpected += beyond.Add;
+        int checks = 0;
+        clusterer.VoiceBeyondExpected += () => checks++;
 
         Assert.Equal(1, clusterer.Assign(AtAngle(0), Long));
         Assert.Equal(2, clusterer.Assign(AtAngle(120), Long)); // Clearly new, but still within the expected two.
-        Assert.Equal(1, clusterer.Assign(AtAngle(60), Long)); // 0.50 from both: a third speaker without the count.
+        Assert.Equal(new SpeakerAssignment(1), clusterer.Classify(AtAngle(60), Long)); // 0.50 from both: no third speaker.
         Assert.Contains("all expected speakers found, labelled closest, Speaker 1.", console.Text);
-        Assert.Empty(beyond);
-        Assert.Equal(3, clusterer.Assign(AtAngle(240), Long)); // -0.50 from both: someone joined.
-        Assert.Equal([3], beyond);
+        Assert.Equal(0, checks);
+        Assert.Equal(new SpeakerAssignment(1, 0), clusterer.Classify(AtAngle(250), Long)); // -0.34 and -0.64: a guess, checked on screen.
+        Assert.Equal(new SpeakerAssignment(1, 1), clusterer.Classify(AtAngle(245), Long));
+        Assert.Equal(2, checks);
+        Assert.Equal(2, clusterer.SpeakerCount);
+        Assert.Contains("clearly new but all expected speakers found, labelled closest for now (uncertain), Speaker 1.", console.Text);
 
-        clusterer.ExpectedSpeakers = 0; // Unknown again: borderline voices found speakers as before.
-        Assert.Equal(4, clusterer.Assign(AtAngle(60), Long));
+        clusterer.ExpectedSpeakers = 0; // Unknown again: new-sounding voices found speakers as before.
+        Assert.Equal(3, clusterer.Assign(AtAngle(60), Long));
         clusterer.ExpectedSpeakers = -2;
         Assert.Equal(0, clusterer.ExpectedSpeakers);
+    }
+
+    [Fact]
+    public void Clusterer_AtTheEnd_AGuessGoesToTheClosestSpeaker_WhenNobodyJoined()
+    {
+        using ConsoleCapture console = new();
+        SpeakerClusterer clusterer = new() { ExpectedSpeakers = 2 };
+        clusterer.Assign(AtAngle(0), Long);
+        clusterer.Assign(AtAngle(180), Long);
+        clusterer.Assign(AtAngle(10), Long);
+        Assert.Equal(new SpeakerAssignment(1, 0), clusterer.Classify(AtAngle(80), Long)); // Unlike both: a guess.
+
+        clusterer.Regroup();
+
+        Assert.Equal([1], clusterer.UncertainFinalSpeakers); // cos 80° = 0.17 to the first, -0.17 to the second.
+        clusterer.Clear();
+        Assert.Empty(clusterer.UncertainFinalSpeakers);
+    }
+
+    [Fact]
+    public void Clusterer_AtTheEnd_GuessesFoundANewSpeaker_WhenTheScreenShowedSomeoneJoined()
+    {
+        using ConsoleCapture console = new();
+        SpeakerClusterer clusterer = new() { ExpectedSpeakers = 2 };
+        clusterer.Assign(AtAngle(0), Long);
+        clusterer.Assign(AtAngle(180), Long);
+        clusterer.Classify(AtAngle(90), Long); // Unlike both.
+        clusterer.Classify(AtAngle(95), Long); // The same newcomer again.
+        clusterer.ExpectedSpeakers = 3; // The meeting window then showed one more person.
+
+        Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 2 }, clusterer.Regroup());
+        Assert.Equal([3, 3], clusterer.UncertainFinalSpeakers);
     }
 
     [Fact]
@@ -223,10 +258,11 @@ public sealed class MeetingSpeakerTests : IDisposable
     public void Clusterer_NeverMergesTwoEstablishedClearlyDifferentSpeakers_EvenToReachTheCount()
     {
         using ConsoleCapture console = new();
-        SpeakerClusterer clusterer = new() { ExpectedSpeakers = 1 };
+        SpeakerClusterer clusterer = new();
         clusterer.Assign(AtAngle(0), SpeakerClusterer.EstablishedSpeakerSeconds);
         clusterer.Assign(AtAngle(90), 40);
         clusterer.Assign(AtAngle(95), 30); // The second speaker reaches a minute over two pieces.
+        clusterer.ExpectedSpeakers = 1; // Set after both spoke: the count was corrected late.
 
         Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 2 }, clusterer.Regroup());
     }
@@ -235,9 +271,10 @@ public sealed class MeetingSpeakerTests : IDisposable
     public void Clusterer_MergesAClearlyDifferentSpeakerWhoSaidLittle_ToReachTheCount()
     {
         using ConsoleCapture console = new();
-        SpeakerClusterer clusterer = new() { ExpectedSpeakers = 1 };
+        SpeakerClusterer clusterer = new();
         clusterer.Assign(AtAngle(0), SpeakerClusterer.EstablishedSpeakerSeconds);
         clusterer.Assign(AtAngle(90), Long); // A stray voice print, not a person who spoke a minute.
+        clusterer.ExpectedSpeakers = 1; // Set after both spoke: the count was corrected late.
 
         Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 1 }, clusterer.Regroup());
     }
