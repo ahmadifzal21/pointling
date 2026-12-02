@@ -140,6 +140,18 @@ public sealed class MeetingStreamProtocolTests
         Assert.Contains("must use https://", plain.Message);
     }
 
+    [Theory]
+    [InlineData("deepgram", typeof(DeepgramStreamProtocol))]
+    [InlineData("assemblyai", typeof(AssemblyAiStreamProtocol))]
+    [InlineData("elevenlabs", typeof(ElevenLabsStreamProtocol))]
+    [InlineData("openai-compatible", null)]
+    [InlineData("gemini-compatible", null)]
+    [InlineData("local", null)]
+    public void OnlyTheStreamingServices_HaveAStreamProtocol(string provider, Type? expected)
+    {
+        Assert.Equal(expected, MeetingStreamProtocol.ForProvider(provider)?.GetType());
+    }
+
     [Fact]
     public void SpeakerRuns_AWordWithNoSpeakerJoinsTheRunBeforeIt_AndTheFirstWordStartsARunEvenWithout()
     {

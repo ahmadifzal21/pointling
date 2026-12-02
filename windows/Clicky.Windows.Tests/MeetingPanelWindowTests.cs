@@ -110,6 +110,25 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
+    public void WithACloudService_TheConsentNoteSaysWhereTheAudioGoes_AndTheHeaderShowsTheSource() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            rig.Panel.CloudServiceName = "Deepgram";
+            rig.Panel.SetSource("Live: Deepgram");
+            Click(rig.Button("Copy consent note"));
+
+            Assert.Contains("The audio is sent to Deepgram to be transcribed and isn't recorded.", Assert.Single(rig.Copied));
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "Live: Deepgram");
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
     public void Suggestions_ShowNewestFirst_UpToThree_APassGoes_AndCardsCopyAndDismiss() => StaTestThread.Run(() =>
     {
         Rig rig = new();

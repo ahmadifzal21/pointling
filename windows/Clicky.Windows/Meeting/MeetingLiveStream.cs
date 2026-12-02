@@ -39,6 +39,15 @@ internal sealed record MeetingStreamEvent(IReadOnlyList<MeetingStreamSegment> Se
 /// <summary>What differs between the streaming services: address, key header, audio framing, and their messages.</summary>
 internal abstract class MeetingStreamProtocol
 {
+    /// <summary>The streaming protocol of a provider, or null for local and the per-piece services.</summary>
+    public static MeetingStreamProtocol? ForProvider(string provider) => provider switch
+    {
+        Configuration.MeetingTranscriptionSettings.DeepgramProvider => new DeepgramStreamProtocol(),
+        Configuration.MeetingTranscriptionSettings.AssemblyAiProvider => new AssemblyAiStreamProtocol(),
+        Configuration.MeetingTranscriptionSettings.ElevenLabsProvider => new ElevenLabsStreamProtocol(),
+        _ => null
+    };
+
     public abstract Uri BuildUri(Configuration.MeetingServiceSettings service, string language, bool speakerLabels);
 
     public abstract IReadOnlyList<KeyValuePair<string, string>> Headers(string apiKey);

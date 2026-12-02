@@ -25,6 +25,14 @@ internal sealed class MeetingPanelWindow : Window
     public const string ConsentNote = "Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes. " +
                                       "No audio is recorded. Tell me if you'd rather I turn it off.";
 
+    /// <summary>The consent note; with a cloud service it says the audio goes there (Clicky still records none).</summary>
+    public static string ConsentNoteFor(string? cloudServiceName) => cloudServiceName is null ? ConsentNote :
+        "Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes. " +
+        $"The audio is sent to {cloudServiceName} to be transcribed and isn't recorded. Tell me if you'd rather I turn it off.";
+
+    /// <summary>The paid service hearing this meeting, or null when it is transcribed on this PC; set before the panel shows.</summary>
+    public string? CloudServiceName { get; set; }
+
     internal const int ShownSuggestionCount = 3;
     internal const int ShownLineCount = 6;
     internal const int HotkeyId = 0x4D45; // "ME"
@@ -51,6 +59,7 @@ internal sealed class MeetingPanelWindow : Window
     private readonly StackPanel transcriptList = new();
     private readonly TextBlock statusText = new() { Foreground = QuietText, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
     private readonly TextBlock elapsedText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly TextBlock sourceText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
     private readonly Button stopButton;
     private readonly Button answerButton;
     private readonly Button searchButton;
@@ -83,12 +92,13 @@ internal sealed class MeetingPanelWindow : Window
         DockPanel header = new() { LastChildFill = false, Cursor = Cursors.SizeAll };
         header.Children.Add(title);
         header.Children.Add(elapsedText);
+        header.Children.Add(sourceText);
         DockPanel.SetDock(stopButton, Dock.Right);
         header.Children.Add(stopButton);
         header.MouseLeftButtonDown += (_, _) => DragMove();
 
         Button consentButton = PanelButton("Copy consent note", () => { });
-        consentButton.Click += (_, _) => { if (actions.CopyText(ConsentNote)) SetStatus("Consent note copied: paste it in the meeting chat."); };
+        consentButton.Click += (_, _) => { if (actions.CopyText(ConsentNoteFor(CloudServiceName))) SetStatus("Consent note copied: paste it in the meeting chat."); };
         answerButton = PanelButton("Answer now (Ctrl+Shift+Space)", actions.AnswerNow);
         searchButton = PanelButton("Search web", actions.SearchWeb);
         ToggleButton autoToggle = new()
@@ -154,6 +164,9 @@ internal sealed class MeetingPanelWindow : Window
     internal bool IsHotkeyRegistered => isHotkeyRegistered;
 
     public void SetStatus(string status) => statusText.Text = status;
+
+    /// <summary>What is hearing the meeting right now, e.g. "Live: Deepgram" or "Local (Deepgram offline)".</summary>
+    public void SetSource(string source) => sourceText.Text = source;
 
     public void SetElapsed(TimeSpan elapsed) => elapsedText.Text = elapsed.ToString(elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss");
 

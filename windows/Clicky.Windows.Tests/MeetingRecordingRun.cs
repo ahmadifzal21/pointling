@@ -13,6 +13,8 @@ namespace Clicky.Windows.Tests;
 /// for the notes): plays a recording through the speakers while the app's own meeting controller listens, exactly as in a call
 /// (sound output loopback, Silero, Parakeet, speaker labels, echo check). Automatic answers are off. Writes the notes file and
 /// a timing log of every line into the output folder, for comparing transcripts against a reference or another service.
+/// CLICKY_MEETING_STT=deepgram (or another provider) with CLICKY_MEETING_STT_KEY_FILE=path hears it through that paid service
+/// instead; the key is read from the file and kept in memory only, encrypted, never written to the run folder.
 /// </summary>
 public sealed class MeetingRecordingRun
 {
@@ -21,7 +23,9 @@ public sealed class MeetingRecordingRun
     {
         if (Environment.GetEnvironmentVariable("CLICKY_MEETING_PLAY") is not { Length: > 0 } recordingPath) return;
         string outputFolder = Environment.GetEnvironmentVariable("CLICKY_MEETING_OUT") ?? Path.GetDirectoryName(recordingPath)!;
-        string runFolder = Path.Combine(outputFolder, $"{Path.GetFileNameWithoutExtension(recordingPath)}-clicky");
+        string provider = Environment.GetEnvironmentVariable("CLICKY_MEETING_STT") ?? MeetingTranscriptionSettings.LocalProvider;
+        string runFolder = Path.Combine(outputFolder, $"{Path.GetFileNameWithoutExtension(recordingPath)}-clicky" +
+            (provider == MeetingTranscriptionSettings.LocalProvider ? "" : "-" + provider));
         Directory.CreateDirectory(runFolder);
         File.Delete(Path.Combine(runFolder, "playing.flag"));
         string configCopy = Path.Combine(runFolder, "clicky.config.json");
@@ -32,6 +36,10 @@ public sealed class MeetingRecordingRun
             using ClickyConfigurationStore store = ClickyConfigurationStore.LoadOrCreate(configCopy);
             store.CurrentConfiguration.Meeting.Folder = runFolder;
             store.CurrentConfiguration.Meeting.AutoAnswer = false;
+            MeetingTranscriptionSettings transcription = store.CurrentConfiguration.Meeting.Transcription;
+            transcription.Provider = provider;
+            if (transcription.GetService(transcription.GetProvider()) is { } service)
+                service.ApiKey = UserSecret.ProtectKey(File.ReadAllText(Environment.GetEnvironmentVariable("CLICKY_MEETING_STT_KEY_FILE")!));
             ModelFileDownload.UseModelsFolder(store.CurrentConfiguration.ModelsFolder);
             MeetingController controller = new(store, () => false, Dispatcher.CurrentDispatcher);
             controller.Toggle();
@@ -51,8 +59,10 @@ public sealed class MeetingRecordingRun
             Play(recordingPath);
             StaTestThread.WaitFor(Task.Delay(3000)); // The last words' pause, cut and decode.
 
+            string lastStatus = controller.Panel!.Status;
             controller.Toggle();
             WaitUntil(() => !controller.IsRunning, 900);
+            Console.WriteLine($"Status before stopping: {lastStatus}");
             controller.Panel?.Close();
             lock (log) File.WriteAllLines(Path.Combine(runFolder, "lines.tsv"), ["start_s\tshown_after_s\tspeaker\ttext", .. log]);
             Console.WriteLine($"{log.Count} lines; notes in {runFolder}");
