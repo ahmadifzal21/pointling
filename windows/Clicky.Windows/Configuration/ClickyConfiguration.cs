@@ -137,7 +137,7 @@ public sealed class ClickyConfiguration
         ];
     }
 
-    private static string ServicePropertyName(string provider) => provider switch
+    internal static string ServicePropertyName(string provider) => provider switch
     {
         MeetingTranscriptionSettings.DeepgramProvider => "deepgram",
         MeetingTranscriptionSettings.AssemblyAiProvider => "assemblyAi",
@@ -170,7 +170,10 @@ public sealed class JobBackendRouting
     /// <summary>A question with more words than this counts as complex even without a keyword (1 to 200).</summary>
     public int ComplexWordCount { get; set; } = Companion.QuestionComplexityRule.LongQuestionWordCount;
 
-    public int GetComplexWordCount() => Math.Clamp(ComplexWordCount, 1, 200);
+    public const int MinimumComplexWordCount = 1;
+    public const int MaximumComplexWordCount = 200;
+
+    public int GetComplexWordCount() => Math.Clamp(ComplexWordCount, MinimumComplexWordCount, MaximumComplexWordCount);
 
     public ChatBackendKind GetBackendForJob(CompanionJobKind companionJobKind)
     {
@@ -219,7 +222,10 @@ public sealed class ClaudeCodeCliBackendSettings
     /// <summary>A kept session idle this many minutes is replaced by a fresh one on the next question (1 to 240).</summary>
     public double SessionIdleMinutes { get; set; } = 10;
 
-    public TimeSpan GetSessionIdleLimit() => TimeSpan.FromMinutes(Math.Clamp(SessionIdleMinutes, 1, 240));
+    public const double MinimumSessionIdleMinutes = 1;
+    public const double MaximumSessionIdleMinutes = 240;
+
+    public TimeSpan GetSessionIdleLimit() => TimeSpan.FromMinutes(Math.Clamp(SessionIdleMinutes, MinimumSessionIdleMinutes, MaximumSessionIdleMinutes));
 }
 
 public sealed class CodexCliBackendSettings
@@ -291,6 +297,14 @@ public sealed class HistorySettings
 
     /// <summary>Saved conversations older than this many days are deleted when Clicky starts; 0 keeps them all.</summary>
     public int RetentionDays { get; set; } = 30;
+
+    public const double MinimumRevealSeconds = 0.3;
+    public const double MinimumHideSeconds = 0.1;
+    public const double MaximumRevealOrHideSeconds = 5;
+
+    public TimeSpan GetRevealTime() => TimeSpan.FromSeconds(Math.Clamp(RevealSeconds, MinimumRevealSeconds, MaximumRevealOrHideSeconds));
+
+    public TimeSpan GetHideDelay() => TimeSpan.FromSeconds(Math.Clamp(HideSeconds, MinimumHideSeconds, MaximumRevealOrHideSeconds));
 }
 
 public sealed class ApiEndpointSettings
@@ -325,7 +339,10 @@ public sealed class ApiEndpointSettings
     /// <summary>The longest reply the model may write, in tokens (64 to 32000).</summary>
     public int MaxTokens { get; set; } = AI.AnthropicMessagesProtocol.MaximumResponseTokens;
 
-    public int GetMaxTokens() => Math.Clamp(MaxTokens, 64, 32000);
+    public const int MinimumMaxTokens = 64;
+    public const int MaximumMaxTokens = 32000;
+
+    public int GetMaxTokens() => Math.Clamp(MaxTokens, MinimumMaxTokens, MaximumMaxTokens);
 }
 
 public sealed class DictationSettings
@@ -349,7 +366,11 @@ public sealed class DictationSettings
     /// <summary>A pause this long in speaking ends a phrase, which is then corrected (0.3 to 5 seconds).</summary>
     public double PauseBeforePolishSeconds { get; set; } = 1.2;
 
-    public TimeSpan GetPauseBeforePolish() => TimeSpan.FromSeconds(Math.Clamp(PauseBeforePolishSeconds, 0.3, 5));
+    public const double MinimumPauseBeforePolishSeconds = 0.3;
+    public const double MaximumPauseBeforePolishSeconds = 5;
+
+    public TimeSpan GetPauseBeforePolish() =>
+        TimeSpan.FromSeconds(Math.Clamp(PauseBeforePolishSeconds, MinimumPauseBeforePolishSeconds, MaximumPauseBeforePolishSeconds));
 
     public const string NemotronSpeechModel = "nemotron";
     public const string ParakeetSpeechModel = "parakeet";
@@ -391,6 +412,10 @@ public sealed class DictationApiSettings
     public string Prompt { get; set; } = "";
 
     public int TimeoutSeconds { get; set; } = 60;
+
+    /// <summary>The range ApiDictationTranscriber clamps <see cref="TimeoutSeconds"/> to.</summary>
+    public const int MinimumTimeoutSeconds = 5;
+    public const int MaximumTimeoutSeconds = 600;
 }
 
 public sealed class VoiceSettings
@@ -441,9 +466,17 @@ public sealed class VoiceSettings
     /// <summary>The second tap of a double-tap must come within this long of the first (100 to 1500 ms).</summary>
     public int DoubleTapGapMs { get; set; } = 500;
 
-    public TimeSpan GetTapMaximumDuration() => TimeSpan.FromMilliseconds(Math.Clamp(TapMaxMs, 100, 1000));
+    public const int MinimumTapMs = 100;
+    public const int MaximumTapMaxMs = 1000;
+    public const int MaximumDoubleTapGapMs = 1500;
+    public const double MinimumKokoroSpeed = 0.8;
+    public const double MaximumKokoroSpeed = 1.2;
 
-    public TimeSpan GetDoubleTapMaximumGap() => TimeSpan.FromMilliseconds(Math.Clamp(DoubleTapGapMs, 100, 1500));
+    public TimeSpan GetTapMaximumDuration() => TimeSpan.FromMilliseconds(Math.Clamp(TapMaxMs, MinimumTapMs, MaximumTapMaxMs));
+
+    public TimeSpan GetDoubleTapMaximumGap() => TimeSpan.FromMilliseconds(Math.Clamp(DoubleTapGapMs, MinimumTapMs, MaximumDoubleTapGapMs));
+
+    public float GetKokoroSpeed() => (float)Math.Clamp(KokoroSpeed, MinimumKokoroSpeed, MaximumKokoroSpeed);
 }
 
 public sealed class OverlaySettings
@@ -457,11 +490,18 @@ public sealed class OverlaySettings
     /// <summary>Seconds a drawing (rings, arrows, highlights) stays on screen; a walkthrough step waits as long (3 to 600).</summary>
     public double DrawingSeconds { get; set; } = Clicky.Windows.Overlay.CursorOverlayManager.DrawingLifetimeSeconds;
 
-    public double GetBubbleHoldSeconds() => Math.Clamp(BubbleHoldSeconds, 0.5, 30);
+    public const double MinimumBubbleHoldSeconds = 0.5;
+    public const double MaximumBubbleHoldSeconds = 30;
+    public const double MinimumAnswerBubbleHoldSeconds = 1;
+    public const double MaximumAnswerBubbleHoldSeconds = 120;
+    public const double MinimumDrawingSeconds = 3;
+    public const double MaximumDrawingSeconds = 600;
 
-    public double GetAnswerBubbleHoldSeconds() => Math.Clamp(AnswerBubbleHoldSeconds, 1, 120);
+    public double GetBubbleHoldSeconds() => Math.Clamp(BubbleHoldSeconds, MinimumBubbleHoldSeconds, MaximumBubbleHoldSeconds);
 
-    public double GetDrawingSeconds() => Math.Clamp(DrawingSeconds, 3, 600);
+    public double GetAnswerBubbleHoldSeconds() => Math.Clamp(AnswerBubbleHoldSeconds, MinimumAnswerBubbleHoldSeconds, MaximumAnswerBubbleHoldSeconds);
+
+    public double GetDrawingSeconds() => Math.Clamp(DrawingSeconds, MinimumDrawingSeconds, MaximumDrawingSeconds);
 }
 
 public sealed class ScreenSettings
@@ -475,11 +515,18 @@ public sealed class ScreenSettings
     /// <summary>Most characters of screen text (OCR) and of a browser page sent with a question (500 to 50000).</summary>
     public int MaxTextChars { get; set; } = 4000;
 
-    public int GetMaxDimension() => Math.Clamp(MaxDimension, 640, 3840);
+    public const int MinimumMaxDimension = 640;
+    public const int MaximumMaxDimension = 3840;
+    public const double MinimumJpegQuality = 0.3;
+    public const double MaximumJpegQuality = 1.0;
+    public const int MinimumMaxTextChars = 500;
+    public const int MaximumMaxTextChars = 50000;
 
-    public float GetJpegQuality() => (float)Math.Clamp(JpegQuality, 0.3, 1.0);
+    public int GetMaxDimension() => Math.Clamp(MaxDimension, MinimumMaxDimension, MaximumMaxDimension);
 
-    public int GetMaxTextChars() => Math.Clamp(MaxTextChars, 500, 50000);
+    public float GetJpegQuality() => (float)Math.Clamp(JpegQuality, MinimumJpegQuality, MaximumJpegQuality);
+
+    public int GetMaxTextChars() => Math.Clamp(MaxTextChars, MinimumMaxTextChars, MaximumMaxTextChars);
 }
 
 public sealed class AiSettings
@@ -487,7 +534,10 @@ public sealed class AiSettings
     /// <summary>How many earlier questions and answers are sent with each new question (0 to 50); more remembers more, but costs more.</summary>
     public int HistoryExchanges { get; set; } = 10;
 
-    public int GetHistoryExchanges() => Math.Clamp(HistoryExchanges, 0, 50);
+    public const int MinimumHistoryExchanges = 0;
+    public const int MaximumHistoryExchanges = 50;
+
+    public int GetHistoryExchanges() => Math.Clamp(HistoryExchanges, MinimumHistoryExchanges, MaximumHistoryExchanges);
 }
 
 public enum KokoroFirstChunk
