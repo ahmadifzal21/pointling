@@ -51,7 +51,7 @@ internal static partial class MeetingWindowFinder
         bool titleNamesACall = MeetingOrCallWord().IsMatch(title);
 
         if (processName.Equals("ms-teams", StringComparison.OrdinalIgnoreCase) || processName.Equals("Teams", StringComparison.OrdinalIgnoreCase))
-            return ("Microsoft Teams", titleNamesACall);
+            return ("Microsoft Teams", titleNamesACall || IsTeamsCallWindowTitle(title));
         if (processName.Equals("Zoom", StringComparison.OrdinalIgnoreCase))
         {
             // The home window ("Zoom Workplace", "Zoom Cloud Meetings") never shows a call; the meeting window says so.
@@ -73,6 +73,24 @@ internal static partial class MeetingWindowFinder
         if (title.Contains("Zoom", StringComparison.OrdinalIgnoreCase)) return ("Zoom", titleNamesACall);
         if (title.Contains("Webex", StringComparison.OrdinalIgnoreCase)) return ("Webex", titleNamesACall);
         return null;
+    }
+
+    /// <summary>Teams' own tabs, which head its main window's title ("Chat | Ana | Microsoft Teams").</summary>
+    private static readonly HashSet<string> TeamsTabNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Activity", "Chat", "Teams", "Calendar", "Calls", "OneDrive", "Apps", "Files", "Assignments", "Approvals", "Shifts",
+        "Communities", "Copilot", "Meet", "People", "Search", "Settings", "Notifications",
+    };
+
+    /// <summary>
+    /// New Teams titles a call's own window "{meeting subject} | Microsoft Teams" (seen 2 Dec 2026), while the main window leads
+    /// with a tab ("Chat | Ana | Microsoft Teams"). shortcut: a chat popped out into its own window may look the same; a
+    /// screenshot of it reads as no call. Revisit with Teams' window class if that shows up.
+    /// </summary>
+    internal static bool IsTeamsCallWindowTitle(string title)
+    {
+        string[] parts = title.Split('|', StringSplitOptions.TrimEntries);
+        return parts is [{ Length: > 0 } subject, "Microsoft Teams"] && !TeamsTabNames.Contains(subject);
     }
 
     // Whole words, so Teams' "Calls" tab and Zoom's old "Zoom Cloud Meetings" home window don't count as a call.

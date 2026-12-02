@@ -34,6 +34,19 @@ public sealed class MeetingWindowFinderTests
     }
 
     [Theory]
+    [InlineData("Weekly sync | Microsoft Teams", true)] // A call's own window.
+    [InlineData("Chat | Ana Ruiz | Microsoft Teams", false)] // The main window, on the Chat tab.
+    [InlineData("Calendar | Microsoft Teams", false)]
+    [InlineData(" | Microsoft Teams", false)]
+    [InlineData("Weekly sync | Microsoft Teams | extra", false)]
+    [InlineData("Weekly sync - Zoom", false)]
+    public void ATeamsCallWindow_IsItsSubjectThenMicrosoftTeams_NotATab(string title, bool isCall)
+    {
+        Assert.Equal(isCall, MeetingWindowFinder.IsTeamsCallWindowTitle(title));
+        Assert.Equal(isCall, MeetingWindowFinder.RecognizeMeetingWindow(Window("ms-teams", title))!.Value.IsClearlyInACall);
+    }
+
+    [Theory]
     [InlineData("ms-teams", "")]
     [InlineData("ms-teams", "   ")]
     [InlineData("Zoom", "Zoom Workplace")]

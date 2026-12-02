@@ -73,6 +73,61 @@ public sealed class MeetingRecordingRun
         });
     }
 
+    /// <summary>
+    /// Opt-in (CLICKY_MEETING_LISTEN_MINUTES=10, CLICKY_MEETING_OUT=folder, plus CLICKY_MEETING_STT and its key file): joins the
+    /// meeting already running on this PC the way Clicky does, with names read from the meeting window, for that long. It keeps
+    /// timings and speaker labels only, no words, and prints counts: a real call's transcript is the user's, not a test log's.
+    /// The notes file is written as usual, into the output folder.
+    /// </summary>
+    [Fact]
+    public void ListenToALiveMeeting_AndKeepItsTimings()
+    {
+        if (!int.TryParse(Environment.GetEnvironmentVariable("CLICKY_MEETING_LISTEN_MINUTES"), out int minutes)) return;
+        string provider = Environment.GetEnvironmentVariable("CLICKY_MEETING_STT") ?? MeetingTranscriptionSettings.LocalProvider;
+        string runFolder = Path.Combine(Environment.GetEnvironmentVariable("CLICKY_MEETING_OUT")!, $"live-{DateTime.Now:HHmm}-{provider}");
+        Directory.CreateDirectory(runFolder);
+        string configCopy = Path.Combine(runFolder, "clicky.config.json");
+        File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Clicky", "clicky.config.json"), configCopy, overwrite: true);
+
+        StaTestThread.Run(() =>
+        {
+            using ClickyConfigurationStore store = ClickyConfigurationStore.LoadOrCreate(configCopy);
+            store.CurrentConfiguration.Meeting.Folder = runFolder;
+            store.CurrentConfiguration.Meeting.AutoAnswer = false;
+            store.CurrentConfiguration.Meeting.ReadNames = true;
+            store.CurrentConfiguration.LogText = false;
+            MeetingTranscriptionSettings transcription = store.CurrentConfiguration.Meeting.Transcription;
+            transcription.Provider = provider;
+            if (transcription.GetService(transcription.GetProvider()) is { } service)
+                service.ApiKey = UserSecret.ProtectKey(File.ReadAllText(Environment.GetEnvironmentVariable("CLICKY_MEETING_STT_KEY_FILE")!));
+            ModelFileDownload.UseModelsFolder(store.CurrentConfiguration.ModelsFolder);
+            MeetingController controller = new(store, () => false, Dispatcher.CurrentDispatcher);
+            controller.Toggle();
+            WaitUntil(() => controller.Panel?.Status.StartsWith("Listening") == true || controller.Panel?.Status.StartsWith("Couldn't") == true, 180);
+            Assert.StartsWith("Listening", controller.Panel!.Status);
+
+            List<string> log = [];
+            controller.Session!.LineAdded += line =>
+            {
+                double shownAfter = (controller.MeetingTime - line.Start).TotalSeconds;
+                lock (log) log.Add($"{line.Start.TotalSeconds:F1}	{shownAfter:F1}	{line.Speaker}");
+            };
+            StaTestThread.WaitFor(Task.Delay(TimeSpan.FromMinutes(minutes)));
+
+            string lastStatus = controller.Panel!.Status;
+            int peopleShown = controller.Panel.PeopleCount;
+            controller.Toggle();
+            WaitUntil(() => !controller.IsRunning, 900);
+            controller.Panel?.Close();
+            lock (log)
+            {
+                File.WriteAllLines(Path.Combine(runFolder, "timings.tsv"), ["start_s	shown_after_s	speaker", .. log]);
+                Console.WriteLine($"{log.Count} lines, {log.Select(entry => entry.Split('	')[2]).Distinct().Count()} labels live; " +
+                    $"people shown {peopleShown}; status before stopping: {(lastStatus.StartsWith("Listening") ? "listening" : "a service or key problem")}");
+            }
+        });
+    }
+
     private static void WaitUntil(Func<bool> condition, int seconds)
     {
         Stopwatch waited = Stopwatch.StartNew();
