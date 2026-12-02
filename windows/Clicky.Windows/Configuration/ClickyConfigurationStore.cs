@@ -175,13 +175,9 @@ public sealed class ClickyConfigurationStore : IDisposable
     /// <summary>A key put in as plain text is rewritten encrypted for this Windows user, so it doesn't sit readable in the file.</summary>
     private void EncryptPlainKeys()
     {
-        DictationApiSettings dictationApi = CurrentConfiguration.Dictation.Api;
-        ApiEndpointSettings apiEndpoint = CurrentConfiguration.ApiEndpoint;
-        bool dictationKeyIsPlain = UserSecret.IsPlainKey(dictationApi.ApiKey);
-        bool apiEndpointKeyIsPlain = UserSecret.IsPlainKey(apiEndpoint.ApiKey);
-        if (!dictationKeyIsPlain && !apiEndpointKeyIsPlain) return;
-        if (dictationKeyIsPlain) dictationApi.ApiKey = UserSecret.ProtectKey(dictationApi.ApiKey);
-        if (apiEndpointKeyIsPlain) apiEndpoint.ApiKey = UserSecret.ProtectKey(apiEndpoint.ApiKey);
+        ApiKeySlot[] plainKeySlots = CurrentConfiguration.ApiKeySlots().Where(slot => UserSecret.IsPlainKey(slot.Get())).ToArray();
+        if (plainKeySlots.Length == 0) return;
+        foreach (ApiKeySlot slot in plainKeySlots) slot.Set(UserSecret.ProtectKey(slot.Get()));
         try
         {
             lastKnownConfigurationJson = WriteConfigurationFile(ConfigurationFilePath, CurrentConfiguration);

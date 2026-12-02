@@ -36,6 +36,77 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
     }
 
     [Fact]
+    public void PlainMeetingServiceKeys_AreEncryptedInTheFile_EachInItsOwnSlot()
+    {
+        Directory.CreateDirectory(temporaryTestDirectoryPath);
+        File.WriteAllText(TemporaryConfigurationFilePath, """
+            { "meeting": { "transcription": { "provider": "deepgram",
+              "deepgram": { "apiKey": "dg-plain" }, "geminiCompatible": { "apiKey": "gm-plain" } } } }
+            """);
+
+        using ClickyConfigurationStore clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath);
+
+        MeetingTranscriptionSettings transcription = clickyConfigurationStore.CurrentConfiguration.Meeting.Transcription;
+        string fileText = File.ReadAllText(TemporaryConfigurationFilePath);
+        Assert.DoesNotContain("dg-plain", fileText);
+        Assert.DoesNotContain("gm-plain", fileText);
+        Assert.Equal("dg-plain", UserSecret.RevealKey(transcription.Deepgram.ApiKey, "deepgram"));
+        Assert.Equal("gm-plain", UserSecret.RevealKey(transcription.GeminiCompatible.ApiKey, "gemini"));
+        Assert.False(transcription.AssemblyAi.HasKey);
+        Assert.Equal("nova-3", transcription.Deepgram.Model); // Unset fields keep their defaults.
+    }
+
+    [Fact]
+    public void ApiKeySlots_ListEveryKey_AndReadAndWriteTheirOwnField()
+    {
+        ClickyConfiguration configuration = new();
+        IReadOnlyList<ApiKeySlot> slots = configuration.ApiKeySlots();
+
+        Assert.Equal(
+            ["apiEndpoint.apiKey", "dictation.api.apiKey", "meeting.transcription.deepgram.apiKey", "meeting.transcription.assemblyAi.apiKey",
+             "meeting.transcription.elevenLabs.apiKey", "meeting.transcription.openAiCompatible.apiKey", "meeting.transcription.geminiCompatible.apiKey"],
+            slots.Select(slot => slot.SettingName));
+        for (int index = 0; index < slots.Count; index++) slots[index].Set($"key-{index}");
+
+        Assert.Equal("key-0", configuration.ApiEndpoint.ApiKey);
+        Assert.Equal("key-1", configuration.Dictation.Api.ApiKey);
+        MeetingTranscriptionSettings transcription = configuration.Meeting.Transcription;
+        Assert.Equal(["key-2", "key-3", "key-4", "key-5", "key-6"],
+            new[] { transcription.Deepgram, transcription.AssemblyAi, transcription.ElevenLabs, transcription.OpenAiCompatible, transcription.GeminiCompatible }
+                .Select(service => service.ApiKey));
+        Assert.Equal(slots.Select(slot => slot.Get()), slots.Select((_, index) => $"key-{index}"));
+        Assert.Equal("Meetings: Deepgram", slots[2].Title);
+    }
+
+    [Theory]
+    [InlineData("deepgram", "deepgram")]
+    [InlineData(" Gemini-Compatible ", "gemini-compatible")]
+    [InlineData("whisper-cloud", "local")]
+    [InlineData("", "local")]
+    [InlineData(null, "local")]
+    public void MeetingProvider_UnknownOrEmpty_IsLocal(string? provider, string expectedProvider)
+    {
+        MeetingTranscriptionSettings transcription = new() { Provider = provider! };
+
+        Assert.Equal(expectedProvider, transcription.GetProvider());
+    }
+
+    [Fact]
+    public void MeetingServices_HaveTheirOwnSettings_DisplayNames_AndLocalHasNone()
+    {
+        MeetingTranscriptionSettings transcription = new();
+
+        Assert.Null(transcription.GetService(MeetingTranscriptionSettings.LocalProvider));
+        Assert.Same(transcription.Deepgram, transcription.GetService("deepgram"));
+        Assert.Same(transcription.AssemblyAi, transcription.GetService("assemblyai"));
+        Assert.Same(transcription.ElevenLabs, transcription.GetService("elevenlabs"));
+        Assert.Same(transcription.OpenAiCompatible, transcription.GetService("openai-compatible"));
+        Assert.Same(transcription.GeminiCompatible, transcription.GetService("gemini-compatible"));
+        Assert.Equal(["Local (free)", "Deepgram", "AssemblyAI", "ElevenLabs", "OpenAI-compatible", "Gemini-compatible"],
+            MeetingTranscriptionSettings.Providers.Select(MeetingTranscriptionSettings.DisplayName));
+    }
+
+    [Fact]
     public void MissingFile_IsCreatedWithDefaults()
     {
         ClickyConfigurationStore clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath);

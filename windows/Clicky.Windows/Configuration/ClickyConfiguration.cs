@@ -121,7 +121,34 @@ public sealed class ClickyConfiguration
 
     /// <summary>Read the foreground window's usable controls for this turn's exact pointing references.</summary>
     public bool ReadControlOutline { get; set; } = true;
+
+    /// <summary>Every API key in the file, so encryption, Settings and the tray all handle the same list.</summary>
+    public IReadOnlyList<ApiKeySlot> ApiKeySlots()
+    {
+        MeetingTranscriptionSettings meeting = Meeting.Transcription;
+        return
+        [
+            new("apiEndpoint.apiKey", "Answering API", () => ApiEndpoint.ApiKey, key => ApiEndpoint.ApiKey = key),
+            new("dictation.api.apiKey", "Dictation API", () => Dictation.Api.ApiKey, key => Dictation.Api.ApiKey = key),
+            .. MeetingTranscriptionSettings.Providers.Where(provider => provider != MeetingTranscriptionSettings.LocalProvider).Select(provider =>
+                new ApiKeySlot($"meeting.transcription.{ServicePropertyName(provider)}.apiKey",
+                    $"Meetings: {MeetingTranscriptionSettings.DisplayName(provider)}",
+                    () => meeting.GetService(provider)!.ApiKey, key => meeting.GetService(provider)!.ApiKey = key))
+        ];
+    }
+
+    private static string ServicePropertyName(string provider) => provider switch
+    {
+        MeetingTranscriptionSettings.DeepgramProvider => "deepgram",
+        MeetingTranscriptionSettings.AssemblyAiProvider => "assemblyAi",
+        MeetingTranscriptionSettings.ElevenLabsProvider => "elevenLabs",
+        MeetingTranscriptionSettings.OpenAiCompatibleProvider => "openAiCompatible",
+        _ => "geminiCompatible"
+    };
 }
+
+/// <summary>One API key in the config: its JSON path (for messages), a title for Settings, and how to read and write it.</summary>
+public sealed record ApiKeySlot(string SettingName, string Title, Func<string> Get, Action<string> Set);
 
 /// <summary>Which backend handles each job, plus the backend to try if that one fails.</summary>
 public sealed class JobBackendRouting
@@ -240,6 +267,9 @@ public sealed class MeetingSettings
     /// PDFs, Word files). Null: a "meetings" folder beside the models folder.
     /// </summary>
     public string? Folder { get; set; }
+
+    /// <summary>What hears the meeting: local Parakeet, or a paid service with your own key.</summary>
+    public MeetingTranscriptionSettings Transcription { get; set; } = new();
 }
 
 public sealed class HistorySettings
