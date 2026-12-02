@@ -298,12 +298,12 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             meeting.CloudProblem = problem;
             ShowStatus(meeting, problem);
         };
-        live.LineFinished += (start, end, text) =>
+        live.LineFinished += (start, end, text, serviceSpeaker) =>
         {
             coverage.CloudLineFinished(end);
             MeetingAudioPiece piece = new(channel, start, end, stream.History.Slice(start, end));
             if (channel == MeetingChannel.Me && meeting.EchoGate.IsEcho(piece)) return;
-            session.AddTranscribedPiece(piece, text);
+            session.AddTranscribedPiece(piece, text, serviceSpeaker);
         };
         live.Start();
         return stream;

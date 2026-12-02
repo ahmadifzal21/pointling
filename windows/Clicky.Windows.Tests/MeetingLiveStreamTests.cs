@@ -20,7 +20,7 @@ public sealed class MeetingLiveStreamTests
             string[] parts = message.Split(':');
             return parts[0] switch
             {
-                "seg" => new([new MeetingStreamSegment(double.Parse(parts[1]), double.Parse(parts[2]), parts[3])]),
+                "seg" => new([new MeetingStreamSegment(double.Parse(parts[1]), double.Parse(parts[2]), parts[3], parts.Length > 4 ? parts[4] : null)]),
                 "err" => new([], parts[1]),
                 "rej" => new([], parts[1], KeyRejected: true),
                 _ => MeetingStreamEvent.Nothing
@@ -78,6 +78,7 @@ public sealed class MeetingLiveStreamTests
         public List<ScriptedSocket> Created { get; } = [];
         public List<TimeSpan> Delays { get; } = [];
         public List<(TimeSpan Start, TimeSpan End, string Text)> Lines { get; } = [];
+        public List<string?> ServiceSpeakers { get; } = [];
         public List<TimeSpan> Connections { get; } = [];
         public List<(string Reason, bool KeyRejected)> Drops { get; } = [];
         public MeetingLiveStream Stream { get; }
@@ -98,7 +99,14 @@ public sealed class MeetingLiveStreamTests
                     return Task.CompletedTask;
                 }),
                 keepAliveAfter ?? TimeSpan.FromMinutes(5));
-            Stream.LineFinished += (start, end, text) => { lock (Lines) Lines.Add((start, end, text)); };
+            Stream.LineFinished += (start, end, text, serviceSpeaker) =>
+            {
+                lock (Lines)
+                {
+                    Lines.Add((start, end, text));
+                    ServiceSpeakers.Add(serviceSpeaker);
+                }
+            };
             Stream.Connected += meetingTime => { lock (Connections) Connections.Add(meetingTime); };
             Stream.Disconnected += (reason, keyRejected) => { lock (Drops) Drops.Add((reason, keyRejected)); };
         }
@@ -131,13 +139,14 @@ public sealed class MeetingLiveStreamTests
         rig.Stream.Append(TimeSpan.FromSeconds(10.15), Samples(800)); // Continues the first: frames run on across buffers.
         rig.Stream.Append(TimeSpan.FromSeconds(20), Samples(1700)); // After a quiet gap: not sent, the clock re-anchors.
         await WaitForAsync(() => socket.SentSoFar().Length == 3);
-        socket.Incoming.Writer.TryWrite("seg:0.05:0.1:hello");
+        socket.Incoming.Writer.TryWrite("seg:0.05:0.1:hello:0");
         socket.Incoming.Writer.TryWrite("seg:0.25:0.3:later");
         socket.Incoming.Writer.TryWrite("noise");
         await WaitForAsync(() => rig.Count(rig.Lines) == 2);
         await rig.Stream.FinishAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal([TimeSpan.FromSeconds(9.1)], rig.Connections); // Where the audio had got to.
+        Assert.Equal(["1:0", null], rig.ServiceSpeakers); // Made unique to the connection: services renumber on each one.
         Assert.Equal(["10.050-10.100 hello", "20.050-20.100 later"],
             rig.Lines.Select(line => $"{line.Start.TotalSeconds:F3}-{line.End.TotalSeconds:F3} {line.Text}"));
         MeetingSocketMessage[] sent = socket.SentSoFar();
@@ -180,11 +189,16 @@ public sealed class MeetingLiveStreamTests
         Rig rig = new(script: [unreachable, alsoUnreachable, working, afterDrop]);
         rig.Stream.Start();
         await WaitForAsync(() => rig.Count(rig.Connections) == 1);
+        working.Incoming.Writer.TryWrite("seg:0:1:hi:0");
+        await WaitForAsync(() => rig.Count(rig.Lines) == 1);
         working.Incoming.Writer.TryWrite(null); // The service hangs up mid-call.
         await WaitForAsync(() => rig.Count(rig.Connections) == 2);
+        afterDrop.Incoming.Writer.TryWrite("seg:0:1:again:0");
+        await WaitForAsync(() => rig.Count(rig.Lines) == 2);
         await rig.Stream.FinishAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1)], rig.Delays);
+        Assert.Equal(["1:0", "2:0"], rig.ServiceSpeakers); // The same service number on a new connection is a new key.
         Assert.Equal([("couldn't connect (no route)", false), ("couldn't connect (no route)", false), ("the service closed the connection", false)], rig.Drops);
     }
 

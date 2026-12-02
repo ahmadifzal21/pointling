@@ -146,6 +146,25 @@ public sealed class MeetingSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task AServiceSpeaker_IsNamedByTheVoiceCheckOnce_OnALineLongEnoughToTrust_ThenFollowsTheService()
+    {
+        Rig rig = new();
+        rig.Speakers[1f] = 4; // A short first line: the voice check names it but isn't trusted for the rest.
+        rig.Speakers[2f] = 2;
+        rig.Speakers[3f] = 5; // The voice check would say otherwise, but the service says it's the same person.
+        rig.Speakers[4f] = 6; // No service speaker: the voice check alone.
+        void Add(float id, double start, double end, string text, string? serviceSpeaker) => rig.Session.AddTranscribedPiece(
+            new MeetingAudioPiece(MeetingChannel.Them, TimeSpan.FromSeconds(start), TimeSpan.FromSeconds(end), [id]), text, serviceSpeaker);
+        Add(1f, 0, 1, "Yeah.", "1:0");
+        Add(2f, 2, 6, "So the plan is simple.", "1:0");
+        Add(3f, 7, 8, "Right.", "1:0");
+        Add(4f, 9, 12, "Agreed.", null);
+        await WaitForAsync(() => rig.LineCount == 4);
+
+        Assert.Equal(["Speaker 4", "Speaker 2", "Speaker 2", "Speaker 6"], rig.Lines.Select(line => line.Speaker));
+    }
+
+    [Fact]
     public async Task WhileClickySpeaks_TheSoundOutputIsClicky_SoItsPiecesAreDropped_ButTheMicrophoneStillCounts()
     {
         Rig rig = new() { IsClickySpeaking = true };

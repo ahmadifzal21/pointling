@@ -47,7 +47,7 @@ internal sealed class ApiDictationTranscriber : ISpeechToTextTranscriber
         this.apiKey = apiKey;
         this.language = language;
         this.prompt = prompt;
-        this.timeoutSeconds = Math.Clamp(timeoutSeconds, 5, 600);
+        this.timeoutSeconds = Math.Clamp(timeoutSeconds, DictationApiSettings.MinimumTimeoutSeconds, DictationApiSettings.MaximumTimeoutSeconds);
         this.apiName = apiName;
         this.settingPrefix = settingPrefix;
         this.httpClient = httpClient ?? SharedHttpClient;

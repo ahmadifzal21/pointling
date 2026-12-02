@@ -42,7 +42,7 @@ internal static class MeetingStreamProtocolParts
                 segments[^1] = last with { EndSeconds = end, Text = last.Text + " " + text };
                 continue;
             }
-            segments.Add(new MeetingStreamSegment(start, end, text));
+            segments.Add(new MeetingStreamSegment(start, end, text, speaker));
             runSpeaker = speaker;
         }
         return segments;

@@ -39,6 +39,7 @@ public sealed class MeetingStreamProtocolTests
             """;
 
         Assert.Equal("12.38-13.26 Hello there. | 13.50-13.70 hi", Segments(protocol.Parse(final)));
+        Assert.Equal(["0", "1"], protocol.Parse(final).Segments.Select(segment => segment.Speaker));
         Assert.Equal("1.00-1.50 ok", Segments(protocol.Parse("""{"type":"Results","is_final":true,"channel":{"alternatives":[{"words":[{"word":"ok","start":1,"end":1.5}]}]}}""")));
         Assert.Empty(protocol.Parse("[1]").Segments); // JSON, but not an object.
         Assert.Empty(protocol.Parse("""{"type":"Results","is_final":false,"channel":{"alternatives":[]}}""").Segments);
@@ -159,6 +160,7 @@ public sealed class MeetingStreamProtocolTests
             [(0, 1, "well", null), (1, 2, "yes", "A"), (2, 3, "no", "B"), (3, 4, "really", null)]);
 
         Assert.Equal(["well", "yes", "no really"], runs.Select(run => run.Text));
+        Assert.Equal([null, "A", "B"], runs.Select(run => run.Speaker));
         Assert.Equal(4, runs[^1].EndSeconds);
     }
 }

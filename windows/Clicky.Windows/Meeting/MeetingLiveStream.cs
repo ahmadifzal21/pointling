@@ -27,8 +27,11 @@ internal interface IMeetingSocket : IDisposable
     Task<string?> ReceiveTextAsync(CancellationToken cancellationToken);
 }
 
-/// <summary>A run of words one speaker said, as a service sent it back; times in seconds from the start of its stream.</summary>
-internal sealed record MeetingStreamSegment(double StartSeconds, double EndSeconds, string Text);
+/// <summary>
+/// A run of words one speaker said, as a service sent it back: times in seconds from the start of its stream, and the
+/// service's own name for the speaker (null when it doesn't label speakers).
+/// </summary>
+internal sealed record MeetingStreamSegment(double StartSeconds, double EndSeconds, string Text, string? Speaker = null);
 
 /// <summary>What one message from a service means: finished words, nothing, or an error.</summary>
 internal sealed record MeetingStreamEvent(IReadOnlyList<MeetingStreamSegment> Segments, string? Error = null, bool KeyRejected = false)
@@ -115,6 +118,7 @@ internal sealed class MeetingLiveStream
     private volatile bool isConnected;
     private volatile bool isFinishing;
     private TimeSpan latestAudioEnd;
+    private int connectionNumber;
     private Task running = Task.CompletedTask;
 
     public MeetingLiveStream(MeetingStreamProtocol protocol, Uri uri, IReadOnlyList<KeyValuePair<string, string>> headers,
@@ -128,8 +132,11 @@ internal sealed class MeetingLiveStream
         this.delay = delay ?? Task.Delay;
     }
 
-    /// <summary>A finished line: start and end on the meeting clock, and its text (raised on the receiving thread).</summary>
-    public event Action<TimeSpan, TimeSpan, string>? LineFinished;
+    /// <summary>
+    /// A finished line: start and end on the meeting clock, its text, and the service's speaker for it made unique to this
+    /// connection ("2:1"), since a service numbers speakers afresh each time it connects (raised on the receiving thread).
+    /// </summary>
+    public event Action<TimeSpan, TimeSpan, string, string?>? LineFinished;
 
     /// <summary>Connected (again): audio from this meeting time on reaches the service.</summary>
     public event Action<TimeSpan>? Connected;
@@ -186,6 +193,7 @@ internal sealed class MeetingLiveStream
             }
 
             attempt = -1;
+            connectionNumber++;
             MeetingStreamClock clock = new();
             TimeSpan connectedAt;
             lock (stopping) connectedAt = latestAudioEnd;
@@ -296,7 +304,8 @@ internal sealed class MeetingLiveStream
                 if (parsed.KeyRejected) return RejectedPrefix + parsed.Error;
                 if (parsed.Error is { } error) return $"the service reported an error ({error})";
                 foreach (MeetingStreamSegment segment in parsed.Segments)
-                    LineFinished?.Invoke(clock.ToMeetingTime(segment.StartSeconds), clock.ToMeetingTime(segment.EndSeconds), segment.Text);
+                    LineFinished?.Invoke(clock.ToMeetingTime(segment.StartSeconds), clock.ToMeetingTime(segment.EndSeconds), segment.Text,
+                        segment.Speaker is null ? null : $"{connectionNumber}:{segment.Speaker}");
             }
             return isFinishing ? null : "the service closed the connection";
         }

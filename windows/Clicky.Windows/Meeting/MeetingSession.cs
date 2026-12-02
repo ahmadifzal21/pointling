@@ -50,9 +50,18 @@ internal sealed class MeetingSession
     internal static readonly TimeSpan RecentWindow = TimeSpan.FromMinutes(3);
 
     private readonly MeetingSessionParts parts;
-    /// <summary>Pieces to decode here, or pieces a cloud service already transcribed (Text set): one reader keeps lines in order.</summary>
-    private readonly Channel<(MeetingAudioPiece Piece, string? Text)> pieces =
-        Channel.CreateUnbounded<(MeetingAudioPiece, string?)>(new UnboundedChannelOptions { SingleReader = true });
+    /// <summary>
+    /// Pieces to decode here, or pieces a cloud service already transcribed (Text set, with the service's speaker if it gave
+    /// one): one reader keeps lines in order.
+    /// </summary>
+    private readonly Channel<(MeetingAudioPiece Piece, string? Text, string? ServiceSpeaker)> pieces =
+        Channel.CreateUnbounded<(MeetingAudioPiece, string?, string?)>(new UnboundedChannelOptions { SingleReader = true });
+
+    /// <summary>
+    /// Which speaker number each of a service's speakers turned out to be. Short cloud lines make poor voice prints, so the
+    /// voice check names a service speaker once, on a line long enough to trust, and its later lines follow the service.
+    /// </summary>
+    private readonly Dictionary<string, int> speakerOfServiceSpeaker = [];
     private readonly Task decoding;
     private readonly SemaphoreSlim answering = new(1, 1);
     private readonly List<ConversationExchange> liveExchanges = [];
@@ -85,18 +94,20 @@ internal sealed class MeetingSession
     {
         // Clicky's own voice comes back through the PC's sound output: it isn't the call.
         if (piece.Channel == MeetingChannel.Them && parts.IsClickySpeaking()) return;
-        pieces.Writer.TryWrite((piece, null));
+        pieces.Writer.TryWrite((piece, null, null));
     }
 
     /// <summary>
-    /// A line a cloud service transcribed, with that stretch of audio for the speaker check (any thread). It isn't checked
-    /// against Clicky's voice here: the line arrives seconds after its audio, and that audio was already silenced.
+    /// A line a cloud service transcribed, with that stretch of audio for the speaker check (any thread), and the service's own
+    /// speaker for it when it labels speakers. It isn't checked against Clicky's voice here: the line arrives seconds after
+    /// its audio, and that audio was already silenced.
     /// </summary>
-    public void AddTranscribedPiece(MeetingAudioPiece piece, string text) => pieces.Writer.TryWrite((piece, text));
+    public void AddTranscribedPiece(MeetingAudioPiece piece, string text, string? serviceSpeaker = null) =>
+        pieces.Writer.TryWrite((piece, text, serviceSpeaker));
 
     private async Task DecodePiecesAsync()
     {
-        await foreach ((MeetingAudioPiece piece, string? transcribedText) in pieces.Reader.ReadAllAsync())
+        await foreach ((MeetingAudioPiece piece, string? transcribedText, string? serviceSpeaker) in pieces.Reader.ReadAllAsync())
         {
             string text;
             string speaker;
@@ -104,7 +115,7 @@ internal sealed class MeetingSession
             {
                 text = (transcribedText ?? parts.Transcribe(piece.Samples)).Trim();
                 if (text.Length == 0) continue;
-                speaker = piece.Channel == MeetingChannel.Me ? "Me" : $"Speaker {parts.SpeakerOf(piece.Samples)}";
+                speaker = piece.Channel == MeetingChannel.Me ? "Me" : $"Speaker {SpeakerNumber(piece, serviceSpeaker)}";
             }
             catch (Exception exception)
             {
@@ -122,6 +133,18 @@ internal sealed class MeetingSession
             if (piece.Channel == MeetingChannel.Them && AutoAnswer && QuestionDetector.IsQuestion(text)) _ = AnswerAutomaticallyAsync(line);
         }
     }
+
+    /// <summary>A "Them" line's speaker: the one its service speaker was matched to, else the voice check's answer.</summary>
+    private int SpeakerNumber(MeetingAudioPiece piece, string? serviceSpeaker)
+    {
+        if (serviceSpeaker is not null && speakerOfServiceSpeaker.TryGetValue(serviceSpeaker, out int known)) return known;
+        int speaker = parts.SpeakerOf(piece.Samples);
+        if (serviceSpeaker is not null && piece.End - piece.Start >= TrustedVoicePrintLength) speakerOfServiceSpeaker[serviceSpeaker] = speaker;
+        return speaker;
+    }
+
+    /// <summary>The same length the voice check needs before it starts a new speaker (<see cref="SpeakerClusterer.MinimumNewSpeakerSeconds"/>).</summary>
+    internal static readonly TimeSpan TrustedVoicePrintLength = TimeSpan.FromSeconds(SpeakerClusterer.MinimumNewSpeakerSeconds);
 
     /// <summary>
     /// The newest question waits while an answer is running, and older waiting ones are dropped: one session answers one at a
