@@ -381,14 +381,14 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             ShowSource(meeting, $"Live: {meeting.CloudName}");
             Console.WriteLine($"Meeting: {source.Describe()} streaming to {meeting.CloudName} from {meetingTime:hh\\:mm\\:ss}.");
         };
-        live.Disconnected += (reason, keyRejected) =>
+        live.Disconnected += (reason, isPermanent) =>
         {
             foreach (MeetingAudioPiece uncovered in coverage.CloudDown()) decodeLocally(uncovered);
-            Console.WriteLine($"Meeting: {source.Describe()} lost {meeting.CloudName} ({reason}){(keyRejected ? "; the key was turned down" : "; retrying")}.");
+            Console.WriteLine($"Meeting: {source.Describe()} lost {meeting.CloudName} ({reason}){(isPermanent ? "; not retrying" : "; retrying")}.");
             if (meeting.IsStopping) return;
-            ShowSource(meeting, $"Local ({meeting.CloudName} {(keyRejected ? "turned the key down" : "offline")})");
-            string problem = keyRejected
-                ? $"{meeting.CloudName} turned the key down, so this meeting is transcribed on this PC. Check the key in Settings."
+            ShowSource(meeting, $"Local ({meeting.CloudName} {(isPermanent ? "refused" : "offline")})");
+            string problem = isPermanent
+                ? $"{meeting.CloudName} can't be used ({reason}), so this meeting is transcribed on this PC. Check its key and model in Settings."
                 : $"{meeting.CloudName} dropped ({reason}); this PC is transcribing until it's back.";
             meeting.CloudProblem = problem;
             ShowStatus(meeting, problem);

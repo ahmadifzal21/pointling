@@ -188,6 +188,9 @@ public sealed class MeetingPieceServiceTests
     [Theory]
     [InlineData(HttpStatusCode.OK, "{}", true, "The key works (host.test).")]
     [InlineData(HttpStatusCode.Unauthorized, "{}", false, "host.test turned the key down (HTTP 401). Check you copied the whole key.")]
+    [InlineData(HttpStatusCode.Unauthorized, """{"detail":{"status":"invalid_api_key"}}""", false, "host.test turned the key down (HTTP 401). Check you copied the whole key.")]
+    [InlineData(HttpStatusCode.Unauthorized, """{"detail":{"status":"missing_permissions"}}""", true,
+        "host.test accepted the key; it isn't allowed to read the account, so its features weren't checked.")]
     [InlineData(HttpStatusCode.BadRequest, """{"error":{"message":"API key not valid: sk-secret"}}""", false, "host.test turned the key down: API key not valid: •••")]
     [InlineData(HttpStatusCode.NotFound, "", true, "host.test has no key check (HTTP 404); the key is saved untested.")]
     [InlineData(HttpStatusCode.InternalServerError, "", false, "host.test answered HTTP 500.")]

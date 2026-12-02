@@ -144,7 +144,7 @@ internal sealed class AssemblyAiStreamProtocol : MeetingStreamProtocol
         JsonElement root = document.RootElement;
         string? type = MeetingStreamProtocolParts.Text(root, "type");
         if (MeetingStreamProtocolParts.Text(root, "error") is { } error)
-            return new([], error, KeyRejected: error.Contains("auth", StringComparison.OrdinalIgnoreCase));
+            return new([], error, IsPermanent: error.Contains("auth", StringComparison.OrdinalIgnoreCase));
         if (type != "Turn" || !MeetingStreamProtocolParts.IsTrue(root, "end_of_turn") || !MeetingStreamProtocolParts.IsTrue(root, "turn_is_formatted"))
             return MeetingStreamEvent.Nothing;
         return new(MeetingStreamProtocolParts.SpeakerRuns(MeetingStreamProtocolParts.Items(root, "words").Select(word => (
@@ -162,6 +162,9 @@ internal sealed class AssemblyAiStreamProtocol : MeetingStreamProtocol
 /// </summary>
 internal sealed class ElevenLabsStreamProtocol : MeetingStreamProtocol
 {
+    /// <summary>Errors a reconnect can't cure: the key, the terms, or settings the model refuses (speaker labels on scribe_v2).</summary>
+    private static readonly HashSet<string> PermanentErrorTypes = ["auth_error", "unaccepted_terms", "invalid_request"];
+
     /// <summary>Committed lines held for their diarized versions before deciding none are coming.</summary>
     internal const int CommittedLinesBeforeGivingUp = 3;
 
@@ -182,7 +185,7 @@ internal sealed class ElevenLabsStreamProtocol : MeetingStreamProtocol
         MeetingStreamProtocolParts.StreamUri(service.BaseUrl, "v1/speech-to-text/realtime", "meeting.transcription.elevenLabs.baseUrl",
         [
             ("model_id", service.Model), ("audio_format", "pcm_16000"), ("language_code", language), ("commit_strategy", "vad"),
-            ("include_timestamps", "true"), ("diarize", (speakerLabelsAsked = speakerLabels) ? "true" : null)
+            ("include_timestamps", "true"), ("diarize", (speakerLabelsAsked = speakerLabels && SupportsSpeakerLabels(service.Model)) ? "true" : null)
         ]);
 
     public override IReadOnlyList<KeyValuePair<string, string>> Headers(string apiKey) => [new("xi-api-key", apiKey)];
@@ -206,7 +209,7 @@ internal sealed class ElevenLabsStreamProtocol : MeetingStreamProtocol
         JsonElement root = document.RootElement;
         string? type = MeetingStreamProtocolParts.Text(root, "message_type");
         if (type is not null && ErrorTypes.Contains(type))
-            return new([], $"{type}: {MeetingStreamProtocolParts.Text(root, "error") ?? "no details"}", KeyRejected: type == "auth_error");
+            return new([], $"{type}: {MeetingStreamProtocolParts.Text(root, "error") ?? "no details"}", IsPermanent: PermanentErrorTypes.Contains(type));
         if (type == "speakers_merged")
         {
             if (MeetingStreamProtocolParts.Text(root, "from_speaker_id") is { } from && MeetingStreamProtocolParts.Text(root, "to_speaker_id") is { } to)
@@ -239,6 +242,10 @@ internal sealed class ElevenLabsStreamProtocol : MeetingStreamProtocol
             word.GetProperty("start").GetDouble(), word.GetProperty("end").GetDouble(), MeetingStreamProtocolParts.Text(word, "text") ?? "",
             MeetingStreamProtocolParts.Text(word, "speaker_id") is { } speaker ? mergedSpeakers.GetValueOrDefault(speaker, speaker) : null))));
     }
+
+    /// <summary>scribe_v1 and scribe_v2 refuse speaker labels when streaming; a config saved with one still works, unlabelled.</summary>
+    internal static bool SupportsSpeakerLabels(string model) =>
+        !model.Trim().StartsWith("scribe_v1", StringComparison.OrdinalIgnoreCase) && !model.Trim().StartsWith("scribe_v2", StringComparison.OrdinalIgnoreCase);
 
     private static JsonElement[] Words(JsonElement root) =>
         [.. MeetingStreamProtocolParts.Items(root, "words").Where(word => MeetingStreamProtocolParts.Text(word, "type") == "word")];

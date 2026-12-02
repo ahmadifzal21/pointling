@@ -87,7 +87,8 @@ public sealed class MeetingServiceSettings
 
     internal static MeetingServiceSettings AssemblyAiDefaults() => new() { BaseUrl = "https://streaming.assemblyai.com", Model = "assemblyai-stt-3-7-realtime" };
 
-    internal static MeetingServiceSettings ElevenLabsDefaults() => new() { BaseUrl = "https://api.elevenlabs.io", Model = "scribe_v2_realtime" };
+    // scribe_v3_live: ElevenLabs' realtime model with speaker labels (scribe_v2_realtime refuses them, seen 2 Dec 2026).
+    internal static MeetingServiceSettings ElevenLabsDefaults() => new() { BaseUrl = "https://api.elevenlabs.io", Model = "scribe_v3_live" };
 
     internal static MeetingServiceSettings OpenAiCompatibleDefaults() => new() { BaseUrl = "https://api.openai.com/v1", Model = "gpt-transcribe" };
 

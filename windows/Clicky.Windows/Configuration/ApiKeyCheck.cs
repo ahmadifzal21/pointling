@@ -108,6 +108,9 @@ internal static class ApiKeyCheck
         return code switch
         {
             >= 200 and < 300 => (true, $"The key works ({host})."),
+            // A key limited to some features (ElevenLabs: speech to text only) may not read the account: it is still a real key.
+            401 or 403 when body.Contains("missing_permissions", StringComparison.Ordinal) =>
+                (true, $"{host} accepted the key; it isn't allowed to read the account, so its features weren't checked."),
             401 or 403 => (false, $"{host} turned the key down (HTTP {code}). Check you copied the whole key."),
             400 when details.Contains("API key", StringComparison.OrdinalIgnoreCase) => (false, $"{host} turned the key down: {details}"),
             404 or 405 => (true, $"{host} has no key check (HTTP {code}); the key is saved untested."),

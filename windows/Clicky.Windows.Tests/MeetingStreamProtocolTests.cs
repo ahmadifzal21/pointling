@@ -82,9 +82,9 @@ public sealed class MeetingStreamProtocolTests
         Assert.Same(MeetingStreamEvent.Nothing, protocol.Parse("{"));
         Assert.Empty(protocol.Parse("[1]").Segments);
         MeetingStreamEvent authError = protocol.Parse("""{"error":"Authentication error, API token missing/invalid."}""");
-        Assert.True(authError.KeyRejected);
+        Assert.True(authError.IsPermanent);
         MeetingStreamEvent otherError = protocol.Parse("""{"error":"Too many concurrent sessions"}""");
-        Assert.False(otherError.KeyRejected);
+        Assert.False(otherError.IsPermanent);
         Assert.Equal("Too many concurrent sessions", otherError.Error);
     }
 
@@ -94,9 +94,12 @@ public sealed class MeetingStreamProtocolTests
         ElevenLabsStreamProtocol protocol = new();
         MeetingServiceSettings service = MeetingServiceSettings.ElevenLabsDefaults();
 
-        Assert.Equal("wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v2_realtime&audio_format=pcm_16000&language_code=en" +
+        Assert.Equal("wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v3_live&audio_format=pcm_16000&language_code=en" +
             "&commit_strategy=vad&include_timestamps=true&diarize=true", new ElevenLabsStreamProtocol().BuildUri(service, "en", speakerLabels: true).AbsoluteUri);
         Assert.DoesNotContain("diarize", protocol.BuildUri(service, "en", speakerLabels: false).Query); // The mic: one speaker, lines at once.
+        Assert.DoesNotContain("diarize", new ElevenLabsStreamProtocol().BuildUri(new MeetingServiceSettings { BaseUrl = service.BaseUrl, Model = "scribe_v2_realtime" },
+            "en", speakerLabels: true).Query); // A config saved with the old model: no labels asked, so it isn't refused.
+        Assert.False(ElevenLabsStreamProtocol.SupportsSpeakerLabels(" Scribe_V1 "));
         Assert.Equal([new KeyValuePair<string, string>("xi-api-key", "el-key")], protocol.Headers("el-key"));
         JsonElement audio = JsonDocument.Parse(protocol.AudioMessage(Encoding.ASCII.GetBytes("hi")).Text!).RootElement;
         Assert.Equal("input_audio_chunk", audio.GetProperty("message_type").GetString());
@@ -122,10 +125,12 @@ public sealed class MeetingStreamProtocolTests
         Assert.Same(MeetingStreamEvent.Nothing, protocol.Parse("]"));
         Assert.Empty(protocol.Parse("[1]").Segments);
         MeetingStreamEvent authError = protocol.Parse("""{"message_type":"auth_error","error":"Invalid API key"}""");
-        Assert.True(authError.KeyRejected);
+        Assert.True(authError.IsPermanent);
         Assert.Equal("auth_error: Invalid API key", authError.Error);
+        MeetingStreamEvent refusedSetting = protocol.Parse("""{"message_type":"invalid_request","error":"The 'diarize' parameter is only supported by scribe_v3_live."}""");
+        Assert.True(refusedSetting.IsPermanent); // Settings the model refuses: reconnecting won't help.
         MeetingStreamEvent quota = protocol.Parse("""{"message_type":"quota_exceeded"}""");
-        Assert.False(quota.KeyRejected);
+        Assert.False(quota.IsPermanent);
         Assert.Equal("quota_exceeded: no details", quota.Error);
     }
 

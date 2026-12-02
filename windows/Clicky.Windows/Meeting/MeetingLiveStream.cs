@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
@@ -33,8 +34,11 @@ internal interface IMeetingSocket : IDisposable
 /// </summary>
 internal sealed record MeetingStreamSegment(double StartSeconds, double EndSeconds, string Text, string? Speaker = null);
 
-/// <summary>What one message from a service means: finished words, nothing, or an error.</summary>
-internal sealed record MeetingStreamEvent(IReadOnlyList<MeetingStreamSegment> Segments, string? Error = null, bool KeyRejected = false)
+/// <summary>
+/// What one message from a service means: finished words, nothing, or an error. A permanent error (a turned-down key, or
+/// settings the service refuses, like ElevenLabs' speaker labels on a model without them) won't go away by reconnecting.
+/// </summary>
+internal sealed record MeetingStreamEvent(IReadOnlyList<MeetingStreamSegment> Segments, string? Error = null, bool IsPermanent = false)
 {
     public static readonly MeetingStreamEvent Nothing = new([]);
 }
@@ -104,6 +108,12 @@ internal sealed class MeetingLiveStream
     /// <summary>After this long without audio a keep-alive goes, well inside the services' 10 to 15 s idle limits.</summary>
     internal static readonly TimeSpan DefaultKeepAliveAfter = TimeSpan.FromSeconds(4);
 
+    /// <summary>
+    /// A connection that lasted this long was working, so after it drops the retries start again at 1 s. One that drops sooner
+    /// (a service that accepts and then fails at once) keeps backing off, rather than reconnecting every second.
+    /// </summary>
+    internal static readonly TimeSpan DefaultHealthyConnection = TimeSpan.FromSeconds(30);
+
     /// <summary>A gap longer than this between two buffers isn't sent: the next audio starts a new clock anchor.</summary>
     private static readonly TimeSpan GapToSkip = TimeSpan.FromSeconds(0.3);
 
@@ -113,6 +123,7 @@ internal sealed class MeetingLiveStream
     private readonly Func<IMeetingSocket> createSocket;
     private readonly Func<TimeSpan, CancellationToken, Task> delay;
     private readonly TimeSpan keepAliveAfter;
+    private readonly TimeSpan healthyConnection;
     private readonly CancellationTokenSource stopping = new();
     private Channel<(TimeSpan Start, float[] Samples)> audio = NewAudioChannel();
     private volatile bool isConnected;
@@ -122,9 +133,11 @@ internal sealed class MeetingLiveStream
     private Task running = Task.CompletedTask;
 
     public MeetingLiveStream(MeetingStreamProtocol protocol, Uri uri, IReadOnlyList<KeyValuePair<string, string>> headers,
-        Func<IMeetingSocket> createSocket, Func<TimeSpan, CancellationToken, Task>? delay = null, TimeSpan? keepAliveAfter = null)
+        Func<IMeetingSocket> createSocket, Func<TimeSpan, CancellationToken, Task>? delay = null, TimeSpan? keepAliveAfter = null,
+        TimeSpan? healthyConnection = null)
     {
         this.keepAliveAfter = keepAliveAfter ?? DefaultKeepAliveAfter;
+        this.healthyConnection = healthyConnection ?? DefaultHealthyConnection;
         this.protocol = protocol;
         this.uri = uri;
         this.headers = headers;
@@ -141,7 +154,7 @@ internal sealed class MeetingLiveStream
     /// <summary>Connected (again): audio from this meeting time on reaches the service.</summary>
     public event Action<TimeSpan>? Connected;
 
-    /// <summary>Lost the service, with the reason; true when the key was turned down and no retry follows.</summary>
+    /// <summary>Lost the service, with the reason; true when it won't work on a retry (key or settings refused), so none follows.</summary>
     public event Action<string, bool>? Disconnected;
 
     public void Start() => running = Task.Run(RunAsync);
@@ -192,7 +205,7 @@ internal sealed class MeetingLiveStream
                 continue;
             }
 
-            attempt = -1;
+            Stopwatch connectedFor = Stopwatch.StartNew();
             connectionNumber++;
             MeetingStreamClock clock = new();
             TimeSpan connectedAt;
@@ -202,17 +215,18 @@ internal sealed class MeetingLiveStream
             string? dropReason = await StreamAsync(socket, clock).ConfigureAwait(false);
             isConnected = false;
             if (dropReason is null) return; // Finished normally.
-            bool keyRejected = dropReason.StartsWith(RejectedPrefix, StringComparison.Ordinal);
-            Disconnected?.Invoke(keyRejected ? dropReason[RejectedPrefix.Length..] : dropReason, keyRejected);
-            if (keyRejected || isFinishing) return;
+            bool isPermanent = dropReason.StartsWith(PermanentPrefix, StringComparison.Ordinal);
+            Disconnected?.Invoke(isPermanent ? dropReason[PermanentPrefix.Length..] : dropReason, isPermanent);
+            if (isPermanent || isFinishing) return;
             audio = NewAudioChannel(); // The gap's audio isn't sent late: local fills it in.
-            await delay(RetryDelays[0], stopping.Token).ConfigureAwait(false);
+            if (connectedFor.Elapsed >= healthyConnection) attempt = -1; // Worked a while: start the waits again at 1 s.
+            await delay(RetryDelays[Math.Clamp(attempt, 0, RetryDelays.Length - 1)], stopping.Token).ConfigureAwait(false);
         }
     }
 
-    private const string RejectedPrefix = "rejected:";
+    private const string PermanentPrefix = "permanent:";
 
-    /// <returns>Null when the stream finished normally, else why it dropped (prefixed when the key was turned down).</returns>
+    /// <returns>Null when the stream finished normally, else why it dropped (prefixed when retrying can't help).</returns>
     private async Task<string?> StreamAsync(IMeetingSocket socket, MeetingStreamClock clock)
     {
         using CancellationTokenSource connection = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
@@ -296,7 +310,7 @@ internal sealed class MeetingLiveStream
             while (await socket.ReceiveTextAsync(cancellationToken).ConfigureAwait(false) is { } message)
             {
                 MeetingStreamEvent parsed = protocol.Parse(message);
-                if (parsed.KeyRejected) return RejectedPrefix + parsed.Error;
+                if (parsed.IsPermanent) return PermanentPrefix + parsed.Error;
                 if (parsed.Error is { } error) return $"the service reported an error ({error})";
                 foreach (MeetingStreamSegment segment in parsed.Segments)
                     LineFinished?.Invoke(clock.ToMeetingTime(segment.StartSeconds), clock.ToMeetingTime(segment.EndSeconds), segment.Text,

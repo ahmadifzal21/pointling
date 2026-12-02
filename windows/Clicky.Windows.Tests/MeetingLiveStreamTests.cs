@@ -22,7 +22,7 @@ public sealed class MeetingLiveStreamTests
             {
                 "seg" => new([new MeetingStreamSegment(double.Parse(parts[1]), double.Parse(parts[2]), parts[3], parts.Length > 4 ? parts[4] : null)]),
                 "err" => new([], parts[1]),
-                "rej" => new([], parts[1], KeyRejected: true),
+                "rej" => new([], parts[1], IsPermanent: true),
                 _ => MeetingStreamEvent.Nothing
             };
         }
@@ -83,7 +83,8 @@ public sealed class MeetingLiveStreamTests
         public List<(string Reason, bool KeyRejected)> Drops { get; } = [];
         public MeetingLiveStream Stream { get; }
 
-        public Rig(MeetingStreamProtocol? protocol = null, TimeSpan? keepAliveAfter = null, Func<TimeSpan, CancellationToken, Task>? delay = null, params ScriptedSocket[] script)
+        public Rig(MeetingStreamProtocol? protocol = null, TimeSpan? keepAliveAfter = null, Func<TimeSpan, CancellationToken, Task>? delay = null,
+            TimeSpan? healthyConnection = null, params ScriptedSocket[] script)
         {
             foreach (ScriptedSocket socket in script) sockets.Enqueue(socket);
             Stream = new MeetingLiveStream(protocol ?? new FakeProtocol(), new Uri("wss://example.test/listen"), [new("Authorization", "key")],
@@ -98,7 +99,7 @@ public sealed class MeetingLiveStreamTests
                     lock (Delays) Delays.Add(duration);
                     return Task.CompletedTask;
                 }),
-                keepAliveAfter ?? TimeSpan.FromMinutes(5));
+                keepAliveAfter ?? TimeSpan.FromMinutes(5), healthyConnection ?? TimeSpan.Zero);
             Stream.LineFinished += (start, end, text, serviceSpeaker) =>
             {
                 lock (Lines)
@@ -200,6 +201,41 @@ public sealed class MeetingLiveStreamTests
         Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1)], rig.Delays);
         Assert.Equal(["1:0", "2:0"], rig.ServiceSpeakers); // The same service number on a new connection is a new key.
         Assert.Equal([("couldn't connect (no route)", false), ("couldn't connect (no route)", false), ("the service closed the connection", false)], rig.Drops);
+    }
+
+    [Fact]
+    public async Task AConnectionThatFailsSoonAfterOpening_KeepsBackingOff_InsteadOfReconnectingEverySecond()
+    {
+        ScriptedSocket[] script = [.. Enumerable.Range(0, 4).Select(_ => new ScriptedSocket())];
+        foreach (ScriptedSocket socket in script) socket.ConnectGate.SetResult();
+        Rig rig = new(healthyConnection: TimeSpan.FromMinutes(1), script: script);
+        rig.Stream.Start();
+        for (int drop = 0; drop < 3; drop++)
+        {
+            await WaitForAsync(() => rig.Count(rig.Connections) == drop + 1);
+            script[drop].Incoming.Writer.TryWrite("err:busy"); // Accepted, then failing at once.
+        }
+        await WaitForAsync(() => rig.Count(rig.Connections) == 4);
+        await rig.Stream.FinishAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal([1, 2, 5], rig.Delays.Select(delay => delay.TotalSeconds));
+    }
+
+    [Fact]
+    public async Task ARefusedSetting_StopsTheStreamForGood_LikeATurnedDownKey()
+    {
+        ScriptedSocket socket = new();
+        socket.ConnectGate.SetResult();
+        Rig rig = new(script: socket);
+        rig.Stream.Start();
+        await WaitForAsync(() => rig.Count(rig.Connections) == 1);
+        socket.Incoming.Writer.TryWrite("rej:diarize needs scribe_v3_live");
+        await WaitForAsync(() => rig.Count(rig.Drops) == 1);
+        await rig.Stream.FinishAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(("diarize needs scribe_v3_live", true), rig.Drops[0]);
+        Assert.Single(rig.Created);
+        Assert.Empty(rig.Delays);
     }
 
     [Fact]
