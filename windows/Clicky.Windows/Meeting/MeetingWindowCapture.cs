@@ -17,6 +17,7 @@ internal static class MeetingWindowCapture
     /// One JPEG of the window, or null when it is minimized or gone, Windows Graphics Capture is unavailable (or can't hide its
     /// yellow border, as on Windows 10), or the capture failed. Only cancellation throws.
     /// </summary>
+    [ExcludeFromCodeCoverage(Justification = "Plugs the real Win32 check and Windows Graphics Capture into the tested overload.")]
     public static Task<byte[]?> CaptureWindowAsJpegAsync(IntPtr windowHandle, CancellationToken cancellationToken) =>
         CaptureWindowAsJpegAsync(windowHandle, IsCapturableWindow, CaptureWindowBitmapAsync, cancellationToken);
 
