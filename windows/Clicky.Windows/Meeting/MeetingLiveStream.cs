@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading.Channels;
+using Clicky.Windows.Configuration;
 using Clicky.Windows.Voice;
 
 namespace Clicky.Windows.Meeting;
@@ -14,13 +15,10 @@ internal readonly record struct MeetingSocketMessage(string? Text, byte[]? Binar
     public static MeetingSocketMessage FromBinary(byte[] binary) => new(null, binary);
 }
 
-/// <summary>The service turned the key down (HTTP 401/403 on connect, or an auth error message): retrying won't help.</summary>
-internal sealed class MeetingServiceRejectedException(string message) : Exception(message);
-
 /// <summary>A WebSocket as the live stream needs it; tests pass a scripted one.</summary>
 internal interface IMeetingSocket : IDisposable
 {
-    /// <exception cref="MeetingServiceRejectedException">The service refused the key.</exception>
+    /// <exception cref="ApiKeyRejectedException">The service refused the key.</exception>
     Task ConnectAsync(Uri uri, IReadOnlyList<KeyValuePair<string, string>> headers, CancellationToken cancellationToken);
 
     Task SendAsync(MeetingSocketMessage message, CancellationToken cancellationToken);
@@ -166,7 +164,7 @@ internal sealed class MeetingLiveStream
             {
                 await socket.ConnectAsync(uri, headers, stopping.Token).ConfigureAwait(false);
             }
-            catch (MeetingServiceRejectedException rejected)
+            catch (ApiKeyRejectedException rejected)
             {
                 Disconnected?.Invoke(rejected.Message, true);
                 return;
@@ -327,7 +325,7 @@ internal sealed class ClientMeetingSocket : IMeetingSocket
         }
         catch (WebSocketException) when (socket.HttpStatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
-            throw new MeetingServiceRejectedException($"{uri.Host} turned the key down (HTTP {(int)socket.HttpStatusCode})");
+            throw new ApiKeyRejectedException($"{uri.Host} turned the key down (HTTP {(int)socket.HttpStatusCode})");
         }
         catch (WebSocketException exception) when (socket.HttpStatusCode != 0)
         {

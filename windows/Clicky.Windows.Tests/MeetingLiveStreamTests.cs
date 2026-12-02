@@ -202,7 +202,7 @@ public sealed class MeetingLiveStreamTests
     [Fact]
     public async Task ATurnedDownKey_AtConnect_StopsForGood()
     {
-        Rig rig = new(script: new ScriptedSocket { ConnectFailure = new MeetingServiceRejectedException("example.test turned the key down (HTTP 401)") });
+        Rig rig = new(script: new ScriptedSocket { ConnectFailure = new ApiKeyRejectedException("example.test turned the key down (HTTP 401)") });
         rig.Stream.Start();
         await WaitForAsync(() => rig.Count(rig.Drops) == 1);
         await rig.Stream.FinishAsync(TimeSpan.FromSeconds(5));
