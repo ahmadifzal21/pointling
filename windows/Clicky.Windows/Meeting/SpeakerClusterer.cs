@@ -13,8 +13,10 @@ namespace Clicky.Windows.Meeting;
 /// voice print is too noisy to found a speaker or shift one.</item>
 /// </list>
 /// Each decision is logged with its similarity scores (numbers only), to calibrate the thresholds on real calls. At the end,
-/// <see cref="Regroup"/> merges speakers whose centroids turned out alike. Everything is in memory and goes with
-/// <see cref="Clear"/> or the clusterer itself; no names, no enrolment.
+/// <see cref="Regroup"/> merges speakers whose centroids turned out alike. When the number of other people on the call is known
+/// (<see cref="ExpectedSpeakers"/>), a borderline voice no longer founds a speaker past that number, and the end merges down to
+/// it; a clearly different voice still does, and is announced (<see cref="SpeakerBeyondExpected"/>), since someone may have
+/// joined. Everything is in memory and goes with <see cref="Clear"/> or the clusterer itself; no names, no enrolment.
 /// </summary>
 internal sealed class SpeakerClusterer(
     float similarityThreshold = SpeakerClusterer.DefaultSimilarityThreshold,
@@ -43,8 +45,27 @@ internal sealed class SpeakerClusterer(
     /// </summary>
     public const double MinimumNewSpeakerSeconds = 2.0;
 
+    /// <summary>
+    /// Two speakers who each spoke at least this long and sound clearly different (below the new-speaker threshold) are two
+    /// people, so the end never merges them to reach the expected number: that number may simply be out of date.
+    /// </summary>
+    public const double EstablishedSpeakerSeconds = 60;
+
+    private volatile int expectedSpeakers;
+
+    /// <summary>How many other voices the call has (people on the call minus the user); 0 when unknown. Set from any thread.</summary>
+    public int ExpectedSpeakers
+    {
+        get => expectedSpeakers;
+        set => expectedSpeakers = Math.Max(value, 0);
+    }
+
+    /// <summary>A clearly different voice became a speaker past <see cref="ExpectedSpeakers"/>: the new speaker count.</summary>
+    public event Action<int>? SpeakerBeyondExpected;
+
     // Each speaker's length-weighted sum of member embeddings: its cosine similarity is the same as its mean's.
     private readonly List<float[]> speakerSums = [];
+    private readonly List<double> speakerSeconds = [];
     private int previousLabel; // 0 until the first utterance.
 
     public int SpeakerCount => speakerSums.Count;
@@ -69,22 +90,29 @@ internal sealed class SpeakerClusterer(
                 AddWeighted(speakerSums[best], embedding, seconds);
                 (label, outcome) = (best + 1, "joined");
             }
-            else if (bestSimilarity < newSpeakerThreshold || seconds >= MinimumNewSpeakerSeconds)
+            else if (bestSimilarity < newSpeakerThreshold)
+            {
                 (label, outcome) = (StartSpeaker(embedding, seconds), "new");
-            else (label, outcome) = (best + 1, "short, labelled closest");
+                if (ExpectedSpeakers > 0 && label > ExpectedSpeakers) SpeakerBeyondExpected?.Invoke(label);
+            }
+            else if (seconds < MinimumNewSpeakerSeconds) (label, outcome) = (best + 1, "short, labelled closest");
+            else if (ExpectedSpeakers > 0 && speakerSums.Count >= ExpectedSpeakers) (label, outcome) = (best + 1, "all expected speakers found, labelled closest");
+            else (label, outcome) = (StartSpeaker(embedding, seconds), "new");
             string next = similarities.Length < 2 ? ""
                 : string.Create(CultureInfo.InvariantCulture, $", next {similarities.Where((_, speaker) => speaker != best).Max():F2}");
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"Meeting speakers: {seconds:F1} s piece, best {bestSimilarity:F2} (Speaker {best + 1}){next}: {outcome}, Speaker {label}."));
         }
+        if (label <= speakerSeconds.Count) speakerSeconds[label - 1] += seconds;
         previousLabel = label;
         return label;
     }
 
     /// <summary>
     /// After the call: merges speakers whose centroids are at least the join threshold alike (one person split into two while
-    /// their voice print was still settling), closest pair first, and numbers the rest in order of first appearance. Returns
-    /// each old speaker number's new one; the centroids are merged too.
+    /// their voice print was still settling), closest pair first. With <see cref="ExpectedSpeakers"/> set it then keeps merging
+    /// the closest pair until that many are left, except two established, clearly different speakers. The rest are numbered in
+    /// order of first appearance. Returns each old speaker number's new one; the centroids are merged too.
     /// </summary>
     public IReadOnlyDictionary<int, int> Regroup()
     {
@@ -92,20 +120,24 @@ internal sealed class SpeakerClusterer(
         List<int> groups = [.. groupOf];
         while (true)
         {
+            bool tooMany = ExpectedSpeakers > 0 && groups.Count > ExpectedSpeakers;
             (int keep, int merge, float similarity) = (-1, -1, float.MinValue);
             for (int first = 0; first < groups.Count; first++)
                 for (int second = first + 1; second < groups.Count; second++)
                 {
                     float pairSimilarity = Cosine(speakerSums[groups[first]], speakerSums[groups[second]]);
-                    if (pairSimilarity > similarity) (keep, merge, similarity) = (groups[first], groups[second], pairSimilarity);
+                    bool mayMerge = pairSimilarity >= similarityThreshold || (tooMany && !AreTwoPeople(groups[first], groups[second], pairSimilarity));
+                    if (mayMerge && pairSimilarity > similarity) (keep, merge, similarity) = (groups[first], groups[second], pairSimilarity);
                 }
-            if (similarity < similarityThreshold) break; // Also ends with under two groups left.
+            if (keep < 0) break; // Nothing alike enough, or under two groups left.
             AddWeighted(speakerSums[keep], speakerSums[merge], 1);
+            speakerSeconds[keep] += speakerSeconds[merge];
             groups.Remove(merge);
             for (int speaker = 0; speaker < groupOf.Length; speaker++)
                 if (groupOf[speaker] == merge) groupOf[speaker] = keep;
+            string reason = similarity >= similarityThreshold ? "alike" : $"alike enough, to reach {ExpectedSpeakers} speakers";
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"Meeting speakers: Speaker {merge + 1} merged into Speaker {keep + 1} (centroids {similarity:F2} alike)."));
+                $"Meeting speakers: Speaker {merge + 1} merged into Speaker {keep + 1} (centroids {similarity:F2} {reason})."));
         }
         // Groups keep their earliest member as the key, so their order is the order speakers first appeared.
         Dictionary<int, int> newLabel = groups.Select((group, index) => (group, index)).ToDictionary(pair => pair.group, pair => pair.index + 1);
@@ -116,6 +148,7 @@ internal sealed class SpeakerClusterer(
     public void Clear()
     {
         speakerSums.Clear();
+        speakerSeconds.Clear();
         previousLabel = 0;
     }
 
@@ -136,8 +169,13 @@ internal sealed class SpeakerClusterer(
         float[] sum = new float[embedding.Length];
         AddWeighted(sum, embedding, seconds);
         speakerSums.Add(sum);
+        speakerSeconds.Add(0); // Assign adds this piece's length.
         return speakerSums.Count;
     }
+
+    /// <summary>Both spoke a good while and sound clearly different: two people, whatever the expected count says.</summary>
+    private bool AreTwoPeople(int first, int second, float similarity) => similarity < newSpeakerThreshold &&
+        speakerSeconds[first] >= EstablishedSpeakerSeconds && speakerSeconds[second] >= EstablishedSpeakerSeconds;
 
     private static void AddWeighted(float[] sum, float[] embedding, double weight)
     {

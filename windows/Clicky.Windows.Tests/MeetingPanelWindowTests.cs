@@ -25,7 +25,8 @@ public sealed class MeetingPanelWindowTests
                 SetAutoAnswer: isOn => Calls.Add($"auto {isOn}"),
                 Stop: () => Calls.Add("stop"),
                 CopyText: text => { Copied.Add(text); return CopySucceeds; },
-                OpenFile: path => Opened.Add(path)),
+                OpenFile: path => Opened.Add(path),
+                SetPeopleCount: count => Calls.Add($"people {count}")),
                 registerHotkey: handle => { Registered.Add(handle); return hotkeyFree; },
                 unregisterHotkey: handle => Unregistered.Add(handle)) { Opacity = 0 };
             Panel.Show();
@@ -102,6 +103,38 @@ public sealed class MeetingPanelWindowTests
             Click(rig.Button("Copy consent note"));
             Assert.Equal([MeetingPanelWindow.ConsentNote], rig.Copied);
             Assert.StartsWith(statusStart, rig.Panel.Status);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void PeopleOnTheCall_StartsAuto_PlusGoesTo2ThenUp_MinusBackToAuto_AndClickyCanSetIt() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            string Shown() => Descendants<TextBlock>(rig.Panel).First(text => text.Text.StartsWith("People:")).Text;
+            Assert.Equal("People: Auto", Shown());
+            Click(rig.Button("+"));
+            Click(rig.Button("+"));
+            Assert.Equal("People: 3", Shown());
+            Click(rig.Button("−"));
+            Click(rig.Button("−"));
+            Assert.Equal("People: Auto", Shown());
+            Click(rig.Button("−")); // Auto stays Auto.
+            Assert.Equal(["people 2", "people 3", "people 2", "people 0", "people 0"], rig.Calls);
+
+            rig.Panel.SetPeopleCount(7); // Worked out by Clicky: shown, not echoed back as the user's choice.
+            Assert.Equal("People: 7", Shown());
+            Assert.Equal(5, rig.Calls.Count);
+            rig.Panel.SetPeopleCount(99);
+            Click(rig.Button("+"));
+            Assert.Equal(MeetingPanelWindow.MaximumPeopleCount, rig.Panel.PeopleCount);
+            rig.Panel.SetPeopleCount(1); // Just you: not a number worth fixing.
+            Assert.Equal("People: Auto", Shown());
         }
         finally
         {
@@ -217,6 +250,8 @@ public sealed class MeetingPanelWindowTests
     {
         MeetingPanelWindow panel = new(new MeetingPanelActions(() => { }, () => { }, _ => { }, () => { }, _ => true, _ => { }));
         Assert.False(panel.IsHotkeyRegistered);
+        Click(Descendants<Button>(panel).First(button => (string)button.Content == "+")); // No one listening for the count: still shown.
+        Assert.Equal(2, panel.PeopleCount);
         panel.Close();
     });
 

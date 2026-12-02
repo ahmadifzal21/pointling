@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -11,8 +12,9 @@ using Clicky.Windows.Overlay;
 namespace Clicky.Windows.Meeting;
 
 /// <summary>What the panel's buttons and hotkey do; the meeting controller supplies them.</summary>
+/// <param name="SetPeopleCount">How many people are on the call, you included; 0 for "Auto" (not known).</param>
 internal sealed record MeetingPanelActions(Action AnswerNow, Action SearchWeb, Action<bool> SetAutoAnswer, Action Stop,
-    Func<string, bool> CopyText, Action<string> OpenFile);
+    Func<string, bool> CopyText, Action<string> OpenFile, Action<int>? SetPeopleCount = null);
 
 /// <summary>
 /// The meeting's small always-on-top panel: suggested answers (newest first), the last few transcript lines, and the
@@ -59,6 +61,11 @@ internal sealed class MeetingPanelWindow : Window
     private readonly StackPanel transcriptList = new();
     private readonly TextBlock statusText = new() { Foreground = QuietText, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
     private readonly TextBlock elapsedText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+    /// <summary>The most people the − / + buttons go to.</summary>
+    internal const int MaximumPeopleCount = 50;
+
+    private readonly TextBlock peopleText = new() { Foreground = TextBrush, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+    private int peopleCount;
     private readonly TextBlock sourceText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
     private readonly Button stopButton;
     private readonly Button answerButton;
@@ -108,8 +115,18 @@ internal sealed class MeetingPanelWindow : Window
         };
         autoToggle.Checked += (_, _) => { autoToggle.Content = "Auto answers: on"; actions.SetAutoAnswer(true); };
         autoToggle.Unchecked += (_, _) => { autoToggle.Content = "Auto answers: off"; actions.SetAutoAnswer(false); };
+        Button fewerPeople = PanelButton("−", () => ChangePeopleCount(peopleCount <= 2 ? 0 : peopleCount - 1));
+        Button morePeople = PanelButton("+", () => ChangePeopleCount(peopleCount == 0 ? 2 : Math.Min(peopleCount + 1, MaximumPeopleCount)));
+        AutomationProperties.SetName(fewerPeople, "Fewer people on the call");
+        AutomationProperties.SetName(morePeople, "More people on the call");
+        fewerPeople.Margin = morePeople.Margin = new Thickness(0, 0, 4, 0);
+        StackPanel people = new() { Orientation = Orientation.Horizontal, ToolTip = "People on the call, you included. Auto works it out; press + when someone joins." };
+        people.Children.Add(peopleText);
+        people.Children.Add(fewerPeople);
+        people.Children.Add(morePeople);
+        SetPeopleCount(0);
         WrapPanel controls = new() { Margin = new Thickness(0, 10, 0, 0) };
-        foreach (UIElement control in new UIElement[] { answerButton, searchButton, autoToggle, consentButton })
+        foreach (UIElement control in new UIElement[] { answerButton, searchButton, autoToggle, consentButton, people })
         {
             if (control is FrameworkElement element) element.Margin = new Thickness(0, 0, 8, 6);
             controls.Children.Add(control);
@@ -164,6 +181,21 @@ internal sealed class MeetingPanelWindow : Window
     internal bool IsHotkeyRegistered => isHotkeyRegistered;
 
     public void SetStatus(string status) => statusText.Text = status;
+
+    /// <summary>People on the call, you included; 0 (or 1) shows "Auto". Set when Clicky works the number out itself.</summary>
+    public void SetPeopleCount(int count)
+    {
+        peopleCount = count < 2 ? 0 : Math.Min(count, MaximumPeopleCount);
+        peopleText.Text = peopleCount == 0 ? "People: Auto" : $"People: {peopleCount}";
+    }
+
+    internal int PeopleCount => peopleCount;
+
+    private void ChangePeopleCount(int count)
+    {
+        SetPeopleCount(count);
+        actions.SetPeopleCount?.Invoke(peopleCount);
+    }
 
     /// <summary>What is hearing the meeting right now, e.g. "Live: Deepgram" or "Local (Deepgram offline)".</summary>
     public void SetSource(string source) => sourceText.Text = source;

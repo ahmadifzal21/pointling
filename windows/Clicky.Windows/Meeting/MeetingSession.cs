@@ -28,6 +28,7 @@ internal sealed class MeetingSuggestion(int id, MeetingSuggestionKind kind, Meet
 /// <param name="NotesBackend">The one pass after the call that writes the summary and action items.</param>
 /// <param name="IsClickySpeaking">True while Clicky's own voice plays: the PC's sound output then holds Clicky, not the call.</param>
 /// <param name="RegroupSpeakers">After the call: each speaker number's final one, once speakers who turned out alike are merged.</param>
+/// <param name="SpeakerNames">After the call: names read from the meeting window, by the speaker numbers used during the call.</param>
 internal sealed record MeetingSessionParts(
     Func<float[], string> Transcribe,
     Func<float[], int> SpeakerOf,
@@ -37,7 +38,8 @@ internal sealed record MeetingSessionParts(
     string DocumentsText,
     IReadOnlyList<string> DocumentNames,
     Func<bool> IsClickySpeaking,
-    Func<IReadOnlyDictionary<int, int>>? RegroupSpeakers = null);
+    Func<IReadOnlyDictionary<int, int>>? RegroupSpeakers = null,
+    Func<IReadOnlyDictionary<int, string>>? SpeakerNames = null);
 
 /// <summary>
 /// One meeting: audio pieces from the two channels become transcript lines ("Me" for the microphone, "Speaker N" for the
@@ -276,17 +278,26 @@ internal sealed class MeetingSession
     }
 
     /// <summary>
-    /// Before the notes: speakers merged at the end get their final numbers, and a "Me" echo decoded before the line it repeats
-    /// (so it couldn't be caught then) is left out.
+    /// Before the notes: speakers merged at the end get their final numbers, or their names when the meeting window showed
+    /// them, and a "Me" echo decoded before the line it repeats (so it couldn't be caught then) is left out.
     /// </summary>
     private void TidyTranscript()
     {
         IReadOnlyDictionary<int, int> finalSpeaker = parts.RegroupSpeakers?.Invoke() ?? new Dictionary<int, int>();
+        int FinalNumber(int liveNumber) => finalSpeaker.GetValueOrDefault(liveNumber, liveNumber);
+        // A merged speaker takes the name of whichever of its parts was named first.
+        Dictionary<int, string> nameOfFinal = [];
+        foreach ((int liveNumber, string name) in (parts.SpeakerNames?.Invoke() ?? new Dictionary<int, string>()).OrderBy(pair => pair.Key))
+            nameOfFinal.TryAdd(FinalNumber(liveNumber), name);
         IReadOnlyList<MeetingLine> lines = Transcript.Snapshot();
         Transcript.ReplaceAll(lines
             .Where(line => line.Speaker != "Me" || !IsEcho(line, lines))
-            .Select(line => line.Speaker != "Me" && finalSpeaker.TryGetValue(int.Parse(line.Speaker["Speaker ".Length..]), out int speaker)
-                ? line with { Speaker = $"Speaker {speaker}" } : line));
+            .Select(line =>
+            {
+                if (line.Speaker == "Me") return line;
+                int speaker = FinalNumber(int.Parse(line.Speaker["Speaker ".Length..]));
+                return line with { Speaker = nameOfFinal.TryGetValue(speaker, out string? name) ? name : $"Speaker {speaker}" };
+            }));
     }
 
     internal static string UniquePath(string folder, string baseName)

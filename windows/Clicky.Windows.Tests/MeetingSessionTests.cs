@@ -58,7 +58,7 @@ public sealed class MeetingSessionTests : IDisposable
         public MeetingSession Session { get; }
 
         public Rig(string documents = "", Func<CompanionChatRequest, string>? liveReply = null, Func<CompanionChatRequest, string>? notesReply = null,
-            bool isWatched = true, Func<IReadOnlyDictionary<int, int>>? regroupSpeakers = null)
+            bool isWatched = true, Func<IReadOnlyDictionary<int, int>>? regroupSpeakers = null, Func<IReadOnlyDictionary<int, string>>? speakerNames = null)
         {
             Live = new ScriptedBackend(liveReply ?? (_ => "Yes, by Friday.\n- The draft is ready"));
             Notes = new ScriptedBackend(notesReply ?? (_ => NotesJson));
@@ -67,7 +67,7 @@ public sealed class MeetingSessionTests : IDisposable
                 SpeakerOf: samples => Speakers.GetValueOrDefault(samples[0], 1),
                 LiveBackend: Live, SearchBackend: Search, NotesBackend: Notes,
                 DocumentsText: documents, DocumentNames: documents.Length > 0 ? ["brief.pdf"] : [],
-                IsClickySpeaking: () => IsClickySpeaking, RegroupSpeakers: regroupSpeakers));
+                IsClickySpeaking: () => IsClickySpeaking, RegroupSpeakers: regroupSpeakers, SpeakerNames: speakerNames));
             if (!isWatched) return;
             Session.SuggestionChanged += suggestion =>
             {
@@ -352,6 +352,23 @@ public sealed class MeetingSessionTests : IDisposable
         Assert.Equal(["Speaker 1: Can you confirm the launch date for the dashboard?", "Me: Yes, Friday.", "Speaker 1: That works for us.", "Speaker 2: Bye"],
             rig.Session.Transcript.Snapshot().OrderBy(line => line.Start).Select(line => $"{line.Speaker}: {line.Text}"));
         Assert.DoesNotContain("**[00:20] Me:**", File.ReadAllText(notesPath));
+    }
+
+    [Fact]
+    public async Task AtTheEnd_SpeakersGetTheNamesReadFromTheMeetingWindow_AMergedSpeakerTakingItsFirstNamedPart()
+    {
+        Rig rig = new(regroupSpeakers: () => new Dictionary<int, int> { [1] = 1, [2] = 1, [3] = 2 },
+            speakerNames: () => new Dictionary<int, string> { [2] = "Sam", [1] = "Priya", [4] = "Omar" });
+        rig.Say(MeetingChannel.Them, "Morning.", speaker: 1, atSeconds: 1);
+        rig.Say(MeetingChannel.Them, "Hi all.", speaker: 2, atSeconds: 2);
+        rig.Say(MeetingChannel.Them, "Hello.", speaker: 3, atSeconds: 3);
+        rig.Say(MeetingChannel.Them, "Sorry I'm late.", speaker: 4, atSeconds: 4); // Not in the merge map: keeps its number.
+        rig.Say(MeetingChannel.Me, "No worries.", atSeconds: 5);
+        await WaitForAsync(() => rig.LineCount == 5);
+
+        await rig.Session.FinishAsync(folder, new DateTime(2026, 12, 3, 9, 30, 0), TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        Assert.Equal(["Priya", "Priya", "Speaker 2", "Omar", "Me"], rig.Session.Transcript.Snapshot().OrderBy(line => line.Start).Select(line => line.Speaker));
     }
 
     [Fact]
