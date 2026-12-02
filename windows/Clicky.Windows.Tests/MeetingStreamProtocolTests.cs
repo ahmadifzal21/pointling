@@ -18,7 +18,7 @@ public sealed class MeetingStreamProtocolTests
         MeetingServiceSettings service = MeetingServiceSettings.DeepgramDefaults();
 
         Assert.Equal("wss://api.deepgram.com/v1/listen?model=nova-3&language=en&encoding=linear16&sample_rate=16000&channels=1&punctuate=true" +
-            "&smart_format=true&endpointing=300&diarize_model=latest&mip_opt_out=true", protocol.BuildUri(service, "en", speakerLabels: true).AbsoluteUri);
+            "&smart_format=true&endpointing=300&diarize=true&mip_opt_out=true", protocol.BuildUri(service, "en", speakerLabels: true).AbsoluteUri);
         Assert.DoesNotContain("diarize", protocol.BuildUri(service, "", speakerLabels: false).Query);
         Assert.DoesNotContain("language", protocol.BuildUri(service, " ", speakerLabels: false).Query);
         Assert.Equal([new KeyValuePair<string, string>("Authorization", "Token dg-key")], protocol.Headers("dg-key"));

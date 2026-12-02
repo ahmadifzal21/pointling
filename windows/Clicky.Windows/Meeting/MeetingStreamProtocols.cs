@@ -64,7 +64,8 @@ internal static class MeetingStreamProtocolParts
 
 /// <summary>
 /// Deepgram live (Nova-3): raw PCM frames, finished results per pause, a speaker number per word, and <c>mip_opt_out</c> so
-/// Deepgram keeps neither audio nor transcript.
+/// Deepgram keeps neither audio nor transcript. Speakers use <c>diarize=true</c> (Deepgram's v1 diarizer): on a 4-person
+/// recording it told 4 voices apart, where the newer <c>diarize_model=latest</c> put almost every line under one speaker.
 /// </summary>
 internal sealed class DeepgramStreamProtocol : MeetingStreamProtocol
 {
@@ -72,7 +73,7 @@ internal sealed class DeepgramStreamProtocol : MeetingStreamProtocol
         MeetingStreamProtocolParts.StreamUri(service.BaseUrl, "v1/listen", "meeting.transcription.deepgram.baseUrl",
         [
             ("model", service.Model), ("language", language), ("encoding", "linear16"), ("sample_rate", "16000"), ("channels", "1"),
-            ("punctuate", "true"), ("smart_format", "true"), ("endpointing", "300"), ("diarize_model", speakerLabels ? "latest" : null),
+            ("punctuate", "true"), ("smart_format", "true"), ("endpointing", "300"), ("diarize", speakerLabels ? "true" : null),
             ("mip_opt_out", "true")
         ]);
 
