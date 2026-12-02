@@ -95,6 +95,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             {
                 if (meeting.Panel is not { } panel) return;
                 panel.CloudServiceName = cloudName;
+                panel.ReadsNames = meeting.Configuration.Meeting.ReadNames;
                 panel.SetSource(cloudName is null ? "Local" : $"Connecting to {cloudName}…");
             });
 
@@ -132,7 +133,10 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             ClaudeCodeCliBackendSettings search = Copy(claude.Model, webTools: true, keepAlive: true);
             ClaudeCodeCliBackendSettings notes = Copy(meeting.Configuration.Meeting.NotesModel, webTools: false, keepAlive: false);
             notes.ResponseTimeoutSeconds = 600; // An hour's transcript in one careful pass.
-            meeting.Backends = [new ClaudeCodeCliChatBackend(() => live), new ClaudeCodeCliChatBackend(() => search), new ClaudeCodeCliChatBackend(() => notes)];
+            // Reads the meeting window's screenshots: a short, one-off request each time, so no kept session.
+            ClaudeCodeCliBackendSettings attendees = Copy("sonnet", webTools: false, keepAlive: false);
+            meeting.Backends = [new ClaudeCodeCliChatBackend(() => live), new ClaudeCodeCliChatBackend(() => search), new ClaudeCodeCliChatBackend(() => notes),
+                new ClaudeCodeCliChatBackend(() => attendees)];
 
             ParakeetTranscriber? parakeet = meeting.Parakeet;
             SpeakerEmbedder embedder = meeting.Embedder;
@@ -155,11 +159,12 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
                     samples.Length / (double)SpeechClip.SampleRateHertz),
                 LiveBackend: meeting.Backends[0], SearchBackend: meeting.Backends[1], NotesBackend: meeting.Backends[2],
                 DocumentsText: documents.Text, DocumentNames: documents.UsedFiles, IsClickySpeaking: isClickySpeaking,
-                RegroupSpeakers: meeting.Speakers.Regroup))
+                RegroupSpeakers: meeting.Speakers.Regroup,
+                SpeakerNames: () => meeting.Attendees.NamesBySpeaker))
             {
                 AutoAnswer = meeting.Configuration.Meeting.AutoAnswer
             };
-            session.LineAdded += line => dispatcher.BeginInvoke(() => meeting.Panel?.AddLine(line));
+            session.LineAdded += line => dispatcher.BeginInvoke(() => meeting.Panel?.AddLine(line with { Speaker = meeting.Attendees.Display(line.Speaker) }));
             session.SuggestionChanged += suggestion => dispatcher.BeginInvoke(() => meeting.Panel?.ShowSuggestion(suggestion));
             meeting.Session = session;
 
@@ -202,6 +207,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             await meeting.Capture.StartAsync().ConfigureAwait(false);
             string documentNote = documents.UsedFiles.Count == 0 ? $"no documents in {documentsFolder}" : $"{documents.UsedFiles.Count} document(s) loaded";
             // A service that already turned the key down said so during start-up; that stays in the status.
+            if (meeting.Configuration.Meeting.ReadNames) _ = Task.Run(() => ReadAttendeesAsync(meeting, session));
             ShowStatus(meeting, $"Listening ({documentNote}). Paste the consent note in the meeting chat.{missingKeyNote}" +
                 (meeting.CloudProblem is { } problem ? " " + problem : ""));
             Console.WriteLine($"Meeting started: {documents.UsedFiles.Count} document(s), {documents.Text.Length} characters.");
@@ -263,6 +269,45 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     }
 
     private void ShowStatus(MeetingRun meeting, string status) => dispatcher.BeginInvoke(() => meeting.Panel?.SetStatus(status));
+
+    /// <summary>
+    /// Takes the scheduled screenshots of the meeting app's window (only that window) and reads who is on the call. Names are
+    /// matched to voices once the transcript has the lines for that moment. Nothing is kept but the names and the count; names
+    /// reach the log only with logText on.
+    /// </summary>
+    private async Task ReadAttendeesAsync(MeetingRun meeting, MeetingSession session)
+    {
+        MeetingAttendeeReader reader = new(meeting.Backends[3], meeting.Configuration.LogText);
+        // Long enough for the lines spoken at the screenshot to be transcribed: about 11 s locally, 5 s through a service.
+        TimeSpan transcriptCatchUp = TimeSpan.FromSeconds(15);
+        while (!meeting.IsStopping)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                TimeSpan now = meeting.Capture?.MeetingTime ?? TimeSpan.Zero;
+                if (meeting.IsStopping || !meeting.Attendees.ShouldSnap(now, session.Transcript.Snapshot())) continue;
+                // No meeting window (or a minimised one): offered again in 30 s.
+                if (MeetingWindowFinder.PickMeetingWindow(MeetingWindowFinder.EnumerateTopLevelWindows()) is not { } window) continue;
+                if (await MeetingWindowCapture.CaptureWindowAsJpegAsync(window.Window.Handle, CancellationToken.None).ConfigureAwait(false) is not { } jpeg) continue;
+                MeetingAttendeeSnapshot? snapshot = await reader.ReadAsync(
+                    new LabeledScreenshotImage(jpeg, $"{window.Platform} meeting window"), now, CancellationToken.None).ConfigureAwait(false);
+                if (snapshot is null) continue;
+                meeting.Attendees.Snapped(now);
+                while (!meeting.IsStopping && (meeting.Capture?.MeetingTime ?? TimeSpan.Zero) < now + transcriptCatchUp)
+                    await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+                meeting.Attendees.Add(snapshot, session.Transcript.Snapshot());
+                Console.WriteLine($"Meeting names: {window.Platform} window read at {now:hh\\:mm\\:ss}: {snapshot.AttendeeCount?.ToString() ?? "unknown"} people " +
+                    $"({snapshot.CountSource}), {meeting.Attendees.NamesBySpeaker.Count} speaker(s) named so far.");
+                if (meeting.Attendees.AttendeeCount is { } count && (!meeting.PeopleCountSetByUser || count > meeting.Speakers.ExpectedSpeakers + 1))
+                    SetPeopleCount(meeting, count, setByUser: false);
+            }
+            catch (Exception exception)
+            {
+                Console.WriteLine($"Meeting names: reading the meeting window failed ({exception.GetType().Name}); trying again later.");
+            }
+        }
+    }
 
     /// <summary>The panel's − / + for the running meeting, for the recording harness.</summary>
     internal void SetPeopleCount(int count)
@@ -345,6 +390,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         public SpeakerEmbedder? Embedder { get; set; }
         public SileroVoiceDetector? VoiceDetector { get; set; }
         public SpeakerClusterer Speakers { get; } = new();
+        public MeetingAttendeeWatch Attendees { get; } = new();
         public MeetingEchoGate EchoGate { get; } = new();
         public ICompanionChatBackend[] Backends { get; set; } = [];
         public MeetingSession? Session { get; set; }

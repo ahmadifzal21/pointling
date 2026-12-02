@@ -101,7 +101,7 @@ public sealed class MeetingPanelWindowTests
         try
         {
             Click(rig.Button("Copy consent note"));
-            Assert.Equal([MeetingPanelWindow.ConsentNote], rig.Copied);
+            Assert.Equal([MeetingPanelWindow.ConsentNoteFor(null, readsNames: true)], rig.Copied);
             Assert.StartsWith(statusStart, rig.Panel.Status);
         }
         finally
@@ -153,6 +153,9 @@ public sealed class MeetingPanelWindowTests
             Click(rig.Button("Copy consent note"));
 
             Assert.Contains("The audio is sent to Deepgram to be transcribed and isn't recorded.", Assert.Single(rig.Copied));
+            rig.Panel.ReadsNames = false;
+            Click(rig.Button("Copy consent note"));
+            Assert.DoesNotContain("names", rig.Copied[^1]);
             Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "Live: Deepgram");
         }
         finally
@@ -244,6 +247,15 @@ public sealed class MeetingPanelWindowTests
         Assert.Equal(["stop"], rig.Calls); // Opening the notes doesn't stop anything again.
         Assert.False(rig.Panel.IsVisible);
     });
+
+    [Fact]
+    public void TheConsentNote_SaysWhatIsReadAndWhereTheAudioGoes()
+    {
+        Assert.Equal("Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes, and it reads the names shown " +
+            "in the meeting. No audio is recorded. Tell me if you'd rather I turn it off.", MeetingPanelWindow.ConsentNoteFor(null, readsNames: true));
+        Assert.Equal("Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes. The audio is sent to " +
+            "Deepgram to be transcribed and isn't recorded. Tell me if you'd rather I turn it off.", MeetingPanelWindow.ConsentNoteFor("Deepgram", readsNames: false));
+    }
 
     [Fact]
     public void TheAppsPanel_ClaimsNoHotkeyUntilItIsShown() => StaTestThread.Run(() =>

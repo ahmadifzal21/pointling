@@ -370,6 +370,10 @@ internal static class SettingsCatalog
         const string Notes = "Notes and answers";
         Toggle(MeetingsPage, Notes, "Suggest answers", "Suggest an answer by itself when someone on the call finishes a question.", "meeting.autoAnswer",
             configuration => configuration.Meeting.AutoAnswer, (configuration, value) => configuration.Meeting.AutoAnswer = value);
+        Toggle(MeetingsPage, Notes, "Read names from the meeting window", "Screenshots of the meeting app's window only, read by Claude a few " +
+            "times a call, so the notes use people's names and know how many are on the call. Nothing else on your screen is read, and " +
+            "no screenshot is kept.", "meeting.readNames", configuration => configuration.Meeting.ReadNames,
+            (configuration, value) => configuration.Meeting.ReadNames = value);
         Text(MeetingsPage, Notes, "Notes model", "The Claude model that writes the summary and action items after the call.", "meeting.notesModel",
             configuration => configuration.Meeting.NotesModel, (configuration, value) => configuration.Meeting.NotesModel = value);
         Text(MeetingsPage, Notes, "Meetings folder", "Where the notes go, with a docs folder inside for what a meeting should know. Empty: a " +

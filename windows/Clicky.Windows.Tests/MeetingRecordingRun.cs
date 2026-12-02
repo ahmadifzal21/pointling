@@ -38,6 +38,7 @@ public sealed class MeetingRecordingRun
             using ClickyConfigurationStore store = ClickyConfigurationStore.LoadOrCreate(configCopy);
             store.CurrentConfiguration.Meeting.Folder = runFolder;
             store.CurrentConfiguration.Meeting.AutoAnswer = false;
+            store.CurrentConfiguration.Meeting.ReadNames = false; // A recording has no meeting window; don't read whatever else is open.
             MeetingTranscriptionSettings transcription = store.CurrentConfiguration.Meeting.Transcription;
             transcription.Provider = provider;
             if (transcription.GetService(transcription.GetProvider()) is { } service)

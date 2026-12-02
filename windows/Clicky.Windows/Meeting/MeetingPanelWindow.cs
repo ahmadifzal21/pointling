@@ -23,14 +23,18 @@ internal sealed record MeetingPanelActions(Action AnswerNow, Action SearchWeb, A
 /// </summary>
 internal sealed class MeetingPanelWindow : Window
 {
-    /// <summary>Said or pasted into the meeting chat at the start: Clicky joins no call, so the other side gets no notice otherwise.</summary>
-    public const string ConsentNote = "Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes. " +
-                                      "No audio is recorded. Tell me if you'd rather I turn it off.";
+    /// <summary>
+    /// Said or pasted into the meeting chat at the start: Clicky joins no call, so the other side gets no notice otherwise. It
+    /// says where the audio goes when a cloud service hears the call, and that names are read when they are.
+    /// </summary>
+    public static string ConsentNoteFor(string? cloudServiceName, bool readsNames) =>
+        "Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes" +
+        (readsNames ? ", and it reads the names shown in the meeting. " : ". ") +
+        (cloudServiceName is null ? "No audio is recorded." : $"The audio is sent to {cloudServiceName} to be transcribed and isn't recorded.") +
+        " Tell me if you'd rather I turn it off.";
 
-    /// <summary>The consent note; with a cloud service it says the audio goes there (Clicky still records none).</summary>
-    public static string ConsentNoteFor(string? cloudServiceName) => cloudServiceName is null ? ConsentNote :
-        "Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes. " +
-        $"The audio is sent to {cloudServiceName} to be transcribed and isn't recorded. Tell me if you'd rather I turn it off.";
+    /// <summary>Whether this meeting reads names from the meeting window; set before the panel shows.</summary>
+    public bool ReadsNames { get; set; } = true;
 
     /// <summary>The paid service hearing this meeting, or null when it is transcribed on this PC; set before the panel shows.</summary>
     public string? CloudServiceName { get; set; }
@@ -105,7 +109,7 @@ internal sealed class MeetingPanelWindow : Window
         header.MouseLeftButtonDown += (_, _) => DragMove();
 
         Button consentButton = PanelButton("Copy consent note", () => { });
-        consentButton.Click += (_, _) => { if (actions.CopyText(ConsentNoteFor(CloudServiceName))) SetStatus("Consent note copied: paste it in the meeting chat."); };
+        consentButton.Click += (_, _) => { if (actions.CopyText(ConsentNoteFor(CloudServiceName, ReadsNames))) SetStatus("Consent note copied: paste it in the meeting chat."); };
         answerButton = PanelButton("Answer now (Ctrl+Shift+Space)", actions.AnswerNow);
         searchButton = PanelButton("Search web", actions.SearchWeb);
         ToggleButton autoToggle = new()

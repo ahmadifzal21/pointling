@@ -274,6 +274,13 @@ public sealed class MeetingSettings
     /// </summary>
     public string? Folder { get; set; }
 
+    /// <summary>
+    /// Read who is on the call from the meeting app's window (Teams, Zoom, Meet, Webex, Slack): a screenshot of that window only,
+    /// read by Claude, once two voices are heard and at 5, 15, 25, 45 and 60 minutes (and when a new voice joins), so the notes
+    /// can use names and the head count. No screenshot is kept; only the names and the count are.
+    /// </summary>
+    public bool ReadNames { get; set; } = true;
+
     /// <summary>What hears the meeting: local Parakeet, or a paid service with your own key.</summary>
     public MeetingTranscriptionSettings Transcription { get; set; } = new();
 }

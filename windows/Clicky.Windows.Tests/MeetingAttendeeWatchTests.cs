@@ -1,0 +1,52 @@
+using Clicky.Windows.Meeting;
+
+namespace Clicky.Windows.Tests;
+
+public sealed class MeetingAttendeeWatchTests
+{
+    private static MeetingLine Line(double seconds, string speaker) => new(TimeSpan.FromSeconds(seconds), speaker, "words");
+
+    private static MeetingAttendeeSnapshot Snapshot(double seconds, string[] names, string[] speaking, int? count = null) =>
+        new(TimeSpan.FromSeconds(seconds), "Teams", "gallery", count ?? names.Length, "tiles", names, speaking, null);
+
+    [Fact]
+    public void TheFirstScreenshot_WaitsForTwoVoices_ThenANewVoiceAsksForAnother_TwoMinutesOn()
+    {
+        MeetingAttendeeWatch watch = new();
+
+        Assert.False(watch.ShouldSnap(TimeSpan.FromSeconds(10), [Line(2, "Me")]));
+        Assert.True(watch.ShouldSnap(TimeSpan.FromSeconds(20), [Line(2, "Me"), Line(15, "Speaker 1")]));
+        watch.Snapped(TimeSpan.FromSeconds(20));
+        Assert.False(watch.ShouldSnap(TimeSpan.FromSeconds(60), [Line(2, "Me"), Line(15, "Speaker 1"), Line(50, "Speaker 1")]));
+        Assert.False(watch.ShouldSnap(TimeSpan.FromSeconds(90), [Line(80, "Speaker 2")])); // New, but only 70 s after the last one.
+        Assert.True(watch.ShouldSnap(TimeSpan.FromSeconds(141), [])); // Remembered until two minutes have passed.
+        watch.Snapped(TimeSpan.FromSeconds(141));
+        Assert.False(watch.ShouldSnap(TimeSpan.FromSeconds(280), [Line(270, "Speaker 2")]));
+    }
+
+    [Fact]
+    public void Names_ComeFromScreenshotsTakenWhileOneVoiceTalked_AndThePanelShowsThem()
+    {
+        MeetingAttendeeWatch watch = new();
+        Assert.Null(watch.AttendeeCount);
+
+        watch.Add(Snapshot(30, ["Priya", "Omar", "Ahmad"], ["Priya"], count: 3), [Line(10, "Speaker 2"), Line(27, "Speaker 1"), Line(40, "Speaker 2")]);
+        watch.Add(Snapshot(60, ["Priya", "Omar"], ["Omar"]), [Line(58, "Speaker 1"), Line(59, "Speaker 2")]); // Two talking: no vote.
+
+        Assert.Equal(new Dictionary<int, string> { [1] = "Priya" }, watch.NamesBySpeaker);
+        Assert.Equal(3, watch.AttendeeCount);
+        Assert.Equal("Priya", watch.Display("Speaker 1"));
+        Assert.Equal("Speaker 2", watch.Display("Speaker 2"));
+        Assert.Equal("Me", watch.Display("Me"));
+        Assert.Equal("Speaker x", watch.Display("Speaker x"));
+    }
+
+    [Fact]
+    public void TalkingAtAMoment_IsLinesThatBeganUpTo5SecondsBefore_Or1SecondAfter()
+    {
+        IReadOnlyList<string> talking = MeetingAttendeeWatch.SpeakersTalkingAt(
+            [Line(4.9, "Speaker 1"), Line(5.1, "Speaker 2"), Line(9, "Speaker 2"), Line(11, "Me"), Line(11.2, "Speaker 3")], TimeSpan.FromSeconds(10));
+
+        Assert.Equal(["Speaker 2", "Me"], talking);
+    }
+}
