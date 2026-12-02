@@ -132,6 +132,20 @@ public sealed class MeetingSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task ALineACloudServiceTranscribed_SkipsLocalDecoding_ButGetsTheSpeakerCheck_EchoCheck_AndAnswers()
+    {
+        Rig rig = new() { IsClickySpeaking = true }; // Arrives seconds after its audio, which was already silenced: not dropped.
+        rig.Speakers[7f] = 3;
+        rig.Session.AddTranscribedPiece(new MeetingAudioPiece(MeetingChannel.Them, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(7), [7f]), " Can we ship today? ");
+        rig.Session.AddTranscribedPiece(new MeetingAudioPiece(MeetingChannel.Me, TimeSpan.FromSeconds(6), TimeSpan.FromSeconds(7), [8f]), "can we ship today");
+        rig.Session.AddTranscribedPiece(new MeetingAudioPiece(MeetingChannel.Me, TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(9), [9f]), "Yes, after lunch.");
+        await WaitForAsync(() => rig.LineCount == 2 && rig.Finished().Length == 1);
+
+        Assert.Equal(["Speaker 3: Can we ship today?", "Me: Yes, after lunch."], rig.Lines.Select(line => $"{line.Speaker}: {line.Text}"));
+        Assert.Equal(TimeSpan.FromSeconds(5), rig.Lines[0].Start);
+    }
+
+    [Fact]
     public async Task WhileClickySpeaks_TheSoundOutputIsClicky_SoItsPiecesAreDropped_ButTheMicrophoneStillCounts()
     {
         Rig rig = new() { IsClickySpeaking = true };

@@ -85,11 +85,11 @@ public sealed class MeetingServiceSettings
 
     internal static MeetingServiceSettings DeepgramDefaults() => new() { BaseUrl = "https://api.deepgram.com", Model = "nova-3" };
 
-    internal static MeetingServiceSettings AssemblyAiDefaults() => new() { BaseUrl = "https://streaming.assemblyai.com", Model = "universal-streaming-english" };
+    internal static MeetingServiceSettings AssemblyAiDefaults() => new() { BaseUrl = "https://streaming.assemblyai.com", Model = "assemblyai-stt-3-7-realtime" };
 
     internal static MeetingServiceSettings ElevenLabsDefaults() => new() { BaseUrl = "https://api.elevenlabs.io", Model = "scribe_v2_realtime" };
 
-    internal static MeetingServiceSettings OpenAiCompatibleDefaults() => new() { BaseUrl = "https://api.openai.com/v1", Model = "gpt-4o-mini-transcribe" };
+    internal static MeetingServiceSettings OpenAiCompatibleDefaults() => new() { BaseUrl = "https://api.openai.com/v1", Model = "gpt-transcribe" };
 
-    internal static MeetingServiceSettings GeminiCompatibleDefaults() => new() { BaseUrl = "https://generativelanguage.googleapis.com/v1beta", Model = "gemini-2.5-flash" };
+    internal static MeetingServiceSettings GeminiCompatibleDefaults() => new() { BaseUrl = "https://generativelanguage.googleapis.com/v1beta", Model = "gemini-3.5-flash-lite" };
 }

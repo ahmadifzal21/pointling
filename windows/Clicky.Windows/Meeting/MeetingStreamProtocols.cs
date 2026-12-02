@@ -1,0 +1,192 @@
+using System.Text.Json;
+using Clicky.Windows.AI;
+using Clicky.Windows.Configuration;
+
+namespace Clicky.Windows.Meeting;
+
+/// <summary>Shared pieces of the three streaming protocols: the address check and JSON reading.</summary>
+internal static class MeetingStreamProtocolParts
+{
+    /// <summary>
+    /// "{baseUrl}/{route}?{query}" as a WebSocket address. The base must be https (wss), or http on this PC only, like every
+    /// other address Clicky sends a key to.
+    /// </summary>
+    public static Uri StreamUri(string baseUrl, string route, string settingName, IEnumerable<(string Name, string? Value)> query)
+    {
+        Uri httpUri = ApiEndpointChatBackend.BuildUri(baseUrl, route, settingName);
+        UriBuilder builder = new(httpUri) { Scheme = httpUri.Scheme == Uri.UriSchemeHttps ? "wss" : "ws", Port = httpUri.IsDefaultPort ? -1 : httpUri.Port };
+        builder.Query = string.Join("&", query.Where(parameter => !string.IsNullOrWhiteSpace(parameter.Value))
+            .Select(parameter => $"{parameter.Name}={Uri.EscapeDataString(parameter.Value!.Trim())}"));
+        return builder.Uri;
+    }
+
+    public static string? Text(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    public static bool IsTrue(JsonElement element, string name) =>
+        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.True;
+
+    public static IEnumerable<JsonElement> Items(JsonElement element, string name) =>
+        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Array ? value.EnumerateArray() : [];
+
+    /// <summary>Words as runs of one speaker each (a word with no speaker joins the run before it).</summary>
+    public static IReadOnlyList<MeetingStreamSegment> SpeakerRuns(IEnumerable<(double Start, double End, string Text, string? Speaker)> words)
+    {
+        List<MeetingStreamSegment> segments = [];
+        string? runSpeaker = null;
+        foreach ((double start, double end, string text, string? speaker) in words)
+        {
+            if (segments.Count > 0 && (speaker is null || speaker == runSpeaker))
+            {
+                MeetingStreamSegment last = segments[^1];
+                segments[^1] = last with { EndSeconds = end, Text = last.Text + " " + text };
+                continue;
+            }
+            segments.Add(new MeetingStreamSegment(start, end, text));
+            runSpeaker = speaker;
+        }
+        return segments;
+    }
+
+    /// <summary>Parses a service message, or null when it isn't JSON (ignored rather than ending the stream).</summary>
+    public static JsonDocument? TryParse(string message)
+    {
+        try
+        {
+            return JsonDocument.Parse(message);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>
+/// Deepgram live (Nova-3): raw PCM frames, finished results per pause, a speaker number per word, and <c>mip_opt_out</c> so
+/// Deepgram keeps neither audio nor transcript.
+/// </summary>
+internal sealed class DeepgramStreamProtocol : MeetingStreamProtocol
+{
+    public override Uri BuildUri(MeetingServiceSettings service, string language, bool speakerLabels) =>
+        MeetingStreamProtocolParts.StreamUri(service.BaseUrl, "v1/listen", "meeting.transcription.deepgram.baseUrl",
+        [
+            ("model", service.Model), ("language", language), ("encoding", "linear16"), ("sample_rate", "16000"), ("channels", "1"),
+            ("punctuate", "true"), ("smart_format", "true"), ("endpointing", "300"), ("diarize_model", speakerLabels ? "latest" : null),
+            ("mip_opt_out", "true")
+        ]);
+
+    public override IReadOnlyList<KeyValuePair<string, string>> Headers(string apiKey) => [new("Authorization", "Token " + apiKey)];
+
+    public override MeetingSocketMessage AudioMessage(byte[] pcm16) => MeetingSocketMessage.FromBinary(pcm16);
+
+    public override MeetingSocketMessage? KeepAliveMessage { get; } = MeetingSocketMessage.FromText("""{"type":"KeepAlive"}""");
+
+    public override MeetingSocketMessage FinishMessage { get; } = MeetingSocketMessage.FromText("""{"type":"CloseStream"}""");
+
+    public override MeetingStreamEvent Parse(string message)
+    {
+        using JsonDocument? document = MeetingStreamProtocolParts.TryParse(message);
+        if (document is null) return MeetingStreamEvent.Nothing;
+        JsonElement root = document.RootElement;
+        string? type = MeetingStreamProtocolParts.Text(root, "type");
+        if (type == "Error")
+            return new([], MeetingStreamProtocolParts.Text(root, "description") ?? MeetingStreamProtocolParts.Text(root, "message") ?? "unknown error");
+        if (type != "Results" || !MeetingStreamProtocolParts.IsTrue(root, "is_final") || !root.TryGetProperty("channel", out JsonElement channel))
+            return MeetingStreamEvent.Nothing;
+        JsonElement alternative = MeetingStreamProtocolParts.Items(channel, "alternatives").FirstOrDefault();
+        if (alternative.ValueKind != JsonValueKind.Object) return MeetingStreamEvent.Nothing;
+        return new(MeetingStreamProtocolParts.SpeakerRuns(MeetingStreamProtocolParts.Items(alternative, "words").Select(word => (
+            word.GetProperty("start").GetDouble(), word.GetProperty("end").GetDouble(),
+            MeetingStreamProtocolParts.Text(word, "punctuated_word") ?? MeetingStreamProtocolParts.Text(word, "word") ?? "",
+            word.TryGetProperty("speaker", out JsonElement speaker) ? speaker.GetRawText() : null))));
+    }
+}
+
+/// <summary>
+/// AssemblyAI Universal-Streaming v3: raw PCM frames, a finished turn when it is both ended and formatted, word times in
+/// milliseconds. It keeps nothing only when the account has opted out of model training (there is no per-request flag).
+/// </summary>
+internal sealed class AssemblyAiStreamProtocol : MeetingStreamProtocol
+{
+    public override Uri BuildUri(MeetingServiceSettings service, string language, bool speakerLabels) =>
+        MeetingStreamProtocolParts.StreamUri(service.BaseUrl, "v3/ws", "meeting.transcription.assemblyAi.baseUrl",
+        [
+            ("sample_rate", "16000"), ("encoding", "pcm_s16le"), ("speech_model", service.Model),
+            ("speaker_labels", speakerLabels ? "true" : null), ("max_speakers", speakerLabels ? "10" : null)
+        ]);
+
+    public override IReadOnlyList<KeyValuePair<string, string>> Headers(string apiKey) => [new("Authorization", apiKey)];
+
+    public override MeetingSocketMessage AudioMessage(byte[] pcm16) => MeetingSocketMessage.FromBinary(pcm16);
+
+    /// <summary>AssemblyAI's KeepAlive only counts with an inactivity timeout set, so quiet stretches send silence.</summary>
+    public override MeetingSocketMessage? KeepAliveMessage => null;
+
+    public override MeetingSocketMessage FinishMessage { get; } = MeetingSocketMessage.FromText("""{"type":"Terminate"}""");
+
+    public override MeetingStreamEvent Parse(string message)
+    {
+        using JsonDocument? document = MeetingStreamProtocolParts.TryParse(message);
+        if (document is null) return MeetingStreamEvent.Nothing;
+        JsonElement root = document.RootElement;
+        string? type = MeetingStreamProtocolParts.Text(root, "type");
+        if (MeetingStreamProtocolParts.Text(root, "error") is { } error)
+            return new([], error, KeyRejected: error.Contains("auth", StringComparison.OrdinalIgnoreCase));
+        if (type != "Turn" || !MeetingStreamProtocolParts.IsTrue(root, "end_of_turn") || !MeetingStreamProtocolParts.IsTrue(root, "turn_is_formatted"))
+            return MeetingStreamEvent.Nothing;
+        return new(MeetingStreamProtocolParts.SpeakerRuns(MeetingStreamProtocolParts.Items(root, "words").Select(word => (
+            word.GetProperty("start").GetDouble() / 1000, word.GetProperty("end").GetDouble() / 1000,
+            MeetingStreamProtocolParts.Text(word, "text") ?? "", MeetingStreamProtocolParts.Text(word, "speaker")))));
+    }
+}
+
+/// <summary>
+/// ElevenLabs Scribe realtime: base64 audio in JSON, lines committed at each pause (its own voice detection), word times when
+/// asked for. Speaker labels come in a later, separate message, so Clicky's own voice check names the speakers instead.
+/// </summary>
+internal sealed class ElevenLabsStreamProtocol : MeetingStreamProtocol
+{
+    private static readonly HashSet<string> ErrorTypes =
+    [
+        "error", "auth_error", "quota_exceeded", "commit_throttled", "unaccepted_terms", "rate_limited", "queue_overflow",
+        "resource_exhausted", "session_time_limit_exceeded", "input_error", "invalid_request", "chunk_size_exceeded",
+        "insufficient_audio_activity", "transcriber_error"
+    ];
+
+    public override Uri BuildUri(MeetingServiceSettings service, string language, bool speakerLabels) =>
+        MeetingStreamProtocolParts.StreamUri(service.BaseUrl, "v1/speech-to-text/realtime", "meeting.transcription.elevenLabs.baseUrl",
+        [
+            ("model_id", service.Model), ("audio_format", "pcm_16000"), ("language_code", language), ("commit_strategy", "vad"),
+            ("include_timestamps", "true")
+        ]);
+
+    public override IReadOnlyList<KeyValuePair<string, string>> Headers(string apiKey) => [new("xi-api-key", apiKey)];
+
+    public override MeetingSocketMessage AudioMessage(byte[] pcm16) => MeetingSocketMessage.FromText(AudioChunk(Convert.ToBase64String(pcm16), commit: false));
+
+    /// <summary>ElevenLabs closes after 15 s without a message and has no keep-alive message, so quiet stretches send silence.</summary>
+    public override MeetingSocketMessage? KeepAliveMessage => null;
+
+    public override MeetingSocketMessage FinishMessage { get; } = MeetingSocketMessage.FromText(AudioChunk("", commit: true));
+
+    private static string AudioChunk(string base64Audio, bool commit) => JsonSerializer.Serialize(new Dictionary<string, object>
+    {
+        ["message_type"] = "input_audio_chunk", ["audio_base_64"] = base64Audio, ["commit"] = commit, ["sample_rate"] = 16000
+    });
+
+    public override MeetingStreamEvent Parse(string message)
+    {
+        using JsonDocument? document = MeetingStreamProtocolParts.TryParse(message);
+        if (document is null) return MeetingStreamEvent.Nothing;
+        JsonElement root = document.RootElement;
+        string? type = MeetingStreamProtocolParts.Text(root, "message_type");
+        if (type is not null && ErrorTypes.Contains(type))
+            return new([], $"{type}: {MeetingStreamProtocolParts.Text(root, "error") ?? "no details"}", KeyRejected: type == "auth_error");
+        if (type != "committed_transcript_with_timestamps") return MeetingStreamEvent.Nothing;
+        JsonElement[] words = [.. MeetingStreamProtocolParts.Items(root, "words").Where(word => MeetingStreamProtocolParts.Text(word, "type") == "word")];
+        string text = (MeetingStreamProtocolParts.Text(root, "text") ?? "").Trim();
+        if (words.Length == 0 || text.Length == 0) return MeetingStreamEvent.Nothing;
+        return new([new MeetingStreamSegment(words[0].GetProperty("start").GetDouble(), words[^1].GetProperty("end").GetDouble(), text)]);
+    }
+}

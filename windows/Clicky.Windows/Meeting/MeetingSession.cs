@@ -50,7 +50,9 @@ internal sealed class MeetingSession
     internal static readonly TimeSpan RecentWindow = TimeSpan.FromMinutes(3);
 
     private readonly MeetingSessionParts parts;
-    private readonly Channel<MeetingAudioPiece> pieces = Channel.CreateUnbounded<MeetingAudioPiece>(new UnboundedChannelOptions { SingleReader = true });
+    /// <summary>Pieces to decode here, or pieces a cloud service already transcribed (Text set): one reader keeps lines in order.</summary>
+    private readonly Channel<(MeetingAudioPiece Piece, string? Text)> pieces =
+        Channel.CreateUnbounded<(MeetingAudioPiece, string?)>(new UnboundedChannelOptions { SingleReader = true });
     private readonly Task decoding;
     private readonly SemaphoreSlim answering = new(1, 1);
     private readonly List<ConversationExchange> liveExchanges = [];
@@ -83,18 +85,24 @@ internal sealed class MeetingSession
     {
         // Clicky's own voice comes back through the PC's sound output: it isn't the call.
         if (piece.Channel == MeetingChannel.Them && parts.IsClickySpeaking()) return;
-        pieces.Writer.TryWrite(piece);
+        pieces.Writer.TryWrite((piece, null));
     }
+
+    /// <summary>
+    /// A line a cloud service transcribed, with that stretch of audio for the speaker check (any thread). It isn't checked
+    /// against Clicky's voice here: the line arrives seconds after its audio, and that audio was already silenced.
+    /// </summary>
+    public void AddTranscribedPiece(MeetingAudioPiece piece, string text) => pieces.Writer.TryWrite((piece, text));
 
     private async Task DecodePiecesAsync()
     {
-        await foreach (MeetingAudioPiece piece in pieces.Reader.ReadAllAsync())
+        await foreach ((MeetingAudioPiece piece, string? transcribedText) in pieces.Reader.ReadAllAsync())
         {
             string text;
             string speaker;
             try
             {
-                text = parts.Transcribe(piece.Samples).Trim();
+                text = (transcribedText ?? parts.Transcribe(piece.Samples)).Trim();
                 if (text.Length == 0) continue;
                 speaker = piece.Channel == MeetingChannel.Me ? "Me" : $"Speaker {parts.SpeakerOf(piece.Samples)}";
             }
