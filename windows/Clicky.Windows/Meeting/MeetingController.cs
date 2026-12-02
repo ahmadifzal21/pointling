@@ -56,7 +56,14 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             SetAutoAnswer: isOn => { if (meeting.Session is { } session) session.AutoAnswer = isOn; },
             Stop: () => _ = StopAsync(meeting),
             CopyText: Companion.CompanionActions.Copy,
-            OpenFile: filePath => Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true })));
+            OpenFile: filePath => Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true }),
+            SetPeopleCount: count => SetPeopleCount(meeting, count, setByUser: true)));
+        // A clearly new voice past the count: someone probably joined, so the count goes up and the panel says so.
+        meeting.Speakers.SpeakerBeyondExpected += speakerCount =>
+        {
+            SetPeopleCount(meeting, speakerCount + 1, setByUser: false);
+            ShowStatus(meeting, $"A new voice joined: now {speakerCount + 1} people on the call. Press − if that's wrong.");
+        };
         meeting.Panel.Show();
         meeting.Timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
             (_, _) => meeting.Panel?.SetElapsed(DateTime.Now - meeting.StartedAt), dispatcher);
@@ -257,6 +264,21 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
 
     private void ShowStatus(MeetingRun meeting, string status) => dispatcher.BeginInvoke(() => meeting.Panel?.SetStatus(status));
 
+    /// <summary>The panel's − / + for the running meeting, for the recording harness.</summary>
+    internal void SetPeopleCount(int count)
+    {
+        if (run is { } meeting) SetPeopleCount(meeting, count, setByUser: true);
+    }
+
+    /// <summary>People on the call, the user included (0: not known). The voice check expects one voice fewer: the user is "Me".</summary>
+    private void SetPeopleCount(MeetingRun meeting, int count, bool setByUser)
+    {
+        if (setByUser) meeting.PeopleCountSetByUser = count > 0;
+        meeting.Speakers.ExpectedSpeakers = count > 1 ? count - 1 : 0;
+        if (!setByUser) dispatcher.BeginInvoke(() => meeting.Panel?.SetPeopleCount(count));
+        Console.WriteLine($"Meeting: {(count > 0 ? $"{count} people" : "people count automatic")} ({(setByUser ? "set in the panel" : "worked out")}).");
+    }
+
     private void ShowSource(MeetingRun meeting, string source) => dispatcher.BeginInvoke(() => meeting.Panel?.SetSource(source));
 
     /// <summary>The per-piece request of an OpenAI- or Gemini-compatible service.</summary>
@@ -330,6 +352,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         public Dictionary<MeetingAudioSource, CloudStream> Streams { get; } = [];
         public Dictionary<MeetingAudioSource, Func<CloudStream>> StreamStarters { get; } = [];
         public string? CloudName { get; set; }
+        public volatile bool PeopleCountSetByUser;
         public volatile string? CloudProblem;
 
         /// <summary>The source's live stream, started on its first audio; null when the meeting isn't streamed or is stopping.</summary>

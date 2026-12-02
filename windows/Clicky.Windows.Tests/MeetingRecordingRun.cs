@@ -15,6 +15,7 @@ namespace Clicky.Windows.Tests;
 /// a timing log of every line into the output folder, for comparing transcripts against a reference or another service.
 /// CLICKY_MEETING_STT=deepgram (or another provider) with CLICKY_MEETING_STT_KEY_FILE=path hears it through that paid service
 /// instead; the key is read from the file and kept in memory only, encrypted, never written to the run folder.
+/// CLICKY_MEETING_PEOPLE=5 sets "People on the call" (you included) as the panel's − / + would; the run folder gets "-5people".
 /// </summary>
 public sealed class MeetingRecordingRun
 {
@@ -25,7 +26,8 @@ public sealed class MeetingRecordingRun
         string outputFolder = Environment.GetEnvironmentVariable("CLICKY_MEETING_OUT") ?? Path.GetDirectoryName(recordingPath)!;
         string provider = Environment.GetEnvironmentVariable("CLICKY_MEETING_STT") ?? MeetingTranscriptionSettings.LocalProvider;
         string runFolder = Path.Combine(outputFolder, $"{Path.GetFileNameWithoutExtension(recordingPath)}-clicky" +
-            (provider == MeetingTranscriptionSettings.LocalProvider ? "" : "-" + provider));
+            (provider == MeetingTranscriptionSettings.LocalProvider ? "" : "-" + provider) +
+            (int.TryParse(Environment.GetEnvironmentVariable("CLICKY_MEETING_PEOPLE"), out int people) ? $"-{people}people" : ""));
         Directory.CreateDirectory(runFolder);
         File.Delete(Path.Combine(runFolder, "playing.flag"));
         string configCopy = Path.Combine(runFolder, "clicky.config.json");
@@ -45,6 +47,7 @@ public sealed class MeetingRecordingRun
             controller.Toggle();
             WaitUntil(() => controller.Panel?.Status.StartsWith("Listening") == true || controller.Panel?.Status.StartsWith("Couldn't") == true, 180);
             Assert.StartsWith("Listening", controller.Panel!.Status);
+            if (people > 0) controller.SetPeopleCount(people);
 
             List<string> log = [];
             TimeSpan playStart = TimeSpan.Zero;
