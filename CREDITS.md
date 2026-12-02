@@ -31,6 +31,7 @@ Kokoro's model card credits this Creative Commons audio in its v1.0 training dat
 | Gemma 3 and Gemma 3n by Google, GGUF by [Unsloth](https://huggingface.co/unsloth) | [unsloth](https://huggingface.co/unsloth) `gemma-3-*-it-GGUF`, `gemma-3n-*-it-GGUF` | [Gemma Terms of Use](https://ai.google.dev/gemma/terms) | correcting dictated phrases (`"polishModel": "gemma-3-4b"` and the like) |
 | Quill 0.8B by [Quobi](https://huggingface.co/Quobi), a fine-tune of Qwen3.5-0.8B | [Quobi/Quill](https://huggingface.co/Quobi/Quill) | Apache-2.0 | correcting dictated phrases (`"polishModel": "quill-0.8b"`) |
 | all-MiniLM-L6-v2 by [sentence-transformers](https://huggingface.co/sentence-transformers), ONNX by [Xenova](https://huggingface.co/Xenova) | [Xenova/all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2) | Apache-2.0 | choosing the fast or the thorough backend |
+| Silero VAD v6 by the [Silero Team](https://github.com/snakers4) | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) (`silero_vad.onnx` at tag v6.3) | MIT | hearing where people stop speaking in meeting mode |
 
 Licensed by NVIDIA Corporation under the NVIDIA Open Model License.
 

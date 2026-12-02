@@ -118,7 +118,7 @@ public sealed class MeetingSpeakerLiveTests(ITestOutputHelper output)
                     var results = meetings.Where(meeting => meeting.Size == size).Select(meeting =>
                     {
                         SpeakerClusterer clusterer = new(threshold);
-                        int[] labels = [.. meeting.Order.Select(clip => clusterer.Assign(telephone ? clip.TelephoneEmbedding : clip.Embedding))];
+                        int[] labels = [.. meeting.Order.Select(clip => clusterer.Assign(telephone ? clip.TelephoneEmbedding : clip.Embedding, SpeakerClusterer.MinimumNewSpeakerSeconds))];
                         string[] spokenBy = [.. meeting.Order.Select(clip => clip.Voice)];
                         return (Live: Accuracy(spokenBy, labels), Speakers: clusterer.SpeakerCount);
                     }).ToList();
@@ -134,7 +134,7 @@ public sealed class MeetingSpeakerLiveTests(ITestOutputHelper output)
         Assert.True(distinctVoices.Length >= 4, $"Only {distinctVoices.Length} of the voices are installed.");
         Clip[] turns = [.. clips.Where(clip => distinctVoices.Contains(clip.Voice)).OrderBy(clip => clip.Sentence).ThenBy(clip => Array.IndexOf(distinctVoices, clip.Voice))];
         SpeakerClusterer meetingOfDistinctVoices = new();
-        int[] assigned = [.. turns.Select(clip => meetingOfDistinctVoices.Assign(clip.Embedding))];
+        int[] assigned = [.. turns.Select(clip => meetingOfDistinctVoices.Assign(clip.Embedding, SpeakerClusterer.MinimumNewSpeakerSeconds))];
         Assert.Equal(distinctVoices.Length, meetingOfDistinctVoices.SpeakerCount);
         Assert.Equal(1.0, Accuracy([.. turns.Select(clip => clip.Voice)], assigned));
     }

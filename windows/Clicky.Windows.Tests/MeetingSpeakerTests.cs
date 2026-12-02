@@ -133,7 +133,7 @@ public sealed class MeetingSpeakerTests : IDisposable
     }
 
     /// <summary>Serves one file's bytes and counts the requests.</summary>
-    private sealed class OneFileServer(byte[] fileBytes) : HttpMessageHandler
+    internal sealed class OneFileServer(byte[] fileBytes) : HttpMessageHandler
     {
         public List<string> RequestedUrls { get; } = [];
 
@@ -181,43 +181,88 @@ public sealed class MeetingSpeakerTests : IDisposable
 
     private static float[] AtAngle(double degrees) => [(float)Math.Cos(degrees * Math.PI / 180), (float)Math.Sin(degrees * Math.PI / 180)];
 
+    private const double Long = 3; // Seconds: enough speech to found a speaker.
+
     [Fact]
     public void Clusterer_JoinsASimilarVoice_StartsANewSpeakerForADifferentOne_AndGivesShortPiecesThePreviousSpeaker()
     {
+        using ConsoleCapture console = new();
         SpeakerClusterer clusterer = new(similarityThreshold: 0.8f);
 
-        Assert.Equal(1, clusterer.Assign(null)); // Too short, and nobody has spoken yet.
-        Assert.Equal(1, clusterer.Assign(AtAngle(0)));
-        Assert.Equal(1, clusterer.Assign(AtAngle(30))); // cos 30° = 0.87.
-        Assert.Equal(2, clusterer.Assign(AtAngle(90)));
-        Assert.Equal(2, clusterer.Assign(null));
-        Assert.Equal(1, clusterer.Assign(AtAngle(10)));
+        Assert.Equal(1, clusterer.Assign(null, 0.3)); // Too short, and nobody has spoken yet.
+        Assert.Equal(1, clusterer.Assign(AtAngle(0), Long));
+        Assert.Equal(1, clusterer.Assign(AtAngle(30), Long)); // cos 30° = 0.87.
+        Assert.Equal(2, clusterer.Assign(AtAngle(90), Long));
+        Assert.Equal(2, clusterer.Assign(null, 0.3));
+        Assert.Equal(1, clusterer.Assign(AtAngle(10), Long));
         Assert.Equal(2, clusterer.SpeakerCount);
-        Assert.Equal(1, clusterer.Assign(null));
+        Assert.Equal(1, clusterer.Assign(null, 0.3));
+
+        // Only the similarity scores are logged, for calibrating the thresholds on real calls.
+        Assert.Contains("Meeting speakers: 3.0 s piece, best 0.87 (Speaker 1): joined, Speaker 1.", console.Text);
+        Assert.Contains("Meeting speakers: 3.0 s piece, best 0.26 (Speaker 1): new, Speaker 2.", console.Text);
+        Assert.Contains("Meeting speakers: 3.0 s piece, best 1.00 (Speaker 1), next 0.17: joined, Speaker 1.", console.Text);
     }
 
     [Fact]
-    public void Clusterer_MovesASpeakersCentroidTowardsItsNewUtterances()
+    public void Clusterer_MovesASpeakersCentroidTowardsItsNewUtterances_WeightedByLength()
     {
         SpeakerClusterer clusterer = new(similarityThreshold: 0.8f);
-        clusterer.Assign(AtAngle(0));
-        clusterer.Assign(AtAngle(36)); // cos 0.81: joins, and the centroid moves to 18°.
-
+        clusterer.Assign(AtAngle(0), Long);
+        clusterer.Assign(AtAngle(36), Long); // cos 0.81: joins, and the centroid moves to 18°.
         // 53.1° is cos 0.60 from the first utterance, a new speaker against it alone, but cos 0.82 from the moved centroid.
-        Assert.Equal(1, clusterer.Assign(AtAngle(53.1)));
+        Assert.Equal(1, clusterer.Assign(AtAngle(53.1), Long));
+
+        SpeakerClusterer weighted = new(similarityThreshold: 0.8f);
+        weighted.Assign(AtAngle(0), 3);
+        weighted.Assign(AtAngle(36), 9); // Three times the speech: the centroid moves to 27°, not 18°.
+        Assert.Equal(1, weighted.Assign(AtAngle(63), Long)); // cos 36° = 0.81 from 27°; from 18° it would be cos 45° = 0.71.
+    }
+
+    [Fact]
+    public void Clusterer_AShortPieceWithAnInBetweenScore_IsLabelledClosest_WithoutFoundingOrMovingASpeaker()
+    {
+        using ConsoleCapture console = new();
+        SpeakerClusterer clusterer = new(similarityThreshold: 0.8f, newSpeakerThreshold: 0.35f);
+        clusterer.Assign(AtAngle(0), Long);
+
+        Assert.Equal(1, clusterer.Assign(AtAngle(50), 1.0)); // cos 0.64, from 1 s: in between, so labelled closest.
+        Assert.Equal(1, clusterer.SpeakerCount);
+        Assert.Contains("Meeting speakers: 1.0 s piece, best 0.64 (Speaker 1): short, labelled closest, Speaker 1.", console.Text);
+        // Had the short piece moved the centroid (towards 12.5°), 40° would join it at cos 0.89; it is still at 0° (cos 0.77).
+        Assert.Equal(2, clusterer.Assign(AtAngle(40), SpeakerClusterer.MinimumNewSpeakerSeconds));
+        Assert.Equal(3, clusterer.Assign(AtAngle(130), 1.0)); // Unlike everyone (cos 0 at best): new, however short.
+        Assert.Equal(3, clusterer.SpeakerCount);
+    }
+
+    [Fact]
+    public void Clusterer_Regroup_MergesSpeakersWhoseCentroidsConverged_AndRenumbersInOrderOfAppearance()
+    {
+        using ConsoleCapture console = new();
+        SpeakerClusterer clusterer = new(similarityThreshold: 0.8f);
+        Assert.Equal([1, 2, 3, 2, 1], new[] { 0.0, 45, 120, 40, 20 }.Select(angle => clusterer.Assign(AtAngle(angle), Long)));
+
+        // Speaker 1 ends at 10°, speaker 2 at 42.5°: cos 0.84, one person whose voice print was still settling.
+        Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 1, [3] = 2 }, clusterer.Regroup());
+        Assert.Contains("Meeting speakers: Speaker 2 merged into Speaker 1 (centroids 0.84 alike).", console.Text);
+
+        Assert.Empty(new SpeakerClusterer().Regroup());
+        SpeakerClusterer alone = new();
+        alone.Assign(AtAngle(0), Long);
+        Assert.Equal(new Dictionary<int, int> { [1] = 1 }, alone.Regroup());
     }
 
     [Fact]
     public void Clusterer_Clear_StartsANewMeeting()
     {
         SpeakerClusterer clusterer = new();
-        clusterer.Assign(AtAngle(0));
-        clusterer.Assign(AtAngle(180));
+        clusterer.Assign(AtAngle(0), Long);
+        clusterer.Assign(AtAngle(180), Long);
         clusterer.Clear();
 
         Assert.Equal(0, clusterer.SpeakerCount);
-        Assert.Equal(1, clusterer.Assign(null));
-        Assert.Equal(1, clusterer.Assign(AtAngle(180)));
+        Assert.Equal(1, clusterer.Assign(null, 0.3));
+        Assert.Equal(1, clusterer.Assign(AtAngle(180), Long));
         Assert.Equal(1, clusterer.SpeakerCount);
     }
 

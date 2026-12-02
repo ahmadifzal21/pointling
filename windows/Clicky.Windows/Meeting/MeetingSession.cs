@@ -27,6 +27,7 @@ internal sealed class MeetingSuggestion(int id, MeetingSuggestionKind kind, Meet
 /// <param name="SearchBackend">The same, with web search, for the search button.</param>
 /// <param name="NotesBackend">The one pass after the call that writes the summary and action items.</param>
 /// <param name="IsClickySpeaking">True while Clicky's own voice plays: the PC's sound output then holds Clicky, not the call.</param>
+/// <param name="RegroupSpeakers">After the call: each speaker number's final one, once speakers who turned out alike are merged.</param>
 internal sealed record MeetingSessionParts(
     Func<float[], string> Transcribe,
     Func<float[], int> SpeakerOf,
@@ -35,7 +36,8 @@ internal sealed record MeetingSessionParts(
     ICompanionChatBackend NotesBackend,
     string DocumentsText,
     IReadOnlyList<string> DocumentNames,
-    Func<bool> IsClickySpeaking);
+    Func<bool> IsClickySpeaking,
+    Func<IReadOnlyDictionary<int, int>>? RegroupSpeakers = null);
 
 /// <summary>
 /// One meeting: audio pieces from the two channels become transcript lines ("Me" for the microphone, "Speaker N" for the
@@ -102,6 +104,11 @@ internal sealed class MeetingSession
                 continue;
             }
             MeetingLine line = new(piece.Start, speaker, text);
+            if (piece.Channel == MeetingChannel.Me && IsEcho(line, Transcript.Snapshot()))
+            {
+                Console.WriteLine($"Meeting: a Me line at {piece.Start:hh\\:mm\\:ss} repeated the call (speaker echo); left out.");
+                continue;
+            }
             Transcript.Add(line);
             LineAdded?.Invoke(line);
             if (piece.Channel == MeetingChannel.Them && AutoAnswer && QuestionDetector.IsQuestion(text)) _ = AnswerAutomaticallyAsync(line);
@@ -199,6 +206,10 @@ internal sealed class MeetingSession
         return suggestion;
     }
 
+    /// <summary>A "Me" line that repeats a line from the other side: the call heard through the speakers.</summary>
+    private static bool IsEcho(MeetingLine mine, IEnumerable<MeetingLine> lines) =>
+        lines.Any(line => line.Speaker != "Me" && MeetingEchoGate.IsEchoOf(mine, line));
+
     internal static bool IsPass(string answer) => answer.Trim().TrimEnd('.').Equals("PASS", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
@@ -209,6 +220,7 @@ internal sealed class MeetingSession
     {
         pieces.Writer.TryComplete();
         await decoding.ConfigureAwait(false);
+        TidyTranscript();
         IReadOnlyList<MeetingLine> lines = Transcript.Snapshot();
         string? notesJson = null;
         if (lines.Count > 0)
@@ -230,6 +242,20 @@ internal sealed class MeetingSession
         string filePath = UniquePath(meetingsFolder, $"{startedAt:yyyy-MM-dd HHmm} meeting");
         await File.WriteAllTextAsync(filePath, markdown, cancellationToken).ConfigureAwait(false);
         return filePath;
+    }
+
+    /// <summary>
+    /// Before the notes: speakers merged at the end get their final numbers, and a "Me" echo decoded before the line it repeats
+    /// (so it couldn't be caught then) is left out.
+    /// </summary>
+    private void TidyTranscript()
+    {
+        IReadOnlyDictionary<int, int> finalSpeaker = parts.RegroupSpeakers?.Invoke() ?? new Dictionary<int, int>();
+        IReadOnlyList<MeetingLine> lines = Transcript.Snapshot();
+        Transcript.ReplaceAll(lines
+            .Where(line => line.Speaker != "Me" || !IsEcho(line, lines))
+            .Select(line => line.Speaker != "Me" && finalSpeaker.TryGetValue(int.Parse(line.Speaker["Speaker ".Length..]), out int speaker)
+                ? line with { Speaker = $"Speaker {speaker}" } : line));
     }
 
     internal static string UniquePath(string folder, string baseName)

@@ -8,8 +8,9 @@ using Clicky.Windows.Voice;
 namespace Clicky.Windows.Meeting;
 
 /// <summary>
-/// Starts and stops meeting notes from the tray: loads the speech and speaker models, reads the meeting documents, opens
-/// the panel, wires the two audio channels through the pause cutter into a <see cref="MeetingSession"/>, and on stop writes
+/// Starts and stops meeting notes from the tray: loads the speech, speaker and voice-detector models, reads the meeting
+/// documents, opens the panel, wires the audio sources through the echo check and the pause cutter into a
+/// <see cref="MeetingSession"/>, and on stop writes
 /// the notes file and unloads everything. Only one meeting runs at a time. All of this is wiring around real devices,
 /// models and processes; the decisions it relies on live in the tested classes it calls.
 /// </summary>
@@ -27,6 +28,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     /// <summary>The running meeting's parts, for the end-to-end smoke test.</summary>
     internal MeetingSession? Session => run?.Session;
     internal MeetingPanelWindow? Panel => run?.Panel;
+    internal TimeSpan MeetingTime => run?.Capture?.MeetingTime ?? TimeSpan.Zero;
 
     /// <summary>Raised on the UI thread when a meeting starts or its notes are saved.</summary>
     public event Action<bool>? RunningChanged;
@@ -77,6 +79,14 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             if (!meeting.Parakeet.IsReady) throw new InvalidOperationException("the speech model (Parakeet) didn't load");
             ShowStatus(meeting, "Loading the speaker model…");
             meeting.Embedder = await SpeakerEmbedder.LoadAsync(status => ShowStatus(meeting, status), CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                meeting.VoiceDetector = await SileroVoiceDetector.LoadAsync(status => ShowStatus(meeting, status), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                Console.WriteLine($"Meeting: the voice detector (Silero VAD) didn't load ({exception.Message}); pauses are found by loudness.");
+            }
             if (meeting.IsStopping) return;
 
             ClaudeCodeCliBackendSettings claude = meeting.Configuration.ClaudeCodeCli;
@@ -96,9 +106,10 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             object decodeLock = new(); // One decode at a time: the two channels share the model.
             MeetingSession session = new(new MeetingSessionParts(
                 Transcribe: samples => { lock (decodeLock) return parakeet.TranscribeAsync(samples, CancellationToken.None).GetAwaiter().GetResult(); },
-                SpeakerOf: samples => meeting.Speakers.Assign(embedder.Embed(samples)),
+                SpeakerOf: samples => meeting.Speakers.Assign(embedder.Embed(samples), samples.Length / (double)SpeechClip.SampleRateHertz),
                 LiveBackend: meeting.Backends[0], SearchBackend: meeting.Backends[1], NotesBackend: meeting.Backends[2],
-                DocumentsText: documents.Text, DocumentNames: documents.UsedFiles, IsClickySpeaking: isClickySpeaking))
+                DocumentsText: documents.Text, DocumentNames: documents.UsedFiles, IsClickySpeaking: isClickySpeaking,
+                RegroupSpeakers: meeting.Speakers.Regroup))
             {
                 AutoAnswer = meeting.Configuration.Meeting.AutoAnswer
             };
@@ -106,19 +117,24 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             session.SuggestionChanged += suggestion => dispatcher.BeginInvoke(() => meeting.Panel?.ShowSuggestion(suggestion));
             meeting.Session = session;
 
-            foreach (MeetingChannel channel in new[] { MeetingChannel.Me, MeetingChannel.Them })
+            foreach (MeetingAudioSource source in MeetingAudioSources.All)
             {
-                MeetingChannelSegmenter segmenter = new(channel);
-                segmenter.PieceReady += session.AddPiece;
-                meeting.Segmenters[channel] = segmenter;
+                MeetingChannelSegmenter segmenter = new(source.Channel(), meeting.VoiceDetector?.CreateStream() ?? new LoudnessSpeechDetector());
+                // Without headphones the mic hears the call too: those pieces are dropped before they're decoded.
+                segmenter.PieceReady += source == MeetingAudioSource.Microphone
+                    ? piece => { if (!meeting.EchoGate.IsEcho(piece)) session.AddPiece(piece); }
+                    : session.AddPiece;
+                meeting.Segmenters[source] = segmenter;
             }
             meeting.Capture = new MeetingAudioCapture();
-            meeting.Capture.SamplesCaptured += (channel, samples, arrivedAt) =>
+            meeting.Capture.SamplesCaptured += (source, samples, arrivedAt) =>
             {
-                // The sound output sends nothing while the call is quiet: that time becomes silence, so both channels keep one clock.
-                MeetingChannelSegmenter segmenter = meeting.Segmenters[channel];
-                segmenter.AppendSilenceUntil(arrivedAt - TimeSpan.FromSeconds(samples.Length / (double)SpeechClip.SampleRateHertz));
+                // The sound output sends nothing while the call is quiet: that time becomes silence, so every source keeps one clock.
+                TimeSpan start = arrivedAt - TimeSpan.FromSeconds(samples.Length / (double)SpeechClip.SampleRateHertz);
+                MeetingChannelSegmenter segmenter = meeting.Segmenters[source];
+                segmenter.AppendSilenceUntil(start);
                 segmenter.Append(samples);
+                if (source != MeetingAudioSource.Microphone) meeting.EchoGate.AddOutput(start, samples);
             };
             await meeting.Capture.StartAsync().ConfigureAwait(false);
             string documentNote = documents.UsedFiles.Count == 0 ? $"no documents in {documentsFolder}" : $"{documents.UsedFiles.Count} document(s) loaded";
@@ -162,6 +178,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             meeting.Speakers.Clear(); // The voices' fingerprints never outlive the meeting.
             foreach (ICompanionChatBackend backend in meeting.Backends) backend.Shutdown();
             meeting.Embedder?.Dispose();
+            meeting.VoiceDetector?.Dispose();
             meeting.Parakeet?.Dispose();
             run = null;
             await dispatcher.InvokeAsync(() => RunningChanged?.Invoke(false));
@@ -179,10 +196,12 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         public DispatcherTimer? Timer { get; set; }
         public ParakeetTranscriber? Parakeet { get; set; }
         public SpeakerEmbedder? Embedder { get; set; }
+        public SileroVoiceDetector? VoiceDetector { get; set; }
         public SpeakerClusterer Speakers { get; } = new();
+        public MeetingEchoGate EchoGate { get; } = new();
         public ICompanionChatBackend[] Backends { get; set; } = [];
         public MeetingSession? Session { get; set; }
-        public Dictionary<MeetingChannel, MeetingChannelSegmenter> Segmenters { get; } = [];
+        public Dictionary<MeetingAudioSource, MeetingChannelSegmenter> Segmenters { get; } = [];
         public MeetingAudioCapture? Capture { get; set; }
         public volatile bool IsStopping;
     }

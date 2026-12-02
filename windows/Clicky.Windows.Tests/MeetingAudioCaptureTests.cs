@@ -13,33 +13,58 @@ public sealed class MeetingAudioCaptureTests
     {
         using ConsoleCapture console = new();
         FakeDevices devices = new();
-        ConcurrentQueue<(MeetingChannel Channel, float[] Samples, TimeSpan At)> captured = new();
+        ConcurrentQueue<(MeetingAudioSource Source, float[] Samples, TimeSpan At)> captured = new();
         using (MeetingAudioCapture capture = devices.CreateCapture())
         {
-            capture.SamplesCaptured += (channel, samples, at) => captured.Enqueue((channel, samples, at));
+            capture.SamplesCaptured += (source, samples, at) => captured.Enqueue((source, samples, at));
             await capture.StartAsync();
             await capture.StartAsync(); // A second start changes nothing.
             Assert.Equal(2, devices.Opened.Count);
 
-            devices.Current(MeetingChannel.Them).Raise(MeetingAudioConverterTests.FloatBytes([.. Enumerable.Repeat(0.25f, 960)])); // 10 ms of 48 kHz stereo.
-            devices.Current(MeetingChannel.Me).Raise(new byte[3]); // Less than a frame: nothing to raise.
-            devices.Current(MeetingChannel.Me).Raise(MeetingAudioConverterTests.FloatBytes(0.5f));
+            devices.Current(MeetingAudioSource.Output).Raise(MeetingAudioConverterTests.FloatBytes([.. Enumerable.Repeat(0.25f, 960)])); // 10 ms of 48 kHz stereo.
+            devices.Current(MeetingAudioSource.Microphone).Raise(new byte[3]); // Less than a frame: nothing to raise.
+            devices.Current(MeetingAudioSource.Microphone).Raise(MeetingAudioConverterTests.FloatBytes(0.5f));
 
             Assert.True(capture.MeetingTime > TimeSpan.Zero);
             Assert.Collection(captured,
                 them =>
                 {
-                    Assert.Equal(MeetingChannel.Them, them.Channel);
+                    Assert.Equal(MeetingAudioSource.Output, them.Source);
                     Assert.Equal(160, them.Samples.Length);
                     Assert.True(them.At <= capture.MeetingTime);
                 },
-                me => Assert.Equal((MeetingChannel.Me, 0.5f), (me.Channel, Assert.Single(me.Samples))));
+                me => Assert.Equal((MeetingAudioSource.Microphone, 0.5f), (me.Source, Assert.Single(me.Samples))));
             Assert.Contains("Meeting capture: Me started, 16000 Hz 1 ch 32-bit IeeeFloat.", console.Text);
             Assert.Contains("Meeting capture: Them started, 48000 Hz 2 ch 32-bit IeeeFloat.", console.Text);
+            Assert.Contains("Meeting capture: Them (call device) not needed, it is the same device.", console.Text);
         }
 
         Assert.All(devices.Opened, device => Assert.True(device.IsDisposed && device.StopCount == 1));
         Assert.True(devices.WatchDisposed);
+    }
+
+    [Fact]
+    public async Task ACallDeviceOtherThanTheDefaultOutput_IsLoopedBackToo_AndReopensWithTheOutputs()
+    {
+        using ConsoleCapture console = new();
+        FakeDevices devices = new() { CallDeviceDiffers = true };
+        ConcurrentQueue<MeetingAudioSource> sources = new();
+        using MeetingAudioCapture capture = devices.CreateCapture();
+        capture.SamplesCaptured += (source, _, _) => sources.Enqueue(source);
+        await capture.StartAsync();
+        Assert.Equal(3, devices.Opened.Count);
+        Assert.Contains("Meeting capture: Them (call device) started, 44100 Hz 2 ch 32-bit IeeeFloat.", console.Text);
+
+        devices.Current(MeetingAudioSource.CallOutput).Raise(MeetingAudioConverterTests.FloatBytes([.. Enumerable.Repeat(0.1f, 882)]));
+        Assert.Equal([MeetingAudioSource.CallOutput], sources);
+        Assert.Equal(MeetingChannel.Them, MeetingAudioSource.CallOutput.Channel());
+
+        FakeCapture oldCallOutput = devices.Current(MeetingAudioSource.CallOutput);
+        devices.CallDeviceDiffers = false; // The user made the headset the default for everything.
+        devices.ChangeDefault(MeetingChannel.Them);
+        await WaitUntilAsync(() => devices.Opened.Count == 4 && oldCallOutput.IsDisposed);
+        Assert.Contains("Meeting capture: Them (call device) not needed, it is the same device.", console.Text);
+        Assert.False(devices.Current(MeetingAudioSource.Microphone).IsDisposed); // Only the changed direction reopens.
     }
 
     [Fact]
@@ -48,7 +73,7 @@ public sealed class MeetingAudioCaptureTests
         FakeDevices devices = new();
         using MeetingAudioCapture capture = devices.CreateCapture();
         await capture.StartAsync();
-        FakeCapture oldSpeaker = devices.Current(MeetingChannel.Them);
+        FakeCapture oldSpeaker = devices.Current(MeetingAudioSource.Output);
 
         devices.ChangeDefault(MeetingChannel.Them); // Windows calls once per role.
         devices.ChangeDefault(MeetingChannel.Them);
@@ -58,8 +83,8 @@ public sealed class MeetingAudioCaptureTests
 
         Assert.Equal(3, devices.Opened.Count);
         Assert.True(oldSpeaker.IsDisposed);
-        Assert.NotSame(oldSpeaker, devices.Current(MeetingChannel.Them));
-        Assert.False(devices.Current(MeetingChannel.Me).IsDisposed);
+        Assert.NotSame(oldSpeaker, devices.Current(MeetingAudioSource.Output));
+        Assert.False(devices.Current(MeetingAudioSource.Microphone).IsDisposed);
         oldSpeaker.Raise(MeetingAudioConverterTests.FloatBytes([.. Enumerable.Repeat(0.1f, 960)])); // With no SamplesCaptured handler, a late buffer is dropped quietly.
     }
 
@@ -71,11 +96,11 @@ public sealed class MeetingAudioCaptureTests
         using MeetingAudioCapture capture = devices.CreateCapture();
         await capture.StartAsync();
 
-        devices.Current(MeetingChannel.Me).Stop(null);
+        devices.Current(MeetingAudioSource.Microphone).Stop(null);
         await Task.Delay(RestartDelay * 5);
         Assert.Equal(2, devices.Opened.Count);
 
-        FakeCapture failedMicrophone = devices.Current(MeetingChannel.Me);
+        FakeCapture failedMicrophone = devices.Current(MeetingAudioSource.Microphone);
         failedMicrophone.Stop(new InvalidOperationException("device unplugged"));
         await WaitUntilAsync(() => devices.Opened.Count == 3);
         Assert.True(failedMicrophone.IsDisposed);
@@ -83,7 +108,7 @@ public sealed class MeetingAudioCaptureTests
         Assert.Contains("Meeting capture: Me reopened after an error", console.Text);
 
         // A device change already replaced this capture by the time its error reopen comes due.
-        FakeCapture replacedSpeaker = devices.Current(MeetingChannel.Them);
+        FakeCapture replacedSpeaker = devices.Current(MeetingAudioSource.Output);
         devices.ChangeDefault(MeetingChannel.Them);
         await WaitUntilAsync(() => devices.Opened.Count == 4);
         replacedSpeaker.Stop(new InvalidOperationException("late error"));
@@ -95,7 +120,7 @@ public sealed class MeetingAudioCaptureTests
     public async Task AChannelThatCantOpen_IsLogged_AndOpensOnTheNextDefaultDeviceChange()
     {
         using ConsoleCapture console = new();
-        FakeDevices devices = new() { FailNextOpen = { [MeetingChannel.Me] = new InvalidOperationException("no microphone") } };
+        FakeDevices devices = new() { FailNextOpen = { [MeetingAudioSource.Microphone] = new InvalidOperationException("no microphone") } };
         using MeetingAudioCapture capture = devices.CreateCapture();
         await capture.StartAsync();
         Assert.Single(devices.Opened);
@@ -110,13 +135,13 @@ public sealed class MeetingAudioCaptureTests
     public async Task ADeviceInAFormatItCantRead_IsClosed_AndOneThatFailsToStopIsLogged()
     {
         using ConsoleCapture console = new();
-        FakeDevices devices = new() { FormatOf = { [MeetingChannel.Them] = new WaveFormat(48000, 8, 2) } };
+        FakeDevices devices = new() { FormatOf = { [MeetingAudioSource.Output] = new WaveFormat(48000, 8, 2) } };
         MeetingAudioCapture capture = devices.CreateCapture();
         await capture.StartAsync();
-        Assert.True(devices.Opened.Single(device => device.Channel == MeetingChannel.Them).IsDisposed);
+        Assert.True(devices.Opened.Single(device => device.Source == MeetingAudioSource.Output).IsDisposed);
         Assert.Contains("Meeting capture: Them couldn't open (Meeting capture can't read", console.Text);
 
-        devices.Current(MeetingChannel.Me).FailStop = true;
+        devices.Current(MeetingAudioSource.Microphone).FailStop = true;
         capture.Dispose();
         capture.Dispose();
         Assert.Contains("Meeting capture: Me didn't close cleanly (stop failed).", console.Text);
@@ -155,28 +180,32 @@ public sealed class MeetingAudioCaptureTests
     private sealed class FakeDevices
     {
         public List<FakeCapture> Opened { get; } = [];
-        public Dictionary<MeetingChannel, Exception> FailNextOpen { get; } = [];
-        public Dictionary<MeetingChannel, WaveFormat> FormatOf { get; } = new()
+        public Dictionary<MeetingAudioSource, Exception> FailNextOpen { get; } = [];
+        public Dictionary<MeetingAudioSource, WaveFormat> FormatOf { get; } = new()
         {
-            [MeetingChannel.Me] = WaveFormat.CreateIeeeFloatWaveFormat(16000, 1),
-            [MeetingChannel.Them] = WaveFormat.CreateIeeeFloatWaveFormat(48000, 2),
+            [MeetingAudioSource.Microphone] = WaveFormat.CreateIeeeFloatWaveFormat(16000, 1),
+            [MeetingAudioSource.Output] = WaveFormat.CreateIeeeFloatWaveFormat(48000, 2),
+            [MeetingAudioSource.CallOutput] = WaveFormat.CreateIeeeFloatWaveFormat(44100, 2),
         };
+        /// <summary>Whether the default communications output is another device than the default output.</summary>
+        public bool CallDeviceDiffers { get; set; }
         public bool WatchDisposed { get; private set; }
         private Action<MeetingChannel>? defaultDeviceChanged;
 
         public MeetingAudioCapture CreateCapture() => new(Open, Watch, RestartDelay);
 
-        public FakeCapture Current(MeetingChannel channel)
+        public FakeCapture Current(MeetingAudioSource source)
         {
-            lock (Opened) return Opened.Last(device => device.Channel == channel);
+            lock (Opened) return Opened.Last(device => device.Source == source);
         }
 
         public void ChangeDefault(MeetingChannel channel) => defaultDeviceChanged!(channel);
 
-        private IWaveIn Open(MeetingChannel channel)
+        private IWaveIn? Open(MeetingAudioSource source)
         {
-            if (FailNextOpen.Remove(channel, out Exception? failure)) throw failure;
-            FakeCapture device = new(channel, FormatOf[channel]);
+            if (FailNextOpen.Remove(source, out Exception? failure)) throw failure;
+            if (source == MeetingAudioSource.CallOutput && !CallDeviceDiffers) return null;
+            FakeCapture device = new(source, FormatOf[source]);
             lock (Opened) Opened.Add(device);
             return device;
         }
@@ -193,9 +222,9 @@ public sealed class MeetingAudioCaptureTests
         public void Dispose() => dispose();
     }
 
-    private sealed class FakeCapture(MeetingChannel channel, WaveFormat waveFormat) : IWaveIn
+    private sealed class FakeCapture(MeetingAudioSource source, WaveFormat waveFormat) : IWaveIn
     {
-        public MeetingChannel Channel { get; } = channel;
+        public MeetingAudioSource Source { get; } = source;
         public WaveFormat WaveFormat { get; set; } = waveFormat;
         public bool IsDisposed { get; private set; }
         public int StopCount { get; private set; }

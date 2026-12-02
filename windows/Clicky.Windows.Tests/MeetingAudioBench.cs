@@ -71,7 +71,7 @@ public sealed class MeetingAudioBench(ITestOutputHelper output)
     public async Task CaptureBothChannelsForFiveSeconds()
     {
         if (Environment.GetEnvironmentVariable("CLICKY_MEETING_CAPTURE") != "1") return;
-        ConcurrentDictionary<MeetingChannel, ChannelTally> tallies = new();
+        ConcurrentDictionary<MeetingAudioSource, ChannelTally> tallies = new();
         using ConsoleCapture console = new();
         using (MeetingAudioCapture capture = new())
         {
@@ -82,14 +82,14 @@ public sealed class MeetingAudioBench(ITestOutputHelper output)
             };
             await capture.StartAsync();
             await Task.Delay(2500);
-            Dictionary<MeetingChannel, long> beforeSilence = tallies.ToDictionary(pair => pair.Key, pair => pair.Value.Samples);
+            Dictionary<MeetingAudioSource, long> beforeSilence = tallies.ToDictionary(pair => pair.Key, pair => pair.Value.Samples);
             using (WaveOutEvent silentPlayer = new())
             {
                 silentPlayer.Init(new SilenceProvider(new WaveFormat(48000, 16, 2)));
                 silentPlayer.Play();
                 await Task.Delay(2500);
             }
-            foreach (MeetingChannel channel in Enum.GetValues<MeetingChannel>())
+            foreach (MeetingAudioSource channel in MeetingAudioSources.All)
             {
                 if (!tallies.TryGetValue(channel, out ChannelTally? tally))
                 {
@@ -102,8 +102,8 @@ public sealed class MeetingAudioBench(ITestOutputHelper output)
             }
         }
         output.WriteLine(console.Text);
-        Assert.True(tallies.ContainsKey(MeetingChannel.Me), "No microphone samples.");
-        Assert.True(tallies.ContainsKey(MeetingChannel.Them), "No loopback samples, even with silence playing.");
+        Assert.True(tallies.ContainsKey(MeetingAudioSource.Microphone), "No microphone samples.");
+        Assert.True(tallies.ContainsKey(MeetingAudioSource.Output), "No loopback samples, even with silence playing.");
     }
 
     private sealed class ChannelTally

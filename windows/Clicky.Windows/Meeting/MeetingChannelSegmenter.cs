@@ -4,17 +4,23 @@ using Clicky.Windows.Voice;
 namespace Clicky.Windows.Meeting;
 
 /// <summary>
-/// Cuts one meeting channel's 16 kHz mono audio into utterance pieces at pauses, with the dictation notepad's rules
-/// (<see cref="ParakeetLiveTranscription.FindCut"/> on 30 ms loudness frames, quiet from
-/// <see cref="ParakeetLiveTranscription.QuietLoudness"/>). Unlike a dictation, a meeting runs for hours, so only the piece in
-/// progress is held: audio and loudness frames before each cut are let go (at most a 20 s piece, about 1.3 MB), while a sample
-/// count keeps every piece's Start and End measured from the meeting start. Append and AppendSilenceUntil may be called from
-/// any thread; <see cref="PieceReady"/> is raised under the segmenter's lock, in order, so its handler should only queue the piece.
+/// Cuts one meeting channel's 16 kHz mono audio into utterance pieces where a speech detector (Silero VAD, or loudness as a
+/// fallback) stops hearing a voice, on 32 ms frames, so a short "yes" is its own piece about 0.4 s after it ends. A meeting runs
+/// for hours, so only the piece in progress is held: frames before each cut are let go (at most a 10 s piece, about 640 KB),
+/// while a sample count keeps every piece's Start and End measured from the meeting start. Append and AppendSilenceUntil may be
+/// called from any thread; <see cref="PieceReady"/> is raised under the segmenter's lock, in order, so its handler should only
+/// queue the piece.
 /// </summary>
-internal sealed class MeetingChannelSegmenter(MeetingChannel channel)
+internal sealed class MeetingChannelSegmenter(MeetingChannel channel, IMeetingSpeechDetector detector)
 {
-    private const int FrameSamples = ParakeetLiveTranscription.FrameSamples;
-    private const int EdgeFrames = ParakeetLiveTranscription.PauseFrames / 2; // 0.3 s kept before the first and after the last sound.
+    private const int FrameSamples = IMeetingSpeechDetector.ChunkSamples; // 32 ms.
+    private const float SpeechStartProbability = 0.5f; // Silero's own default threshold.
+    private const float SpeechContinueProbability = 0.35f; // 0.15 under the start, as Silero's get_speech_timestamps: a soft syllable doesn't end the speech.
+    private const int EndPauseFrames = 13; // 416 ms without speech ends a piece: a reply shows quickly, a breath mid-sentence doesn't cut it.
+    private const int PaddingFrames = 5; // 160 ms kept before the first and after the last speech frame, so word edges aren't clipped.
+    private const int MinimumSpeechFrames = 8; // 256 ms: a shorter blip (a click, a cough) is dropped rather than transcribed.
+    internal const int MaxPieceFrames = 312; // 10 s: keeps each decode short and the transcript live during a long turn.
+    private const int CutSearchFrames = 62; // 2 s: a long piece is cut at its least speech-like frame in this window, not mid-word.
     private const long TicksPerSample = TimeSpan.TicksPerSecond / SpeechClip.SampleRateHertz; // 625, exact.
 
     /// <summary>A shorter gap between a channel's audio and the clock is capture jitter, not missing audio, and is not filled.</summary>
@@ -24,9 +30,9 @@ internal sealed class MeetingChannelSegmenter(MeetingChannel channel)
 
     private readonly object audioLock = new();
     private readonly List<float> audio = []; // The piece in progress, from pieceStartSample.
-    private readonly List<float> frameLoudness = []; // One per whole 30 ms frame of audio.
+    private readonly List<(float Probability, bool IsSpeech)> frames = []; // One per whole frame of audio.
     private long pieceStartSample; // Samples of this channel before audio[0], since the meeting start.
-    private float noiseFloor = float.MaxValue;
+    private bool isSpeaking; // The hysteresis state, carried across pieces.
 
     public event Action<MeetingAudioPiece>? PieceReady;
 
@@ -36,7 +42,7 @@ internal sealed class MeetingChannelSegmenter(MeetingChannel channel)
         get { lock (audioLock) return TimeAt(pieceStartSample + audio.Count); }
     }
 
-    /// <summary>Samples held for the piece in progress (bounded by the 20 s piece limit).</summary>
+    /// <summary>Samples held for the piece in progress (bounded by the 10 s piece limit).</summary>
     internal int HeldSampleCount
     {
         get { lock (audioLock) return audio.Count; }
@@ -61,7 +67,7 @@ internal sealed class MeetingChannelSegmenter(MeetingChannel channel)
             if (missingSamples * TicksPerSample < MinimumSilenceGap.Ticks) return;
             while (missingSamples > 0)
             {
-                // A frame at a time, so a long gap never allocates its length and pauses are cut as they would be live.
+                // A frame at a time, so a long gap never allocates its length and the detector hears it as it would live.
                 int count = (int)Math.Min(missingSamples, FrameSamples);
                 AppendLocked(SilentFrame.AsSpan(0, count));
                 missingSamples -= count;
@@ -69,10 +75,10 @@ internal sealed class MeetingChannelSegmenter(MeetingChannel channel)
         }
     }
 
-    /// <summary>At the meeting end: emits what is left as a last piece, if it holds any sound.</summary>
+    /// <summary>At the meeting end: emits what is left as a last piece, if it holds enough speech.</summary>
     public void Flush()
     {
-        lock (audioLock) EmitPiece(frameLoudness.Count, audio.Count, ParakeetLiveTranscription.QuietLoudness(noiseFloor));
+        lock (audioLock) EmitPiece(frames.Count, audio.Count);
     }
 
     private void AppendLocked(ReadOnlySpan<float> samples)
@@ -80,41 +86,50 @@ internal sealed class MeetingChannelSegmenter(MeetingChannel channel)
         foreach (float sample in samples)
         {
             audio.Add(sample);
-            if (audio.Count < (frameLoudness.Count + 1) * FrameSamples) continue;
-            double sumOfSquares = 0;
-            foreach (float frameSample in CollectionsMarshal.AsSpan(audio)[^FrameSamples..]) sumOfSquares += frameSample * frameSample;
-            float loudness = (float)Math.Sqrt(sumOfSquares / FrameSamples);
-            frameLoudness.Add(loudness);
-            noiseFloor = Math.Min(noiseFloor, loudness);
-            CutAtPause();
+            if (audio.Count < (frames.Count + 1) * FrameSamples) continue;
+            float probability = detector.SpeechProbability(CollectionsMarshal.AsSpan(audio)[^FrameSamples..]);
+            isSpeaking = probability >= (isSpeaking ? SpeechContinueProbability : SpeechStartProbability);
+            frames.Add((probability, isSpeaking));
+            CutAfterFrame();
         }
     }
 
-    /// <summary>Checked after every frame, so a cut lands where the dictation's (checked per 50 ms buffer) would.</summary>
-    private void CutAtPause()
+    private void CutAfterFrame()
     {
-        float quietLoudness = ParakeetLiveTranscription.QuietLoudness(noiseFloor);
-        if (ParakeetLiveTranscription.FindCut(frameLoudness, 0, quietLoudness) is { } cutFrame)
+        int lastSpeechFrame = frames.FindLastIndex(frame => frame.IsSpeech);
+        if (lastSpeechFrame < 0)
         {
-            EmitPiece(cutFrame, cutFrame * FrameSamples, quietLoudness);
+            // Audio before anyone speaks is let go as it comes, so a piece's Start is when the speaking began.
+            if (frames.Count > PaddingFrames) DropFront(frames.Count - PaddingFrames, (frames.Count - PaddingFrames) * FrameSamples);
         }
-        else if (frameLoudness.Count > EdgeFrames && frameLoudness.TrueForAll(loudness => loudness < quietLoudness))
+        else if (frames.Count - 1 - lastSpeechFrame >= EndPauseFrames)
         {
-            // Quiet before anyone speaks is let go as it comes, so a piece's Start is when the speaking began and a long
-            // silence is never held or decoded.
-            DropFront(1, FrameSamples);
+            // The last PaddingFrames of the pause stay as the lead-in of the next piece (EndPauseFrames >= 2 × PaddingFrames).
+            EmitPiece(frames.Count - PaddingFrames, (frames.Count - PaddingFrames) * FrameSamples);
+        }
+        else if (frames.Count >= MaxPieceFrames)
+        {
+            int quietestFrame = frames.Count - 1;
+            for (int frame = frames.Count - CutSearchFrames; frame < frames.Count; frame++)
+                if (frames[frame].Probability < frames[quietestFrame].Probability) quietestFrame = frame;
+            EmitPiece(quietestFrame, quietestFrame * FrameSamples);
+            CutAfterFrame(); // A remainder without speech is trimmed to the padding.
         }
     }
 
-    /// <summary>Emits the first <paramref name="sampleCount"/> held samples as a piece, if they hold a sound, then lets them go.</summary>
-    private void EmitPiece(int frameCount, int sampleCount, float quietLoudness)
+    /// <summary>Emits the first <paramref name="sampleCount"/> held samples as a piece, if they hold enough speech, then lets them go.</summary>
+    private void EmitPiece(int frameCount, int sampleCount)
     {
-        int lastLoudFrame = frameCount - 1;
-        while (lastLoudFrame >= 0 && frameLoudness[lastLoudFrame] < quietLoudness) lastLoudFrame--;
-        if (lastLoudFrame >= 0)
+        int speechFrames = 0, lastSpeechFrame = -1;
+        for (int frame = 0; frame < frameCount; frame++)
         {
-            // A word too short for FindCut's pause rule is only cut at the 20 s limit; the quiet after it is left out.
-            int pieceSampleCount = Math.Min(sampleCount, (lastLoudFrame + 1 + EdgeFrames) * FrameSamples);
+            if (!frames[frame].IsSpeech) continue;
+            speechFrames++;
+            lastSpeechFrame = frame;
+        }
+        if (speechFrames >= MinimumSpeechFrames)
+        {
+            int pieceSampleCount = Math.Min(sampleCount, (lastSpeechFrame + 1 + PaddingFrames) * FrameSamples);
             PieceReady?.Invoke(new MeetingAudioPiece(channel, TimeAt(pieceStartSample), TimeAt(pieceStartSample + pieceSampleCount),
                 audio.GetRange(0, pieceSampleCount).ToArray()));
         }
@@ -124,7 +139,7 @@ internal sealed class MeetingChannelSegmenter(MeetingChannel channel)
     private void DropFront(int frameCount, int sampleCount)
     {
         audio.RemoveRange(0, sampleCount);
-        frameLoudness.RemoveRange(0, frameCount);
+        frames.RemoveRange(0, frameCount);
         pieceStartSample += sampleCount;
     }
 

@@ -25,6 +25,16 @@ public sealed class MeetingTranscript
         lock (gate) lines.Add(line);
     }
 
+    /// <summary>Swaps every line for <paramref name="newLines"/>: the tidy-up after the call.</summary>
+    internal void ReplaceAll(IEnumerable<MeetingLine> newLines)
+    {
+        lock (gate)
+        {
+            lines.Clear();
+            lines.AddRange(newLines);
+        }
+    }
+
     public IReadOnlyList<MeetingLine> Snapshot()
     {
         lock (gate) return lines.ToArray();

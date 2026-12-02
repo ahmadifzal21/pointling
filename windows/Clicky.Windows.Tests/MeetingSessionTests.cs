@@ -58,7 +58,7 @@ public sealed class MeetingSessionTests : IDisposable
         public MeetingSession Session { get; }
 
         public Rig(string documents = "", Func<CompanionChatRequest, string>? liveReply = null, Func<CompanionChatRequest, string>? notesReply = null,
-            bool isWatched = true)
+            bool isWatched = true, Func<IReadOnlyDictionary<int, int>>? regroupSpeakers = null)
         {
             Live = new ScriptedBackend(liveReply ?? (_ => "Yes, by Friday.\n- The draft is ready"));
             Notes = new ScriptedBackend(notesReply ?? (_ => NotesJson));
@@ -67,7 +67,7 @@ public sealed class MeetingSessionTests : IDisposable
                 SpeakerOf: samples => Speakers.GetValueOrDefault(samples[0], 1),
                 LiveBackend: Live, SearchBackend: Search, NotesBackend: Notes,
                 DocumentsText: documents, DocumentNames: documents.Length > 0 ? ["brief.pdf"] : [],
-                IsClickySpeaking: () => IsClickySpeaking));
+                IsClickySpeaking: () => IsClickySpeaking, RegroupSpeakers: regroupSpeakers));
             if (!isWatched) return;
             Session.SuggestionChanged += suggestion =>
             {
@@ -297,6 +297,28 @@ public sealed class MeetingSessionTests : IDisposable
         Assert.Null(request.HistoryVersion); // One pass, no session.
         Assert.Contains("brief.pdf", request.UserPrompt);
         Assert.Equal(2, rig.LineCount);
+    }
+
+    [Fact]
+    public async Task AMeLineRepeatingTheCall_IsLeftOut_WhenDecodedAfterIt_OrAtFinishWhenDecodedBefore()
+    {
+        using ConsoleCapture console = new();
+        Rig rig = new(regroupSpeakers: () => new Dictionary<int, int> { [1] = 1, [2] = 1, [3] = 2 });
+        rig.Say(MeetingChannel.Them, "Can you confirm the launch date for the dashboard?", speaker: 1, atSeconds: 10);
+        rig.Say(MeetingChannel.Me, "confirm the launch date for the dashboard", atSeconds: 10.4); // The speakers, heard by the mic.
+        rig.Say(MeetingChannel.Me, "Yes, Friday.", atSeconds: 13); // My answer stays.
+        rig.Say(MeetingChannel.Me, "That works for us", atSeconds: 20.3); // Decoded before the line it echoes...
+        rig.Say(MeetingChannel.Them, "That works for us.", speaker: 2, atSeconds: 20);
+        rig.Say(MeetingChannel.Them, "Bye", speaker: 3, atSeconds: 30);
+        await WaitForAsync(() => rig.LineCount == 5);
+        Assert.Contains("Meeting: a Me line at 00:00:10 repeated the call (speaker echo); left out.", console.Text);
+
+        string notesPath = await rig.Session.FinishAsync(folder, new DateTime(2026, 12, 3, 9, 30, 0), TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        // ...so it goes at the end, and speakers 1 and 2 (merged) become one person.
+        Assert.Equal(["Speaker 1: Can you confirm the launch date for the dashboard?", "Me: Yes, Friday.", "Speaker 1: That works for us.", "Speaker 2: Bye"],
+            rig.Session.Transcript.Snapshot().OrderBy(line => line.Start).Select(line => $"{line.Speaker}: {line.Text}"));
+        Assert.DoesNotContain("**[00:20] Me:**", File.ReadAllText(notesPath));
     }
 
     [Fact]

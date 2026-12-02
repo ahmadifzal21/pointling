@@ -8,6 +8,32 @@ internal enum MeetingChannel
 }
 
 /// <summary>
+/// Where meeting audio is captured. "Them" can come from two devices: Teams (and other call apps) play the call on the
+/// default communications device, which may not be the default output that everything else plays on.
+/// </summary>
+internal enum MeetingAudioSource
+{
+    Microphone,
+    Output,
+    CallOutput
+}
+
+internal static class MeetingAudioSources
+{
+    public static readonly MeetingAudioSource[] All = Enum.GetValues<MeetingAudioSource>();
+
+    public static MeetingChannel Channel(this MeetingAudioSource source) => source == MeetingAudioSource.Microphone ? MeetingChannel.Me : MeetingChannel.Them;
+
+    /// <summary>The source's name in the log.</summary>
+    public static string Describe(this MeetingAudioSource source) => source switch
+    {
+        MeetingAudioSource.Microphone => "Me",
+        MeetingAudioSource.Output => "Them",
+        _ => "Them (call device)"
+    };
+}
+
+/// <summary>
 /// One utterance cut from a channel at a pause: 16 kHz mono samples, with its start and end measured from the meeting start.
 /// Only ever held in memory; meeting audio is never written to disk.
 /// <para>
