@@ -95,7 +95,8 @@ public sealed class MeetingStreamProtocolTests
         MeetingServiceSettings service = MeetingServiceSettings.ElevenLabsDefaults();
 
         Assert.Equal("wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v2_realtime&audio_format=pcm_16000&language_code=en" +
-            "&commit_strategy=vad&include_timestamps=true", protocol.BuildUri(service, "en", speakerLabels: true).AbsoluteUri);
+            "&commit_strategy=vad&include_timestamps=true&diarize=true", new ElevenLabsStreamProtocol().BuildUri(service, "en", speakerLabels: true).AbsoluteUri);
+        Assert.DoesNotContain("diarize", protocol.BuildUri(service, "en", speakerLabels: false).Query); // The mic: one speaker, lines at once.
         Assert.Equal([new KeyValuePair<string, string>("xi-api-key", "el-key")], protocol.Headers("el-key"));
         JsonElement audio = JsonDocument.Parse(protocol.AudioMessage(Encoding.ASCII.GetBytes("hi")).Text!).RootElement;
         Assert.Equal("input_audio_chunk", audio.GetProperty("message_type").GetString());
@@ -126,6 +127,50 @@ public sealed class MeetingStreamProtocolTests
         MeetingStreamEvent quota = protocol.Parse("""{"message_type":"quota_exceeded"}""");
         Assert.False(quota.KeyRejected);
         Assert.Equal("quota_exceeded: no details", quota.Error);
+    }
+
+    private static string Committed(double start, double end, string text) =>
+        $$"""{"message_type":"committed_transcript_with_timestamps","text":"{{text}}","words":[{"text":"{{text}}","start":{{start}},"end":{{end}},"type":"word"}]}""";
+
+    [Fact]
+    public void ElevenLabs_WithSpeakerLabels_UsesTheDiarizedLine_InPlaceOfThePlainOne_AndFollowsMergedSpeakers()
+    {
+        ElevenLabsStreamProtocol protocol = new();
+        protocol.BuildUri(MeetingServiceSettings.ElevenLabsDefaults(), "en", speakerLabels: true);
+
+        Assert.Empty(protocol.Parse(Committed(1, 2, "Hi there.")).Segments); // Held for its speakers.
+        const string diarized = """
+            {"message_type":"diarized_transcript","segment_index":0,"text":"Hi there. Hello.",
+             "words":[{"text":"Hi","start":1.0,"end":1.2,"type":"word","speaker_id":"speaker_0"},{"text":" ","start":1.2,"end":1.3,"type":"spacing"},
+                      {"text":"there.","start":1.3,"end":1.6,"type":"word","speaker_id":"speaker_0"},
+                      {"text":"Hello.","start":1.8,"end":2.0,"type":"word","speaker_id":"speaker_1"},{"text":"um","start":2.0,"end":2.1,"type":"word","speaker_id":null}]}
+            """;
+        MeetingStreamEvent parsed = protocol.Parse(diarized);
+        Assert.Equal("1.00-1.60 Hi there. | 1.80-2.10 Hello. um", Segments(parsed));
+        Assert.Equal(["speaker_0", "speaker_1"], parsed.Segments.Select(segment => segment.Speaker));
+
+        Assert.Empty(protocol.Parse("""{"message_type":"speakers_merged","from_speaker_id":"speaker_1","to_speaker_id":"speaker_0"}""").Segments);
+        Assert.Empty(protocol.Parse("""{"message_type":"speakers_merged","from_speaker_id":"speaker_2"}""").Segments); // Half a merge: ignored.
+        Assert.Empty(protocol.Parse(Committed(3, 4, "Right.")).Segments); // Speaker versions do come: always waits for them now.
+        Assert.Empty(protocol.Parse(Committed(5, 6, "Okay.")).Segments);
+        Assert.Empty(protocol.Parse(Committed(7, 8, "Sure.")).Segments);
+        MeetingStreamEvent merged = protocol.Parse("""
+            {"message_type":"diarized_transcript","words":[{"text":"Right.","start":3,"end":4,"type":"word","speaker_id":"speaker_1"}]}
+            """);
+        Assert.Equal("speaker_0", Assert.Single(merged.Segments).Speaker); // speaker_1 turned out to be speaker_0.
+    }
+
+    [Fact]
+    public void ElevenLabs_WhenNoSpeakerVersionComes_ThePlainLinesGoOutAfterThree_AndFromThenOnAtOnce()
+    {
+        ElevenLabsStreamProtocol protocol = new();
+        protocol.BuildUri(MeetingServiceSettings.ElevenLabsDefaults(), "en", speakerLabels: true);
+
+        Assert.Empty(protocol.Parse(Committed(1, 2, "One.")).Segments);
+        Assert.Empty(protocol.Parse(Committed(3, 4, "Two.")).Segments);
+        Assert.Equal("1.00-2.00 One. | 3.00-4.00 Two. | 5.00-6.00 Three.", Segments(protocol.Parse(Committed(5, 6, "Three."))));
+        Assert.Equal("7.00-8.00 Four.", Segments(protocol.Parse(Committed(7, 8, "Four."))));
+        Assert.Empty(protocol.Parse("""{"message_type":"diarized_transcript","words":[{"text":"One.","start":1,"end":2,"type":"word","speaker_id":"speaker_0"}]}""").Segments);
     }
 
     [Fact]

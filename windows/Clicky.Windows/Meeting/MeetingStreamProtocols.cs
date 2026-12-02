@@ -155,10 +155,22 @@ internal sealed class AssemblyAiStreamProtocol : MeetingStreamProtocol
 
 /// <summary>
 /// ElevenLabs Scribe realtime: base64 audio in JSON, lines committed at each pause (its own voice detection), word times when
-/// asked for. Speaker labels come in a later, separate message, so Clicky's own voice check names the speakers instead.
+/// asked for. With speaker labels on, each committed line is sent again later as a "diarized" one with a speaker per word, in
+/// the same order: that one is used, and the plain one dropped. If no diarized line has come after
+/// <see cref="CommittedLinesBeforeGivingUp"/> committed ones (a model without speaker labels), the plain lines are used after
+/// all. "Speakers merged" messages are followed. One instance per stream: it keeps that state.
 /// </summary>
 internal sealed class ElevenLabsStreamProtocol : MeetingStreamProtocol
 {
+    /// <summary>Committed lines held for their diarized versions before deciding none are coming.</summary>
+    internal const int CommittedLinesBeforeGivingUp = 3;
+
+    private readonly Queue<MeetingStreamSegment> committedAwaitingSpeakers = new();
+    private readonly Dictionary<string, string> mergedSpeakers = [];
+    private bool speakerLabelsAsked;
+    private bool diarizedLinesArrive;
+    private bool diarizedLinesMissing;
+
     private static readonly HashSet<string> ErrorTypes =
     [
         "error", "auth_error", "quota_exceeded", "commit_throttled", "unaccepted_terms", "rate_limited", "queue_overflow",
@@ -170,7 +182,7 @@ internal sealed class ElevenLabsStreamProtocol : MeetingStreamProtocol
         MeetingStreamProtocolParts.StreamUri(service.BaseUrl, "v1/speech-to-text/realtime", "meeting.transcription.elevenLabs.baseUrl",
         [
             ("model_id", service.Model), ("audio_format", "pcm_16000"), ("language_code", language), ("commit_strategy", "vad"),
-            ("include_timestamps", "true")
+            ("include_timestamps", "true"), ("diarize", (speakerLabelsAsked = speakerLabels) ? "true" : null)
         ]);
 
     public override IReadOnlyList<KeyValuePair<string, string>> Headers(string apiKey) => [new("xi-api-key", apiKey)];
@@ -195,10 +207,39 @@ internal sealed class ElevenLabsStreamProtocol : MeetingStreamProtocol
         string? type = MeetingStreamProtocolParts.Text(root, "message_type");
         if (type is not null && ErrorTypes.Contains(type))
             return new([], $"{type}: {MeetingStreamProtocolParts.Text(root, "error") ?? "no details"}", KeyRejected: type == "auth_error");
+        if (type == "speakers_merged")
+        {
+            if (MeetingStreamProtocolParts.Text(root, "from_speaker_id") is { } from && MeetingStreamProtocolParts.Text(root, "to_speaker_id") is { } to)
+                mergedSpeakers[from] = to;
+            return MeetingStreamEvent.Nothing;
+        }
+        if (type == "diarized_transcript") return Diarized(root);
         if (type != "committed_transcript_with_timestamps") return MeetingStreamEvent.Nothing;
-        JsonElement[] words = [.. MeetingStreamProtocolParts.Items(root, "words").Where(word => MeetingStreamProtocolParts.Text(word, "type") == "word")];
+        JsonElement[] words = Words(root);
         string text = (MeetingStreamProtocolParts.Text(root, "text") ?? "").Trim();
         if (words.Length == 0 || text.Length == 0) return MeetingStreamEvent.Nothing;
-        return new([new MeetingStreamSegment(words[0].GetProperty("start").GetDouble(), words[^1].GetProperty("end").GetDouble(), text)]);
+        MeetingStreamSegment committed = new(words[0].GetProperty("start").GetDouble(), words[^1].GetProperty("end").GetDouble(), text);
+        if (!speakerLabelsAsked || diarizedLinesMissing) return new([committed]);
+        committedAwaitingSpeakers.Enqueue(committed);
+        if (diarizedLinesArrive || committedAwaitingSpeakers.Count < CommittedLinesBeforeGivingUp) return MeetingStreamEvent.Nothing;
+        // No speaker version came for several lines: this model doesn't label speakers, so the plain lines go out.
+        diarizedLinesMissing = true;
+        MeetingStreamSegment[] held = [.. committedAwaitingSpeakers];
+        committedAwaitingSpeakers.Clear();
+        return new(held);
     }
+
+    /// <summary>A committed line again, a speaker per word: it replaces the oldest plain line still waiting.</summary>
+    private MeetingStreamEvent Diarized(JsonElement root)
+    {
+        if (diarizedLinesMissing) return MeetingStreamEvent.Nothing; // Already gone out as plain lines.
+        diarizedLinesArrive = true;
+        committedAwaitingSpeakers.TryDequeue(out _);
+        return new(MeetingStreamProtocolParts.SpeakerRuns(Words(root).Select(word => (
+            word.GetProperty("start").GetDouble(), word.GetProperty("end").GetDouble(), MeetingStreamProtocolParts.Text(word, "text") ?? "",
+            MeetingStreamProtocolParts.Text(word, "speaker_id") is { } speaker ? mergedSpeakers.GetValueOrDefault(speaker, speaker) : null))));
+    }
+
+    private static JsonElement[] Words(JsonElement root) =>
+        [.. MeetingStreamProtocolParts.Items(root, "words").Where(word => MeetingStreamProtocolParts.Text(word, "type") == "word")];
 }

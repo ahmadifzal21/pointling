@@ -182,7 +182,9 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
                     MeetingCloudCoverage coverage = new(TimeSpan.FromSeconds(30));
                     segmenter.PieceReady += piece => { foreach (MeetingAudioPiece uncovered in coverage.PieceReady(piece)) decodeLocally(uncovered); };
                     // Opened on the source's first audio: a device that isn't there (or is the same as another) costs no connection.
-                    meeting.StreamStarters[source] = () => StartStream(meeting, source, streamProtocol, service!, transcription.Language, session, coverage, decodeLocally);
+                    // A protocol per stream: ElevenLabs' keeps each stream's lines waiting for their speakers.
+                    meeting.StreamStarters[source] = () => StartStream(meeting, source, MeetingStreamProtocol.ForProvider(provider)!, service!,
+                        transcription.Language, session, coverage, decodeLocally);
                 }
                 meeting.Segmenters[source] = segmenter;
             }
