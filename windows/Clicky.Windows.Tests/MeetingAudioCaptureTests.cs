@@ -68,6 +68,39 @@ public sealed class MeetingAudioCaptureTests
     }
 
     [Fact]
+    public async Task TheCallSource_FollowsTheMeetingAppsDevice_WhenItMoves_AndAFailedCheckIsLogged()
+    {
+        using ConsoleCapture console = new();
+        string? callDevice = null;
+        bool checkFails = false;
+        FakeDevices devices = new();
+        MeetingAudioCapture capture = devices.CreateCapture(() => checkFails ? throw new InvalidOperationException("audio service") : callDevice);
+        await capture.StartAsync();
+        Assert.Equal(2, devices.Opened.Count);
+
+        capture.CheckCallDevice(); // Still on the default output: nothing reopens.
+        await Task.Delay(50);
+        Assert.Equal(2, devices.Opened.Count);
+
+        callDevice = "laptop speakers"; // Teams started the call on its own speaker setting.
+        devices.CallDeviceDiffers = true;
+        capture.CheckCallDevice();
+        await WaitUntilAsync(() => devices.Opened.Count == 3);
+        Assert.Contains("Meeting capture: Them (call device) followed the meeting app to its device", console.Text);
+
+        checkFails = true;
+        capture.CheckCallDevice();
+        Assert.Contains("Meeting capture: couldn't check where the call plays (InvalidOperationException).", console.Text);
+
+        checkFails = false;
+        callDevice = "headset";
+        capture.Dispose();
+        capture.CheckCallDevice(); // After the meeting: nothing reopens.
+        await Task.Delay(50);
+        Assert.Equal(3, devices.Opened.Count);
+    }
+
+    [Fact]
     public async Task DefaultDeviceChange_ReopensThatChannelOnce_AfterTheChangeSettles()
     {
         FakeDevices devices = new();
@@ -192,7 +225,8 @@ public sealed class MeetingAudioCaptureTests
         public bool WatchDisposed { get; private set; }
         private Action<MeetingChannel>? defaultDeviceChanged;
 
-        public MeetingAudioCapture CreateCapture() => new(Open, Watch, RestartDelay);
+        public MeetingAudioCapture CreateCapture(Func<string?>? findCallDevice = null) =>
+            new(Open, Watch, RestartDelay, findCallDevice, Timeout.InfiniteTimeSpan); // Tests check the device by hand.
 
         public FakeCapture Current(MeetingAudioSource source)
         {
