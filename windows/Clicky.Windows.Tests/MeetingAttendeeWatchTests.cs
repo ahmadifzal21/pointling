@@ -50,6 +50,14 @@ public sealed class MeetingAttendeeWatchTests
     [InlineData("speaker3", null)]
     [InlineData("\u0007", null)]
     [InlineData("Speaker Two", "Speaker Two")]
+    [InlineData("Sp\u200Beaker 2", null)] // A zero-width space can't hide the label.
+    [InlineData("Speaker\u00A02", null)] // Nor a non-breaking space.
+    [InlineData("\uFF33peaker 2", null)] // Nor a full-width letter.
+    [InlineData("Speaker 2: hello", null)]
+    [InlineData("Me: I agree", null)]
+    [InlineData("Me.", null)]
+    [InlineData("Megan", "Megan")]
+    [InlineData("Line\u2028Break\uE000", "Line Break")]
     public void DisplayNames_AreUntrusted_SoTheyAreCleaned_AndOnesPosingAsClickysLabelsAreRefused(string name, string? expected)
     {
         Assert.Equal(expected, MeetingAttendeeWatch.CleanName(name));
@@ -58,6 +66,8 @@ public sealed class MeetingAttendeeWatchTests
     [Fact]
     public void AVeryLongName_IsCut_AndARefusedNameLeavesItsSpeakerUnnamed()
     {
+        Assert.Null(MeetingAttendeeWatch.CleanName("Ana\uD800")); // Broken text isn't shown.
+        Assert.Null(MeetingAttendeeWatch.CleanName("\u0378")); // Nor a character Unicode hasn't assigned.
         Assert.Equal(MeetingAttendeeWatch.MaximumNameLength, MeetingAttendeeWatch.CleanName(new string('a', 90))!.Length);
         MeetingAttendeeWatch watch = new();
         watch.Add(Snapshot(30, ["Speaker 2"], ["Speaker 2"]), [Line(28, "Speaker 1")]);

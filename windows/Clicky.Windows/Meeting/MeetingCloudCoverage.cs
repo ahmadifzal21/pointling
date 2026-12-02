@@ -27,7 +27,7 @@ internal sealed class MeetingCloudCoverage(TimeSpan holdFor)
         lock (gate)
         {
             if (!isCloudUp || piece.Start < cloudUpSince) return [piece];
-            held.RemoveAll(heldPiece => IsCovered(heldPiece) || heldPiece.End < piece.End - holdFor);
+            held.RemoveAll(heldPiece => heldPiece.End < piece.End - holdFor); // Covered ones already left as the service's lines came in.
             if (!IsCovered(piece)) held.Add(piece);
             return [];
         }

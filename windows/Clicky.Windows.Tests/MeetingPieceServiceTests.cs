@@ -230,5 +230,7 @@ public sealed class MeetingPieceServiceTests
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             ApiKeyCheck.CheckAsync("dictation.api.apiKey", "k", configuration, cancelled.Token, new HttpClient(new CancelAfterHandler(silent))));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => // Clicky's own client, stopped before it sends anything.
+            ApiKeyCheck.CheckAsync("dictation.api.apiKey", "k", configuration, cancelled.Token));
     }
 }

@@ -1,3 +1,7 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
 namespace Clicky.Windows.Meeting;
 
 /// <summary>
@@ -5,7 +9,7 @@ namespace Clicky.Windows.Meeting;
 /// heard so far), who was talking when it was taken, and the names found, for the panel and the notes. Thread-safe: the
 /// meeting controller's reading loop writes, the decode thread and the UI read.
 /// </summary>
-internal sealed class MeetingAttendeeWatch
+internal sealed partial class MeetingAttendeeWatch
 {
     /// <summary>
     /// A line that began this long before a screenshot may still be being said in it: cloud lines run a few seconds, so the
@@ -64,19 +68,40 @@ internal sealed class MeetingAttendeeWatch
     internal const int MaximumNameLength = 60;
 
     /// <summary>
-    /// A display name is typed by whoever joined, so it is untrusted text going into the transcript and the notes prompt: line
-    /// breaks, control characters and markdown or HTML marks are dropped, it is cut to <see cref="MaximumNameLength"/>, and a
-    /// name that would pass for one of Clicky's own labels ("Me", "Speaker 3") is refused.
+    /// A display name is typed by whoever joined, so it is untrusted text going into the transcript and the notes prompt. It is
+    /// normalised (NFKC, so full-width or styled letters become plain ones), invisible, format and private-use characters are
+    /// dropped, every kind of space or line break becomes one plain space, markdown and HTML marks are dropped, and it is cut
+    /// to <see cref="MaximumNameLength"/>. Only then is it checked: a name that starts like one of Clicky's own labels ("Me",
+    /// "Me:", "Speaker 3.") is refused.
     /// </summary>
     internal static string? CleanName(string name)
     {
-        string kept = new([.. name.Select(character => char.IsControl(character) || "*_`[]#|<>\\".Contains(character) ? ' ' : character)]);
-        string cleaned = string.Join(' ', kept.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        string normalized;
+        try
+        {
+            normalized = name.Normalize(NormalizationForm.FormKC);
+        }
+        catch (ArgumentException)
+        {
+            return null; // Broken text (a lone surrogate): not a name to show.
+        }
+        StringBuilder kept = new();
+        foreach (char character in normalized)
+        {
+            UnicodeCategory category = char.GetUnicodeCategory(character);
+            if (category is UnicodeCategory.Format or UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned) continue;
+            // IsWhiteSpace includes every space, and the line and paragraph separators.
+            bool isBreak = char.IsWhiteSpace(character) || char.IsControl(character) || "*_`[]#|<>\\".Contains(character);
+            kept.Append(isBreak ? ' ' : character);
+        }
+        string cleaned = string.Join(' ', kept.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
         if (cleaned.Length > MaximumNameLength) cleaned = cleaned[..MaximumNameLength].TrimEnd();
-        bool looksLikeALabel = cleaned.Equals("Me", StringComparison.OrdinalIgnoreCase) ||
-            System.Text.RegularExpressions.Regex.IsMatch(cleaned, @"^speaker\s*\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        return cleaned.Length == 0 || looksLikeALabel ? null : cleaned;
+        return cleaned.Length == 0 || LooksLikeALabel().IsMatch(cleaned) ? null : cleaned;
     }
+
+    // "Me" alone or before punctuation, or "Speaker" and a number: what Clicky itself writes in the transcript.
+    [GeneratedRegex(@"^(me(\W|$)|speaker\W*\d)", RegexOptions.IgnoreCase)]
+    private static partial Regex LooksLikeALabel();
 
     /// <summary>People on the call (the user included) as the meeting window showed them, or null before any was read.</summary>
     public int? AttendeeCount

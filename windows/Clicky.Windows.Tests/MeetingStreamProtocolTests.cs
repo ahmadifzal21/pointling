@@ -44,6 +44,7 @@ public sealed class MeetingStreamProtocolTests
         Assert.Empty(protocol.Parse("[1]").Segments); // JSON, but not an object.
         Assert.Empty(protocol.Parse("""{"type":"Results","is_final":false,"channel":{"alternatives":[]}}""").Segments);
         Assert.Empty(protocol.Parse("""{"type":"Results","is_final":true}""").Segments);
+        Assert.Empty(protocol.Parse("""{"type":"Results","channel":{"alternatives":[]}}""").Segments); // No is_final at all.
         Assert.Empty(protocol.Parse("""{"type":"Results","is_final":true,"channel":{"alternatives":[]}}""").Segments);
         Assert.Empty(protocol.Parse("""{"type":"Results","is_final":true,"channel":{"alternatives":[{"words":[{"start":1,"end":2}]}]}}""").Segments[0].Text);
         Assert.Empty(protocol.Parse("""{"type":"Metadata","duration":3}""").Segments);

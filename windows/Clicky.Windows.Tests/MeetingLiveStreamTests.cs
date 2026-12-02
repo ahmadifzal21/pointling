@@ -326,6 +326,43 @@ public sealed class MeetingLiveStreamTests
     }
 
     [Fact]
+    public async Task WithNobodyListening_EveryStepStillRuns_AndTheDefaultsAreUsed()
+    {
+        ScriptedSocket unreachable = new() { ConnectFailure = new InvalidOperationException("down") };
+        ScriptedSocket working = new();
+        working.ConnectGate.SetResult();
+        ScriptedSocket rejecting = new() { ConnectFailure = new ApiKeyRejectedException("no") };
+        Queue<ScriptedSocket> sockets = new([unreachable, working, rejecting]);
+        MeetingLiveStream stream = new(new FakeProtocol(), new Uri("wss://example.test"), [], sockets.Dequeue, (_, _) => Task.CompletedTask);
+        stream.Start();
+        await WaitForAsync(() => working.SentSoFar().Length == 0 && sockets.Count == 1);
+        working.Incoming.Writer.TryWrite("seg:0:1:unheard:0");
+        working.Incoming.Writer.TryWrite(null);
+        await WaitForAsync(() => sockets.Count == 0);
+        await stream.FinishAsync(TimeSpan.FromSeconds(5));
+
+        MeetingLiveStream withDefaults = new(new FakeProtocol(), new Uri("wss://example.test"), [], () => rejecting);
+        withDefaults.Start();
+        await withDefaults.FinishAsync(TimeSpan.FromSeconds(5));
+        Assert.True(rejecting.IsDisposed);
+    }
+
+    [Fact]
+    public async Task Finishing_WhileARetryIsWaiting_EndsWithoutAnotherConnection()
+    {
+        TaskCompletionSource retryWait = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Rig rig = new(delay: (_, _) => retryWait.Task, script: new ScriptedSocket { ConnectFailure = new InvalidOperationException("down") });
+        rig.Stream.Start();
+        await WaitForAsync(() => rig.Count(rig.Drops) == 1);
+
+        Task finishing = rig.Stream.FinishAsync(TimeSpan.FromSeconds(5));
+        retryWait.SetResult(); // The wait ends after finishing began: the loop stops instead of connecting again.
+        await finishing;
+
+        Assert.Single(rig.Created);
+    }
+
+    [Fact]
     public void Pcm16_ClampsAndScales_LittleEndian()
     {
         Assert.Equal(new byte[] { 0xFF, 0x7F, 0x01, 0x80, 0x00, 0x00, 0x00, 0x40 }, MeetingLiveStream.ToPcm16([2f, -1f, 0f, 0.5f]));

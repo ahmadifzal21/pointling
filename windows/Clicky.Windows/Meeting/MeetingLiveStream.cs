@@ -223,13 +223,8 @@ internal sealed class MeetingLiveStream
         // All audio sent and the finish message gone: the service closes after its last words.
         if (reason is null && first == sending) return await receiving.ConfigureAwait(false);
         connection.Cancel();
-        try
-        {
-            await Task.WhenAll(receiving, sending).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-        }
+        // Waits for the other side to stop; it ends cancelled (both catch every other error), which is expected, not a failure.
+        await Task.WhenAny(Task.WhenAll(receiving, sending)).ConfigureAwait(false);
         return reason; // Null: the service closed while the call was finishing.
     }
 
