@@ -141,6 +141,50 @@ public sealed class MeetingStreamProtocolTests
         Assert.Contains("must use https://", plain.Message);
     }
 
+    [Fact]
+    public void AHandOver_GivesTheEndOfASentence_BackToWhoeverWasSayingIt()
+    {
+        IReadOnlyList<MeetingStreamSegment> runs = MeetingStreamProtocolParts.SpeakerRuns(
+            [(0, 1, "my", "A"), (1, 2, "level", "A"), (2, 3, "isn't", "A"), (3, 4, "there", "B"), (4, 5, "yet.", "B"), (5, 6, "Do", "B"), (6, 7, "you", "B")]);
+
+        Assert.Equal(["A: my level isn't there yet.", "B: Do you"], runs.Select(run => $"{run.Speaker}: {run.Text}"));
+        Assert.Equal(5, runs[0].EndSeconds);
+        Assert.Equal(5, runs[1].StartSeconds);
+    }
+
+    [Theory]
+    [InlineData("A done.|B Right. So", "A done.|B Right. So")] // The previous speaker had finished: nothing moves.
+    [InlineData("A so|B one two three four. Next", "A so|B one two three four. Next")] // Too many words to be the tail of a sentence.
+    [InlineData("A so|B yes.", "A so|B yes.")] // Moving the only word would leave the next speaker with nothing.
+    [InlineData("A it's|B \"done.\" Then", "A it's \"done.\"|B Then")] // Closing quotes after the stop still end a sentence.
+    [InlineData("A why|B not? Well|C sure! Okay", "A why not?|B Well sure!|C Okay")]
+    public void HandOvers_MoveOnlyAShortSentenceTail(string spoken, string expected)
+    {
+        double time = 0;
+        List<(double, double, string, string?)> words = [];
+        foreach (string run in spoken.Split('|'))
+        {
+            string[] parts = run.Split(' ');
+            foreach (string word in parts.Skip(1)) words.Add((time, ++time, word, parts[0]));
+        }
+
+        IReadOnlyList<MeetingStreamSegment> runs = MeetingStreamProtocolParts.SpeakerRuns(words);
+
+        Assert.Equal(expected, string.Join("|", runs.Select(run => $"{run.Speaker} {run.Text}")));
+    }
+
+    [Theory]
+    [InlineData("yet.", true)]
+    [InlineData("really?", true)]
+    [InlineData("wow!", true)]
+    [InlineData("so,", false)]
+    [InlineData("\"", false)]
+    [InlineData("", false)]
+    public void ASentenceEnds_AtAStopQuestionOrExclamationMark(string word, bool ends)
+    {
+        Assert.Equal(ends, MeetingStreamProtocolParts.EndsSentence(word));
+    }
+
     [Theory]
     [InlineData("deepgram", typeof(DeepgramStreamProtocol))]
     [InlineData("assemblyai", typeof(AssemblyAiStreamProtocol))]

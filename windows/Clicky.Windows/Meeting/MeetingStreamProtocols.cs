@@ -29,24 +29,35 @@ internal static class MeetingStreamProtocolParts
     public static IEnumerable<JsonElement> Items(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Array ? value.EnumerateArray() : [];
 
-    /// <summary>Words as runs of one speaker each (a word with no speaker joins the run before it).</summary>
+    /// <summary>At most this many words at the start of a speaker's run can be the end of the previous speaker's sentence.</summary>
+    internal const int HandOverWords = 3;
+
+    /// <summary>
+    /// Words as runs of one speaker each (a word with no speaker joins the run before it). At a hand-over the service often gives
+    /// the last words of one person's sentence to the next person, because it compares voices over a second or so of audio
+    /// that holds both: when the previous run stops mid-sentence and the next one opens with up to
+    /// <see cref="HandOverWords"/> words that finish a sentence, those words go back to the previous speaker.
+    /// </summary>
     public static IReadOnlyList<MeetingStreamSegment> SpeakerRuns(IEnumerable<(double Start, double End, string Text, string? Speaker)> words)
     {
-        List<MeetingStreamSegment> segments = [];
-        string? runSpeaker = null;
-        foreach ((double start, double end, string text, string? speaker) in words)
+        List<List<(double Start, double End, string Text, string? Speaker)>> runs = [];
+        foreach ((double Start, double End, string Text, string? Speaker) word in words)
         {
-            if (segments.Count > 0 && (speaker is null || speaker == runSpeaker))
-            {
-                MeetingStreamSegment last = segments[^1];
-                segments[^1] = last with { EndSeconds = end, Text = last.Text + " " + text };
-                continue;
-            }
-            segments.Add(new MeetingStreamSegment(start, end, text, speaker));
-            runSpeaker = speaker;
+            if (runs.Count > 0 && (word.Speaker is null || word.Speaker == runs[^1][0].Speaker)) runs[^1].Add(word);
+            else runs.Add([word]);
         }
-        return segments;
+        for (int index = 1; index < runs.Count; index++)
+        {
+            if (EndsSentence(runs[index - 1][^1].Text)) continue;
+            int sentenceEnd = runs[index].FindIndex(0, Math.Min(HandOverWords, runs[index].Count - 1), word => EndsSentence(word.Text));
+            if (sentenceEnd < 0) continue;
+            runs[index - 1].AddRange(runs[index].Take(sentenceEnd + 1));
+            runs[index].RemoveRange(0, sentenceEnd + 1);
+        }
+        return [.. runs.Select(run => new MeetingStreamSegment(run[0].Start, run[^1].End, string.Join(" ", run.Select(word => word.Text)), run[0].Speaker))];
     }
+
+    internal static bool EndsSentence(string word) => word.TrimEnd('"', '\'', ')', '”', '’') is [.., '.' or '?' or '!'];
 
     /// <summary>Parses a service message, or null when it isn't JSON (ignored rather than ending the stream).</summary>
     public static JsonDocument? TryParse(string message)
