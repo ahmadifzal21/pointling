@@ -1,0 +1,210 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using Clicky.Windows.Meeting;
+
+namespace Clicky.Windows.Tests;
+
+public sealed class MeetingPanelWindowTests
+{
+    private sealed class Rig
+    {
+        public List<string> Calls { get; } = [];
+        public List<string> Copied { get; } = [];
+        public List<string> Opened { get; } = [];
+        public bool CopySucceeds { get; set; } = true;
+        public List<IntPtr> Registered { get; } = [];
+        public List<IntPtr> Unregistered { get; } = [];
+        public MeetingPanelWindow Panel { get; }
+
+        public Rig(bool hotkeyFree = true)
+        {
+            Panel = new MeetingPanelWindow(new MeetingPanelActions(
+                AnswerNow: () => Calls.Add("answer"),
+                SearchWeb: () => Calls.Add("search"),
+                SetAutoAnswer: isOn => Calls.Add($"auto {isOn}"),
+                Stop: () => Calls.Add("stop"),
+                CopyText: text => { Copied.Add(text); return CopySucceeds; },
+                OpenFile: path => Opened.Add(path)),
+                registerHotkey: handle => { Registered.Add(handle); return hotkeyFree; },
+                unregisterHotkey: handle => Unregistered.Add(handle)) { Opacity = 0 };
+            Panel.Show();
+        }
+
+        public Button Button(string startsWith) => Descendants<Button>(Panel).First(button => ((string)button.Content).StartsWith(startsWith));
+    }
+
+    private static void Click(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        foreach (object child in LogicalTreeHelper.GetChildren(root))
+        {
+            if (child is not DependencyObject element) continue;
+            if (element is T match) yield return match;
+            foreach (T descendant in Descendants<T>(element)) yield return descendant;
+        }
+    }
+
+    private static MeetingLine Line(string speaker, string text) => new(TimeSpan.Zero, speaker, text);
+
+    [Fact]
+    public void TheButtons_AskAnswerSearchAndToggleAuto_AndTheHotkeyAsksToo() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            Click(rig.Button("Answer now"));
+            Click(rig.Button("Search web"));
+            ToggleButton auto = Descendants<ToggleButton>(rig.Panel).Single();
+            auto.IsChecked = false;
+            Assert.Equal("Auto answers: off", auto.Content);
+            auto.IsChecked = true;
+            Assert.Equal("Auto answers: on", auto.Content);
+
+            bool handled = false;
+            rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0312, new IntPtr(MeetingPanelWindow.HotkeyId), IntPtr.Zero, ref handled);
+            Assert.True(handled);
+            handled = false;
+            rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0312, new IntPtr(7), IntPtr.Zero, ref handled); // Someone else's hotkey.
+            rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0010, new IntPtr(MeetingPanelWindow.HotkeyId), IntPtr.Zero, ref handled);
+            Assert.False(handled);
+
+            Assert.Equal(["answer", "search", "auto False", "auto True", "answer"], rig.Calls);
+            Assert.True(rig.Panel.IsHotkeyRegistered);
+            Assert.Single(rig.Registered);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+        Assert.Equal(rig.Registered, rig.Unregistered); // The hotkey is given back when the panel closes.
+    });
+
+    [Fact]
+    public void ATakenHotkey_SaysToUseTheButton_AndIsntReleasedOnClose() => StaTestThread.Run(() =>
+    {
+        Rig rig = new(hotkeyFree: false);
+        Assert.False(rig.Panel.IsHotkeyRegistered);
+        Assert.StartsWith("Ctrl+Shift+Space is taken", rig.Panel.Status);
+        rig.Panel.Close();
+        Assert.Empty(rig.Unregistered);
+    });
+
+    [Theory]
+    [InlineData(true, "Consent note copied")]
+    [InlineData(false, "Starting")]
+    public void TheConsentNote_IsCopiedForTheMeetingChat(bool copySucceeds, string statusStart) => StaTestThread.Run(() =>
+    {
+        Rig rig = new() { CopySucceeds = copySucceeds };
+        try
+        {
+            Click(rig.Button("Copy consent note"));
+            Assert.Equal([MeetingPanelWindow.ConsentNote], rig.Copied);
+            Assert.StartsWith(statusStart, rig.Panel.Status);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void Suggestions_ShowNewestFirst_UpToThree_APassGoes_AndCardsCopyAndDismiss() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            MeetingSuggestion thinking = new(1, MeetingSuggestionKind.Automatic, Line("Speaker 1", "What's the budget?"));
+            rig.Panel.ShowSuggestion(thinking);
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "Thinking…");
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "Suggested answer · Speaker 1: What's the budget?");
+
+            thinking.Text = "About 40k.";
+            thinking.State = MeetingSuggestionState.Done;
+            rig.Panel.ShowSuggestion(thinking); // An update replaces its card rather than adding one.
+            Assert.Single(rig.Panel.ShownSuggestions);
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "About 40k.");
+
+            MeetingSuggestion web = new(2, MeetingSuggestionKind.Web, Line("Speaker 2", new string('x', 120))) { Text = "From the web.", State = MeetingSuggestionState.Done };
+            MeetingSuggestion asked = new(3, MeetingSuggestionKind.Asked, Line("Me", "How do I say no?")) { Text = "Politely.", State = MeetingSuggestionState.Done };
+            MeetingSuggestion fourth = new(4, MeetingSuggestionKind.Automatic, Line("Speaker 1", "And the date?")) { Text = "Friday.", State = MeetingSuggestionState.Done };
+            rig.Panel.ShowSuggestion(web);
+            rig.Panel.ShowSuggestion(asked);
+            rig.Panel.ShowSuggestion(fourth);
+            Assert.Equal([4, 3, 2], rig.Panel.ShownSuggestions.Select(suggestion => suggestion.Id));
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text.StartsWith("Web answer · Speaker 2: xxx") && text.Text.EndsWith("…"));
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "Answer · Me: How do I say no?");
+
+            fourth.State = MeetingSuggestionState.Passed;
+            rig.Panel.ShowSuggestion(fourth);
+            Assert.Equal([3, 2], rig.Panel.ShownSuggestions.Select(suggestion => suggestion.Id));
+
+            Click(Descendants<Button>(rig.Panel).First(button => (string)button.Content == "Copy"));
+            Assert.Equal(["Politely."], rig.Copied);
+            Click(Descendants<Button>(rig.Panel).First(button => (string)button.Content == "Dismiss"));
+            Assert.Equal([2], rig.Panel.ShownSuggestions.Select(suggestion => suggestion.Id));
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void TheTranscript_ShowsTheLastSixLines_AndTheClockFormatsPastAnHour() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            for (int index = 1; index <= 8; index++) rig.Panel.AddLine(Line(index % 2 == 0 ? "Me" : "Speaker 1", $"line {index}"));
+            Assert.Equal(Enumerable.Range(3, 6).Select(index => $"line {index}"), rig.Panel.ShownLines.Select(line => line.Text));
+
+            rig.Panel.SetElapsed(TimeSpan.FromSeconds(75));
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "01:15");
+            rig.Panel.SetElapsed(TimeSpan.FromMinutes(61));
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "1:01:00");
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void Stop_SavesOnce_ThenTheSameButtonOpensTheNotes_AndAFailedSaveCanBeRetried() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        Button stop = rig.Button("Stop & save");
+        Click(stop);
+        Assert.Equal(["stop"], rig.Calls);
+        Assert.False(stop.IsEnabled);
+        Assert.False(rig.Button("Answer now").IsEnabled);
+
+        rig.Panel.ShowSaveFailed("disk full");
+        Assert.True(stop.IsEnabled);
+        Assert.Equal("Couldn't save the notes: disk full", rig.Panel.Status);
+
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md");
+        Assert.Equal("Open notes", stop.Content);
+        Click(stop);
+        Assert.Equal([@"D:\meetings\notes.md"], rig.Opened);
+        Assert.Equal(["stop"], rig.Calls); // Opening the notes doesn't stop anything again.
+        Assert.False(rig.Panel.IsVisible);
+    });
+
+    [Fact]
+    public void TheAppsPanel_ClaimsNoHotkeyUntilItIsShown() => StaTestThread.Run(() =>
+    {
+        MeetingPanelWindow panel = new(new MeetingPanelActions(() => { }, () => { }, _ => { }, () => { }, _ => true, _ => { }));
+        Assert.False(panel.IsHotkeyRegistered);
+        panel.Close();
+    });
+
+    [Theory]
+    [InlineData("short", 10, "short")]
+    [InlineData("exactly ten", 11, "exactly ten")]
+    [InlineData("a longer line of text", 10, "a longer…")]
+    public void Shorten_CutsLongQuestionsWithAnEllipsis(string text, int maxLength, string expected) =>
+        Assert.Equal(expected, MeetingPanelWindow.Shorten(text, maxLength));
+}

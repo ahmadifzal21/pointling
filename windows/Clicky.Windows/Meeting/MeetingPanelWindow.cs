@@ -1,0 +1,298 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using Clicky.Windows.Overlay;
+
+namespace Clicky.Windows.Meeting;
+
+/// <summary>What the panel's buttons and hotkey do; the meeting controller supplies them.</summary>
+internal sealed record MeetingPanelActions(Action AnswerNow, Action SearchWeb, Action<bool> SetAutoAnswer, Action Stop,
+    Func<string, bool> CopyText, Action<string> OpenFile);
+
+/// <summary>
+/// The meeting's small always-on-top panel: suggested answers (newest first), the last few transcript lines, and the
+/// controls. Like Clicky's other windows it never takes focus from the call and is left out of screen shares, so the other
+/// side can't see it when the user presents. Ctrl+Shift+Space asks for an answer while it is open (ctrl+alt is push-to-talk).
+/// </summary>
+internal sealed class MeetingPanelWindow : Window
+{
+    /// <summary>Said or pasted into the meeting chat at the start: Clicky joins no call, so the other side gets no notice otherwise.</summary>
+    public const string ConsentNote = "Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes. " +
+                                      "No audio is recorded. Tell me if you'd rather I turn it off.";
+
+    internal const int ShownSuggestionCount = 3;
+    internal const int ShownLineCount = 6;
+    internal const int HotkeyId = 0x4D45; // "ME"
+    private const uint ModControl = 0x0002, ModShift = 0x0004, ModNoRepeat = 0x4000, VirtualKeySpace = 0x20;
+    private const int WmHotkey = 0x0312;
+
+    // Frozen: shared statics must be usable from any UI thread.
+    private static readonly Brush Ink = Frozen(new SolidColorBrush(ScreenDrawingLayer.InkColor));
+    private static readonly Brush TextBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xEC, 0xEE, 0xED)));
+    private static readonly Brush QuietText = Frozen(new SolidColorBrush(Color.FromRgb(0xA4, 0xAA, 0xA7)));
+
+    private static Brush Frozen(Brush brush)
+    {
+        brush.Freeze();
+        return brush;
+    }
+
+    private readonly MeetingPanelActions actions;
+    private readonly Func<IntPtr, bool> registerHotkey;
+    private readonly Action<IntPtr> unregisterHotkey;
+    private readonly List<MeetingSuggestion> suggestions = [];
+    private readonly List<MeetingLine> lines = [];
+    private readonly StackPanel suggestionList = new();
+    private readonly StackPanel transcriptList = new();
+    private readonly TextBlock statusText = new() { Foreground = QuietText, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
+    private readonly TextBlock elapsedText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly Button stopButton;
+    private readonly Button answerButton;
+    private readonly Button searchButton;
+    private IntPtr handle;
+    private bool isHotkeyRegistered;
+
+    public MeetingPanelWindow(MeetingPanelActions actions) : this(actions, RegisterAnswerHotkey, UnregisterAnswerHotkey)
+    {
+    }
+
+    /// <summary>Takes the hotkey calls so tests don't claim ctrl+shift+space on the user's desktop.</summary>
+    internal MeetingPanelWindow(MeetingPanelActions actions, Func<IntPtr, bool> registerHotkey, Action<IntPtr> unregisterHotkey)
+    {
+        this.actions = actions;
+        this.registerHotkey = registerHotkey;
+        this.unregisterHotkey = unregisterHotkey;
+        Title = "Clicky meeting notes";
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        Topmost = true;
+        SizeToContent = SizeToContent.Height;
+        Width = 400;
+
+        TextBlock title = new() { Text = "● Meeting notes", Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0x6D, 0x6D)), FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        stopButton = PanelButton("Stop & save", StopOrOpenNotes);
+        DockPanel header = new() { LastChildFill = false, Cursor = Cursors.SizeAll };
+        header.Children.Add(title);
+        header.Children.Add(elapsedText);
+        DockPanel.SetDock(stopButton, Dock.Right);
+        header.Children.Add(stopButton);
+        header.MouseLeftButtonDown += (_, _) => DragMove();
+
+        Button consentButton = PanelButton("Copy consent note", () => { });
+        consentButton.Click += (_, _) => { if (actions.CopyText(ConsentNote)) SetStatus("Consent note copied: paste it in the meeting chat."); };
+        answerButton = PanelButton("Answer now (Ctrl+Shift+Space)", actions.AnswerNow);
+        searchButton = PanelButton("Search web", actions.SearchWeb);
+        ToggleButton autoToggle = new()
+        {
+            Content = "Auto answers: on", IsChecked = true, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(10, 4, 10, 4),
+            Foreground = Brushes.White, Background = Ink, BorderThickness = new Thickness(0), Cursor = Cursors.Hand
+        };
+        autoToggle.Checked += (_, _) => { autoToggle.Content = "Auto answers: on"; actions.SetAutoAnswer(true); };
+        autoToggle.Unchecked += (_, _) => { autoToggle.Content = "Auto answers: off"; actions.SetAutoAnswer(false); };
+        WrapPanel controls = new() { Margin = new Thickness(0, 10, 0, 0) };
+        foreach (UIElement control in new UIElement[] { answerButton, searchButton, autoToggle, consentButton })
+        {
+            if (control is FrameworkElement element) element.Margin = new Thickness(0, 0, 8, 6);
+            controls.Children.Add(control);
+        }
+
+        StackPanel content = new();
+        content.Children.Add(header);
+        content.Children.Add(controls);
+        content.Children.Add(suggestionList);
+        content.Children.Add(new TextBlock { Text = "Transcript", Foreground = QuietText, FontSize = 11, Margin = new Thickness(0, 10, 0, 2) });
+        content.Children.Add(transcriptList);
+        content.Children.Add(statusText);
+        SetStatus("Starting… Paste the consent note in the meeting chat.");
+
+        Content = new Border
+        {
+            Margin = new Thickness(16), // Room for the shadow.
+            Background = new SolidColorBrush(Color.FromArgb(0xF5, 0x17, 0x19, 0x18)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, ScreenDrawingLayer.InkColor.R, ScreenDrawingLayer.InkColor.G, ScreenDrawingLayer.InkColor.B)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(16, 12, 16, 12),
+            Child = content,
+            Effect = new DropShadowEffect { Color = Colors.Black, Opacity = 0.4, BlurRadius = 24, ShadowDepth = 6, Direction = 270 }
+        };
+        Loaded += (_, _) =>
+        {
+            Rect workArea = SystemParameters.WorkArea;
+            Left = workArea.Right - ActualWidth - 8;
+            Top = workArea.Top + 8;
+        };
+    }
+
+    private static Button PanelButton(string text, Action onClick)
+    {
+        Button button = new()
+        {
+            Content = text,
+            Padding = new Thickness(10, 4, 10, 4),
+            Foreground = Brushes.White,
+            Background = Ink,
+            BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand
+        };
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    internal IReadOnlyList<MeetingSuggestion> ShownSuggestions => suggestions;
+    internal IReadOnlyList<MeetingLine> ShownLines => lines;
+    internal string Status => statusText.Text;
+    internal bool IsHotkeyRegistered => isHotkeyRegistered;
+
+    public void SetStatus(string status) => statusText.Text = status;
+
+    public void SetElapsed(TimeSpan elapsed) => elapsedText.Text = elapsed.ToString(elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss");
+
+    public void AddLine(MeetingLine line)
+    {
+        lines.Add(line);
+        if (lines.Count > ShownLineCount) lines.RemoveAt(0);
+        transcriptList.Children.Clear();
+        foreach (MeetingLine shown in lines)
+        {
+            TextBlock text = new() { FontSize = 12, Foreground = QuietText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 1) };
+            text.Inlines.Add(new System.Windows.Documents.Run(shown.Speaker + ": ") { Foreground = shown.Speaker == "Me" ? Ink : TextBrush, FontWeight = FontWeights.SemiBold });
+            text.Inlines.Add(new System.Windows.Documents.Run(shown.Text));
+            transcriptList.Children.Add(text);
+        }
+    }
+
+    /// <summary>A new or changed suggestion. A passed one (nothing worth answering) is taken away; the newest shows first.</summary>
+    public void ShowSuggestion(MeetingSuggestion suggestion)
+    {
+        suggestions.Remove(suggestion);
+        if (suggestion.State != MeetingSuggestionState.Passed) suggestions.Insert(0, suggestion);
+        if (suggestions.Count > ShownSuggestionCount) suggestions.RemoveRange(ShownSuggestionCount, suggestions.Count - ShownSuggestionCount);
+        RenderSuggestions();
+    }
+
+    private void RenderSuggestions()
+    {
+        suggestionList.Children.Clear();
+        foreach (MeetingSuggestion shown in suggestions) suggestionList.Children.Add(SuggestionCard(shown));
+    }
+
+    private UIElement SuggestionCard(MeetingSuggestion suggestion)
+    {
+        string label = suggestion.Kind switch
+        {
+            MeetingSuggestionKind.Web => "Web answer",
+            MeetingSuggestionKind.Asked => "Answer",
+            _ => "Suggested answer"
+        };
+        StackPanel card = new();
+        card.Children.Add(new TextBlock
+        {
+            Text = $"{label} · {suggestion.Question.Speaker}: {Shorten(suggestion.Question.Text, 90)}",
+            Foreground = QuietText, FontSize = 11, TextWrapping = TextWrapping.Wrap
+        });
+        string body = suggestion.State == MeetingSuggestionState.Thinking ? "Thinking…" : suggestion.Text;
+        card.Children.Add(new TextBlock { Text = body, Foreground = TextBrush, FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) });
+        DockPanel buttons = new() { LastChildFill = false };
+        Button dismiss = PanelButton("Dismiss", () => { suggestions.Remove(suggestion); RenderSuggestions(); });
+        Button copy = PanelButton("Copy", () => actions.CopyText(suggestion.Text));
+        copy.Margin = dismiss.Margin = new Thickness(0, 0, 8, 0);
+        buttons.Children.Add(copy);
+        buttons.Children.Add(dismiss);
+        card.Children.Add(buttons);
+        return new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0x33, ScreenDrawingLayer.InkColor.R, ScreenDrawingLayer.InkColor.G, ScreenDrawingLayer.InkColor.B)),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 8, 0, 0),
+            Child = card
+        };
+    }
+
+    internal static string Shorten(string text, int maxLength) => text.Length <= maxLength ? text : text[..(maxLength - 1)].TrimEnd() + "…";
+
+    private string? savedNotesPath;
+
+    /// <summary>Stops the meeting; once its notes are saved the same button opens them and closes the panel.</summary>
+    private void StopOrOpenNotes()
+    {
+        if (savedNotesPath is { } notesFilePath)
+        {
+            actions.OpenFile(notesFilePath);
+            Close();
+            return;
+        }
+        stopButton.IsEnabled = answerButton.IsEnabled = searchButton.IsEnabled = false;
+        SetStatus("Saving the transcript and writing the notes…");
+        actions.Stop();
+    }
+
+    /// <summary>The meeting has ended and its notes are saved: the panel offers them.</summary>
+    public void ShowSaved(string notesFilePath)
+    {
+        savedNotesPath = notesFilePath;
+        SetStatus($"Notes saved: {notesFilePath}");
+        stopButton.Content = "Open notes";
+        stopButton.IsEnabled = true;
+    }
+
+    /// <summary>Saving failed (a full disk, a locked folder): Stop can be tried again.</summary>
+    public void ShowSaveFailed(string message)
+    {
+        SetStatus($"Couldn't save the notes: {message}");
+        stopButton.IsEnabled = true;
+    }
+
+    protected override void OnSourceInitialized(EventArgs eventArgs)
+    {
+        base.OnSourceInitialized(eventArgs);
+        handle = new WindowInteropHelper(this).Handle;
+        SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+        SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE); // Best effort: older Windows simply shows it in captures.
+        HwndSource.FromHwnd(handle).AddHook(OnWindowMessage); // A shown WPF window always has its source.
+        isHotkeyRegistered = registerHotkey(handle);
+        if (!isHotkeyRegistered) SetStatus("Ctrl+Shift+Space is taken by another app: use the Answer now button.");
+    }
+
+    protected override void OnClosed(EventArgs eventArgs)
+    {
+        if (isHotkeyRegistered) unregisterHotkey(handle);
+        isHotkeyRegistered = false;
+        base.OnClosed(eventArgs);
+    }
+
+    internal IntPtr OnWindowMessage(IntPtr windowHandle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message != WmHotkey || wParam.ToInt32() != HotkeyId) return IntPtr.Zero;
+        handled = true;
+        actions.AnswerNow();
+        return IntPtr.Zero;
+    }
+
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Claims ctrl+shift+space for the whole desktop; tests pass a fake.")]
+    private static bool RegisterAnswerHotkey(IntPtr windowHandle) => RegisterHotKey(windowHandle, HotkeyId, ModControl | ModShift | ModNoRepeat, VirtualKeySpace);
+
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Releases the real hotkey; tests pass a fake.")]
+    private static void UnregisterAnswerHotkey(IntPtr windowHandle) => UnregisterHotKey(windowHandle, HotkeyId);
+
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+
+    [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowLong(IntPtr windowHandle, int index);
+    [DllImport("user32.dll", SetLastError = true)] private static extern int SetWindowLong(IntPtr windowHandle, int index, int newLong);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowDisplayAffinity(IntPtr windowHandle, uint affinity);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr windowHandle, int id, uint modifiers, uint virtualKey);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr windowHandle, int id);
+}

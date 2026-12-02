@@ -1,0 +1,241 @@
+using System.IO;
+using System.Threading.Channels;
+using Clicky.Windows.AI;
+
+namespace Clicky.Windows.Meeting;
+
+/// <summary>Where a suggested answer came from: a question Clicky spotted, the answer-now hotkey, or the web-search button.</summary>
+internal enum MeetingSuggestionKind { Automatic, Asked, Web }
+
+/// <summary>Thinking until the first words arrive, then Streaming; Passed means the model saw nothing worth answering.</summary>
+internal enum MeetingSuggestionState { Thinking, Streaming, Done, Passed, Failed }
+
+/// <summary>One suggested answer card. Its text grows while the answer streams in.</summary>
+internal sealed class MeetingSuggestion(int id, MeetingSuggestionKind kind, MeetingLine question)
+{
+    public int Id { get; } = id;
+    public MeetingSuggestionKind Kind { get; } = kind;
+    public MeetingLine Question { get; } = question;
+    public string Text { get; internal set; } = "";
+    public MeetingSuggestionState State { get; internal set; } = MeetingSuggestionState.Thinking;
+}
+
+/// <summary>What a meeting session needs from the rest of the app; tests pass fakes.</summary>
+/// <param name="Transcribe">Speech to text for one piece (16 kHz mono), called on the session's decode thread.</param>
+/// <param name="SpeakerOf">A "Them" piece's speaker number within this meeting; voices are compared in memory only.</param>
+/// <param name="LiveBackend">Answers questions from a warm session that holds the meeting documents (no web search).</param>
+/// <param name="SearchBackend">The same, with web search, for the search button.</param>
+/// <param name="NotesBackend">The one pass after the call that writes the summary and action items.</param>
+/// <param name="IsClickySpeaking">True while Clicky's own voice plays: the PC's sound output then holds Clicky, not the call.</param>
+internal sealed record MeetingSessionParts(
+    Func<float[], string> Transcribe,
+    Func<float[], int> SpeakerOf,
+    ICompanionChatBackend LiveBackend,
+    ICompanionChatBackend SearchBackend,
+    ICompanionChatBackend NotesBackend,
+    string DocumentsText,
+    IReadOnlyList<string> DocumentNames,
+    Func<bool> IsClickySpeaking);
+
+/// <summary>
+/// One meeting: audio pieces from the two channels become transcript lines ("Me" for the microphone, "Speaker N" for the
+/// call's voices), a finished question from the other side gets a suggested answer, and stopping writes the notes file. No
+/// audio leaves this class: each piece is dropped once it is transcribed, and only the transcript and the notes are saved.
+/// </summary>
+internal sealed class MeetingSession
+{
+    /// <summary>How much of the conversation goes with each question: enough for the thread, small enough to stay fast.</summary>
+    internal static readonly TimeSpan RecentWindow = TimeSpan.FromMinutes(3);
+
+    private readonly MeetingSessionParts parts;
+    private readonly Channel<MeetingAudioPiece> pieces = Channel.CreateUnbounded<MeetingAudioPiece>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly Task decoding;
+    private readonly SemaphoreSlim answering = new(1, 1);
+    private readonly List<ConversationExchange> liveExchanges = [];
+    private readonly List<ConversationExchange> searchExchanges = [];
+    private MeetingLine? pendingAutomaticQuestion;
+    private int nextSuggestionId;
+
+    public MeetingTranscript Transcript { get; } = new();
+    public string LiveSystemPrompt { get; }
+
+    /// <summary>Asked questions are answered on their own; Clicky's own spotting can be switched off from the panel.</summary>
+    public bool AutoAnswer { get; set; } = true;
+
+    /// <summary>Raised on the decode thread with each new transcript line.</summary>
+    public event Action<MeetingLine>? LineAdded;
+
+    /// <summary>Raised (on any thread) when a suggestion is created and each time its text or state changes.</summary>
+    public event Action<MeetingSuggestion>? SuggestionChanged;
+
+    public MeetingSession(MeetingSessionParts parts)
+    {
+        this.parts = parts;
+        LiveSystemPrompt = MeetingPrompts.LiveAnswerSystemPrompt(parts.DocumentsText);
+        parts.LiveBackend.Prestart(LiveSystemPrompt, []); // The documents are read once now, not on the first question.
+        decoding = Task.Run(DecodePiecesAsync);
+    }
+
+    /// <summary>A piece cut at a pause on either channel (any thread).</summary>
+    public void AddPiece(MeetingAudioPiece piece)
+    {
+        // Clicky's own voice comes back through the PC's sound output: it isn't the call.
+        if (piece.Channel == MeetingChannel.Them && parts.IsClickySpeaking()) return;
+        pieces.Writer.TryWrite(piece);
+    }
+
+    private async Task DecodePiecesAsync()
+    {
+        await foreach (MeetingAudioPiece piece in pieces.Reader.ReadAllAsync())
+        {
+            string text;
+            string speaker;
+            try
+            {
+                text = parts.Transcribe(piece.Samples).Trim();
+                if (text.Length == 0) continue;
+                speaker = piece.Channel == MeetingChannel.Me ? "Me" : $"Speaker {parts.SpeakerOf(piece.Samples)}";
+            }
+            catch (Exception exception)
+            {
+                Console.WriteLine($"Meeting: a {piece.Channel} piece at {piece.Start:hh\\:mm\\:ss} couldn't be transcribed ({exception.GetType().Name}).");
+                continue;
+            }
+            MeetingLine line = new(piece.Start, speaker, text);
+            Transcript.Add(line);
+            LineAdded?.Invoke(line);
+            if (piece.Channel == MeetingChannel.Them && AutoAnswer && QuestionDetector.IsQuestion(text)) _ = AnswerAutomaticallyAsync(line);
+        }
+    }
+
+    /// <summary>
+    /// The newest question waits while an answer is running, and older waiting ones are dropped: one session answers one at a
+    /// time, and by the time it is free only the latest question still matters.
+    /// </summary>
+    private async Task AnswerAutomaticallyAsync(MeetingLine question)
+    {
+        lock (liveExchanges) pendingAutomaticQuestion = question;
+        await answering.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            MeetingLine? latest;
+            lock (liveExchanges)
+            {
+                latest = pendingAutomaticQuestion;
+                pendingAutomaticQuestion = null;
+            }
+            if (latest is not null) await AnswerLockedAsync(latest, MeetingSuggestionKind.Automatic).ConfigureAwait(false);
+        }
+        finally
+        {
+            answering.Release();
+        }
+    }
+
+    /// <summary>The answer-now hotkey or button: the latest line from the other side, else the latest line at all.</summary>
+    public Task<MeetingSuggestion?> AnswerNowAsync() => AskAsync(MeetingSuggestionKind.Asked);
+
+    /// <summary>The search button: the same question, answered with web search in a second session so live answers stay quick.</summary>
+    public Task<MeetingSuggestion?> SearchWebAsync() => AskAsync(MeetingSuggestionKind.Web);
+
+    private async Task<MeetingSuggestion?> AskAsync(MeetingSuggestionKind kind)
+    {
+        IReadOnlyList<MeetingLine> lines = Transcript.Snapshot();
+        MeetingLine? question = lines.LastOrDefault(line => line.Speaker != "Me") ?? lines.LastOrDefault();
+        if (question is null) return null;
+        // The web search runs in its own session, so it doesn't wait behind a live answer.
+        if (kind == MeetingSuggestionKind.Web) return await AnswerLockedAsync(question, kind).ConfigureAwait(false);
+        await answering.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await AnswerLockedAsync(question, kind).ConfigureAwait(false);
+        }
+        finally
+        {
+            answering.Release();
+        }
+    }
+
+    private async Task<MeetingSuggestion> AnswerLockedAsync(MeetingLine question, MeetingSuggestionKind kind)
+    {
+        MeetingSuggestion suggestion = new(Interlocked.Increment(ref nextSuggestionId), kind, question);
+        SuggestionChanged?.Invoke(suggestion);
+        bool isWeb = kind == MeetingSuggestionKind.Web;
+        List<ConversationExchange> exchanges = isWeb ? searchExchanges : liveExchanges;
+        IReadOnlyList<MeetingLine> recent = Transcript.Recent(RecentWindow);
+        string userPrompt = isWeb ? MeetingPrompts.WebAnswerUserPrompt(recent, question)
+            : MeetingPrompts.LiveAnswerUserPrompt(recent, question, askedByUser: kind == MeetingSuggestionKind.Asked);
+        CompanionChatRequest request;
+        lock (exchanges)
+            request = new CompanionChatRequest(LiveSystemPrompt, [], [.. exchanges], userPrompt) { HistoryVersion = exchanges.Count };
+        try
+        {
+            ICompanionChatBackend backend = isWeb ? parts.SearchBackend : parts.LiveBackend;
+            string answer = await backend.GetResponseTextAsync(request, CancellationToken.None, delta =>
+            {
+                lock (suggestion)
+                {
+                    suggestion.Text += delta;
+                    suggestion.State = MeetingSuggestionState.Streaming;
+                }
+                SuggestionChanged?.Invoke(suggestion);
+            }).ConfigureAwait(false);
+            lock (exchanges) exchanges.Add(new ConversationExchange(userPrompt, answer));
+            lock (suggestion)
+            {
+                suggestion.Text = answer.Trim();
+                suggestion.State = kind == MeetingSuggestionKind.Automatic && IsPass(answer) ? MeetingSuggestionState.Passed : MeetingSuggestionState.Done;
+            }
+        }
+        catch (Exception exception)
+        {
+            lock (suggestion)
+            {
+                suggestion.Text = $"Couldn't get an answer: {exception.Message}";
+                suggestion.State = MeetingSuggestionState.Failed;
+            }
+        }
+        SuggestionChanged?.Invoke(suggestion);
+        return suggestion;
+    }
+
+    internal static bool IsPass(string answer) => answer.Trim().TrimEnd('.').Equals("PASS", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The call has ended: the pieces still waiting are transcribed, then the notes pass runs and the notes file is written
+    /// into <paramref name="meetingsFolder"/>. The transcript is saved even when the notes pass fails. Returns the file's path.
+    /// </summary>
+    public async Task<string> FinishAsync(string meetingsFolder, DateTime startedAt, TimeSpan duration, CancellationToken cancellationToken)
+    {
+        pieces.Writer.TryComplete();
+        await decoding.ConfigureAwait(false);
+        IReadOnlyList<MeetingLine> lines = Transcript.Snapshot();
+        string? notesJson = null;
+        if (lines.Count > 0)
+        {
+            try
+            {
+                CompanionChatRequest request = new(MeetingPrompts.NotesSystemPrompt, [], [],
+                    MeetingPrompts.NotesUserPrompt(lines, parts.DocumentNames.Count > 0 ? string.Join(", ", parts.DocumentNames) : null));
+                notesJson = await parts.NotesBackend.GetResponseTextAsync(request, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                Console.WriteLine($"Meeting: the notes pass failed ({exception.GetType().Name}); saving the transcript alone.");
+            }
+        }
+        MeetingNotes? notes = notesJson is null ? null : MeetingNotes.Parse(notesJson, lines);
+        string markdown = MeetingNotes.RenderMarkdown(notes, lines, startedAt, duration);
+        Directory.CreateDirectory(meetingsFolder);
+        string filePath = UniquePath(meetingsFolder, $"{startedAt:yyyy-MM-dd HHmm} meeting");
+        await File.WriteAllTextAsync(filePath, markdown, cancellationToken).ConfigureAwait(false);
+        return filePath;
+    }
+
+    internal static string UniquePath(string folder, string baseName)
+    {
+        string filePath = Path.Combine(folder, baseName + ".md");
+        for (int number = 2; File.Exists(filePath); number++) filePath = Path.Combine(folder, $"{baseName} ({number}).md");
+        return filePath;
+    }
+}

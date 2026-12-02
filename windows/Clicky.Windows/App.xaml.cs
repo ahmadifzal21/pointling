@@ -204,10 +204,13 @@ public partial class App : Application
         clickyConfigurationStore.ConfigurationChanged += parts.ApplyDictationSettings;
 
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
+        Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher);
         trayContextMenu = new TrayContextMenu(clickyConfigurationStore, askAboutScreenRequested: typedScreenQuestionRunner.Run,
             testPointingRequested: pointingTestTour.Run, speakTestLineRequested: parts.SpeakTestLine,
             saveDebugScreenshotsRequested: parts.SaveDebugScreenshots, quitRequested: Shutdown,
-            showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory);
+            showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory,
+            meetingRequested: meetingController.Toggle);
+        meetingController.RunningChanged += trayContextMenu.SetMeetingRunning;
         trayIconManager = new TrayIconManager(trayContextMenu.ContextMenuStrip);
         trayIconManager.TrayIconLeftClicked += companionPanelWindow.TogglePanel;
         Console.WriteLine($"tray ready +{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:F0} ms from process start");

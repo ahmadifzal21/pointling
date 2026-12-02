@@ -1,0 +1,279 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
+using Clicky.Windows.Meeting;
+
+namespace Clicky.Windows.Tests;
+
+/// <summary>
+/// Speaker separation for meeting mode without the 29.6 MB CAM++ model: the filterbank against a kaldi-native-fbank reference,
+/// the embedder against a tiny ONNX graph with CAM++'s input, output and metadata, and the clusterer with hand-made vectors.
+/// </summary>
+public sealed class MeetingSpeakerTests : IDisposable
+{
+    private readonly string temporaryFolder = Path.Combine(Path.GetTempPath(), "ClickyTests", "Speaker-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(temporaryFolder)) Directory.Delete(temporaryFolder, recursive: true);
+    }
+
+    // --- KaldiFbank ------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void Fbank_MatchesKaldiNativeFbank_OnTheReferenceSignal()
+    {
+        CampPlusReference reference = CampPlusReference.Load();
+
+        float[] features = KaldiFbank.Compute(reference.Samples, sampleScale: 1);
+
+        Assert.Equal(reference.Features.Length, features.Length);
+        float largestDifference = features.Zip(reference.Features, (actual, expected) => Math.Abs(actual - expected)).Max();
+        Assert.True(largestDifference < 1e-5f, $"Largest log-mel difference {largestDifference}");
+    }
+
+    [Fact]
+    public void Fbank_HasNoFramesUnder25Milliseconds_AndFloorsSilenceAtFloatEpsilon()
+    {
+        Assert.Equal(0, KaldiFbank.FrameCount(399));
+        Assert.Empty(KaldiFbank.Compute(new float[399], 1));
+        Assert.Equal(3, KaldiFbank.FrameCount(400 + 2 * 160 + 159));
+
+        float[] silence = KaldiFbank.Compute(new float[400], 1);
+
+        Assert.Equal(KaldiFbank.BinCount, silence.Length);
+        Assert.All(silence, value => Assert.Equal(MathF.Log(1.1920929e-7f), value));
+    }
+
+    [Fact]
+    public void Fbank_SubtractMean_CentresEachBinOverTheFrames()
+    {
+        float[] features = new float[2 * KaldiFbank.BinCount];
+        features[0] = 1;
+        features[KaldiFbank.BinCount] = 3;
+        features[KaldiFbank.BinCount + 5] = 4;
+
+        KaldiFbank.SubtractMean(features);
+
+        Assert.Equal([-1f, 1f], [features[0], features[KaldiFbank.BinCount]]);
+        Assert.Equal([-2f, 2f], [features[5], features[KaldiFbank.BinCount + 5]]);
+        Assert.Equal(0f, features[1]);
+    }
+
+    // --- SpeakerEmbedder -------------------------------------------------------------------------------------------------
+
+    /// <summary>A stand-in CAM++: "embedding" is each mel bin's largest value over the frames, so the features that went in show.</summary>
+    private string WriteTinyModel(string fileName, params (string Key, string Value)[] metadata)
+    {
+        Directory.CreateDirectory(temporaryFolder);
+        string modelFilePath = Path.Combine(temporaryFolder, fileName);
+        File.WriteAllBytes(modelFilePath, TinyOnnx.ReduceMaxOverFrames(metadata));
+        return modelFilePath;
+    }
+
+    private static float[] Normalised(float[] vector)
+    {
+        float length = MathF.Sqrt(vector.Sum(value => value * value));
+        return [.. vector.Select(value => value / length)];
+    }
+
+    private static float[] LargestPerBin(float[] features) =>
+        [.. Enumerable.Range(0, KaldiFbank.BinCount).Select(bin => features.Where((_, index) => index % KaldiFbank.BinCount == bin).Max())];
+
+    [Fact]
+    public void Embedder_SubtractsTheMeanAndKeepsSamplesInPlusMinusOne_WhenTheMetadataSaysSo()
+    {
+        using SpeakerEmbedder embedder = new(WriteTinyModel("campplus.onnx", ("normalize_samples", "1"), ("feature_normalize_type", "global-mean")));
+        float[] samples = CampPlusReference.Load().Samples;
+
+        float[]? embedding = embedder.Embed(samples);
+
+        float[] features = KaldiFbank.Compute(samples, 1);
+        KaldiFbank.SubtractMean(features);
+        float[] expected = Normalised(LargestPerBin(features));
+        Assert.NotNull(embedding);
+        Assert.Equal(1, embedding.Sum(value => value * value), 4);
+        Assert.All(embedding.Zip(expected), pair => Assert.Equal(pair.Second, pair.First, 5));
+    }
+
+    [Fact]
+    public void Embedder_ScalesSamplesBy32768AndSkipsTheMean_WhenTheMetadataSaysSo()
+    {
+        using SpeakerEmbedder embedder = new(WriteTinyModel("kaldi-range.onnx", ("normalize_samples", "0")));
+        float[] samples = CampPlusReference.Load().Samples;
+
+        float[]? embedding = embedder.Embed(samples);
+
+        float[] expected = Normalised(LargestPerBin(KaldiFbank.Compute(samples, 32768)));
+        Assert.All(embedding!.Zip(expected), pair => Assert.Equal(pair.Second, pair.First, 5));
+    }
+
+    [Fact]
+    public void Embedder_DefaultsToPlusMinusOneWithoutTheMean_AndGivesNothingUnderHalfASecond()
+    {
+        using SpeakerEmbedder embedder = new(WriteTinyModel("no-metadata.onnx"));
+        float[] samples = CampPlusReference.Load().Samples;
+
+        Assert.Null(embedder.Embed(new float[SpeakerEmbedder.MinimumSamples - 1]));
+        float[] expected = Normalised(LargestPerBin(KaldiFbank.Compute(samples, 1)));
+        Assert.All(embedder.Embed(samples)!.Zip(expected), pair => Assert.Equal(pair.Second, pair.First, 5));
+    }
+
+    [Fact]
+    public void Embedder_RefusesAFeatureNormalisationItDoesNotKnow()
+    {
+        string modelFilePath = WriteTinyModel("other.onnx", ("feature_normalize_type", "per-utterance-variance"));
+
+        InvalidDataException exception = Assert.Throws<InvalidDataException>(() => new SpeakerEmbedder(modelFilePath));
+
+        Assert.Contains("per-utterance-variance", exception.Message);
+    }
+
+    /// <summary>Serves one file's bytes and counts the requests.</summary>
+    private sealed class OneFileServer(byte[] fileBytes) : HttpMessageHandler
+    {
+        public List<string> RequestedUrls { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestedUrls.Add(request.RequestUri!.ToString());
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(fileBytes) });
+        }
+    }
+
+    [Fact]
+    public async Task Embedder_LoadAsync_DownloadsOnce_ChecksTheHash_AndLoads()
+    {
+        byte[] modelBytes = TinyOnnx.ReduceMaxOverFrames([("feature_normalize_type", "global-mean")]);
+        string sha256 = Convert.ToHexString(SHA256.HashData(modelBytes)).ToLowerInvariant();
+        OneFileServer server = new(modelBytes);
+        string modelFilePath = Path.Combine(temporaryFolder, "models", SpeakerEmbedder.ModelFileName);
+        List<string> statuses = [];
+
+        using (SpeakerEmbedder embedder = await SpeakerEmbedder.LoadAsync(modelFilePath, "https://example.test/campplus.onnx", sha256,
+                   new HttpClient(server), statuses.Add, CancellationToken.None))
+            Assert.NotNull(embedder.Embed(CampPlusReference.Load().Samples));
+        using (await SpeakerEmbedder.LoadAsync(modelFilePath, "https://example.test/campplus.onnx", sha256, new HttpClient(server), statuses.Add, CancellationToken.None))
+        {
+        }
+
+        Assert.Equal(["https://example.test/campplus.onnx"], server.RequestedUrls);
+        Assert.Contains("Downloading speaker model: 100%", statuses);
+        Assert.Equal(["Loading speaker model...", "Speaker model ready.", "Loading speaker model...", "Speaker model ready."], statuses.TakeLast(4));
+    }
+
+    [Fact]
+    public async Task Embedder_LoadAsync_DeletesAFileWithTheWrongHash()
+    {
+        string modelFilePath = WriteTinyModel(SpeakerEmbedder.ModelFileName);
+
+        InvalidDataException exception = await Assert.ThrowsAsync<InvalidDataException>(() => SpeakerEmbedder.LoadAsync(modelFilePath,
+            "https://example.test/unused", SpeakerEmbedder.ModelSha256, new HttpClient(new OneFileServer([])), _ => { }, CancellationToken.None));
+
+        Assert.Equal($"{SpeakerEmbedder.ModelFileName} doesn't match its expected hash.", exception.Message);
+        Assert.False(File.Exists(modelFilePath)); // Downloaded again next time, instead of being loaded.
+    }
+
+    // --- SpeakerClusterer ------------------------------------------------------------------------------------------------
+
+    private static float[] AtAngle(double degrees) => [(float)Math.Cos(degrees * Math.PI / 180), (float)Math.Sin(degrees * Math.PI / 180)];
+
+    [Fact]
+    public void Clusterer_JoinsASimilarVoice_StartsANewSpeakerForADifferentOne_AndGivesShortPiecesThePreviousSpeaker()
+    {
+        SpeakerClusterer clusterer = new(similarityThreshold: 0.8f);
+
+        Assert.Equal(1, clusterer.Assign(null)); // Too short, and nobody has spoken yet.
+        Assert.Equal(1, clusterer.Assign(AtAngle(0)));
+        Assert.Equal(1, clusterer.Assign(AtAngle(30))); // cos 30° = 0.87.
+        Assert.Equal(2, clusterer.Assign(AtAngle(90)));
+        Assert.Equal(2, clusterer.Assign(null));
+        Assert.Equal(1, clusterer.Assign(AtAngle(10)));
+        Assert.Equal(2, clusterer.SpeakerCount);
+        Assert.Equal(1, clusterer.Assign(null));
+    }
+
+    [Fact]
+    public void Clusterer_MovesASpeakersCentroidTowardsItsNewUtterances()
+    {
+        SpeakerClusterer clusterer = new(similarityThreshold: 0.8f);
+        clusterer.Assign(AtAngle(0));
+        clusterer.Assign(AtAngle(36)); // cos 0.81: joins, and the centroid moves to 18°.
+
+        // 53.1° is cos 0.60 from the first utterance, a new speaker against it alone, but cos 0.82 from the moved centroid.
+        Assert.Equal(1, clusterer.Assign(AtAngle(53.1)));
+    }
+
+    [Fact]
+    public void Clusterer_Clear_StartsANewMeeting()
+    {
+        SpeakerClusterer clusterer = new();
+        clusterer.Assign(AtAngle(0));
+        clusterer.Assign(AtAngle(180));
+        clusterer.Clear();
+
+        Assert.Equal(0, clusterer.SpeakerCount);
+        Assert.Equal(1, clusterer.Assign(null));
+        Assert.Equal(1, clusterer.Assign(AtAngle(180)));
+        Assert.Equal(1, clusterer.SpeakerCount);
+    }
+
+    // --- Fixtures --------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// MeetingFixtures/campplus-reference.bin (145 KB), made 2 Dec 2026 by a throwaway Python script with kaldi-native-fbank 1.23.3,
+    /// onnxruntime 1.32 and the real CAM++ model: 1.5 s of a deterministic voice-like signal (a vibrato 140 Hz tone with 11
+    /// harmonics, a 2.5 Hz envelope, LCG noise), its 148×80 filterbank (3D-Speaker's options, samples in ±1), and the
+    /// L2-normalised embedding of the mean-subtracted features. Layout: int32 sample, frame and embedding counts, then float32s.
+    /// </summary>
+    internal sealed record CampPlusReference(float[] Samples, float[] Features, float[] Embedding)
+    {
+        public static CampPlusReference Load([CallerFilePath] string testSourcePath = "")
+        {
+            using BinaryReader reader = new(File.OpenRead(Path.Combine(Path.GetDirectoryName(testSourcePath)!, "MeetingFixtures", "campplus-reference.bin")));
+            int sampleCount = reader.ReadInt32(), frameCount = reader.ReadInt32(), embeddingLength = reader.ReadInt32();
+            float[] Read(int count) => [.. Enumerable.Range(0, count).Select(_ => reader.ReadSingle())];
+            return new CampPlusReference(Read(sampleCount), Read(frameCount * KaldiFbank.BinCount), Read(embeddingLength));
+        }
+    }
+
+    /// <summary>ONNX protobuf written by hand (field numbers from onnx.proto), so no model is downloaded.</summary>
+    private static class TinyOnnx
+    {
+        public static byte[] ReduceMaxOverFrames((string Key, string Value)[] metadata)
+        {
+            const int floatType = 1, intAttribute = 2, intsAttribute = 7;
+            byte[] node = Message(1,
+            [
+                .. Text(1, "x"), .. Text(2, "embedding"), .. Text(4, "ReduceMax"),
+                .. Message(5, [.. Text(1, "axes"), .. Varint(20, intsAttribute), .. Varint(8, 1)]),
+                .. Message(5, [.. Text(1, "keepdims"), .. Varint(20, intAttribute), .. Varint(3, 0)]),
+            ]);
+            byte[] graph = [.. node, .. Text(2, "tiny-campplus"), .. Message(11, ValueInfo("x", floatType)), .. Message(12, ValueInfo("embedding", floatType))];
+            return
+            [
+                .. Varint(1, 7), .. Message(8, Varint(2, 13)), .. Message(7, graph),
+                .. metadata.SelectMany(entry => Message(14, [.. Text(1, entry.Key), .. Text(2, entry.Value)])),
+            ];
+        }
+
+        private static byte[] ValueInfo(string name, int elementType) => [.. Text(1, name), .. Message(2, Message(1, Varint(1, elementType)))];
+
+        private static byte[] Message(int field, byte[] content) => [.. VarintBytes((ulong)(field << 3 | 2)), .. VarintBytes((ulong)content.Length), .. content];
+
+        private static byte[] Text(int field, string value) => Message(field, Encoding.UTF8.GetBytes(value));
+
+        private static byte[] Varint(int field, long value) => [.. VarintBytes((ulong)(field << 3)), .. VarintBytes((ulong)value)];
+
+        private static byte[] VarintBytes(ulong value)
+        {
+            List<byte> bytes = [];
+            for (; value >= 0x80; value >>= 7) bytes.Add((byte)(value | 0x80));
+            bytes.Add((byte)value);
+            return [.. bytes];
+        }
+    }
+}

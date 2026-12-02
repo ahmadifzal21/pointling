@@ -158,6 +158,25 @@ public sealed class TrayMenuAndIconCoverageTests
         testAction(rig);
     });
 
+    [Fact]
+    public void TheMeetingItem_StartsOrStopsAMeeting_AndOnlyShowsWhenWired()
+    {
+        using MenuRig rig = new(null);
+        Assert.DoesNotContain(rig.Menu.ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripMenuItem>(), item => item.Text!.Contains("meeting notes"));
+        int toggles = 0;
+        using TrayContextMenu menu = new(rig.Store, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { },
+            meetingRequested: () => toggles++);
+
+        Item(menu, "Start meeting notes").PerformClick();
+        menu.SetMeetingRunning(true);
+        Assert.Equal("Stop meeting notes", menu.MeetingMenuText);
+        Item(menu, "Stop meeting notes").PerformClick();
+        menu.SetMeetingRunning(false);
+
+        Assert.Equal("Start meeting notes", menu.MeetingMenuText);
+        Assert.Equal(2, toggles);
+    }
+
     private static System.Windows.Forms.ToolStripMenuItem Item(TrayContextMenu menu, string text) =>
         menu.ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().Single(item => item.Text == text);
 

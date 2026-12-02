@@ -45,6 +45,8 @@ Licensed by NVIDIA Corporation under the NVIDIA Open Model License.
 | [NAudio](https://github.com/naudio/NAudio) | MIT |
 | [LLamaSharp](https://github.com/SciSharp/LLamaSharp), with [llama.cpp](https://github.com/ggml-org/llama.cpp) | MIT |
 | [Foundry Local](https://github.com/microsoft/Foundry-Local) SDK | MIT |
+| [PdfPig](https://github.com/UglyToad/PdfPig) (reads meeting PDFs) | Apache-2.0 |
+| [Open XML SDK](https://github.com/dotnet/Open-XML-SDK) (reads meeting DOCX and PPTX files) | MIT |
 
 Clicky downloads the models above from their own repositories on first use; only Kokoro v1.0's voice files ship inside
 Clicky's build (from the KokoroSharp package). The Apache License 2.0 that covers them is in [LICENSE-APACHE](LICENSE-APACHE),

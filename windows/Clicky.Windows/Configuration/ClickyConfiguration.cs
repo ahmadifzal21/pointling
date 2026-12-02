@@ -62,6 +62,9 @@ public sealed class ClickyConfiguration
     /// <summary>The conversation history peek at the top of the screen.</summary>
     public HistorySettings History { get; set; } = new();
 
+    /// <summary>Meeting notes: transcribes a call from this PC's microphone and sound output, suggests answers, writes notes.</summary>
+    public MeetingSettings Meeting { get; set; } = new();
+
     /// <summary>How long the blue cursor's bubbles and drawings stay on screen.</summary>
     public OverlaySettings Overlay { get; set; } = new();
 
@@ -222,6 +225,21 @@ public sealed class AgentSettings
 
     /// <summary>Each job gets a folder in here (environment variables are expanded).</summary>
     public string JobsFolder { get; set; } = @"%USERPROFILE%\Clicky Jobs";
+}
+
+public sealed class MeetingSettings
+{
+    /// <summary>Suggest an answer by itself when someone on the call finishes a question (the panel can switch it off too).</summary>
+    public bool AutoAnswer { get; set; } = true;
+
+    /// <summary>The Claude model that writes the summary and action items after the call; one slow, careful pass.</summary>
+    public string NotesModel { get; set; } = "opus";
+
+    /// <summary>
+    /// Where the notes files go, with a "docs" folder inside for the documents a meeting should know (previous notes, slides,
+    /// PDFs, Word files). Null: a "meetings" folder beside the models folder.
+    /// </summary>
+    public string? Folder { get; set; }
 }
 
 public sealed class HistorySettings

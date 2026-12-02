@@ -18,11 +18,18 @@ internal sealed class TrayContextMenu : IDisposable
     private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Forms.ToolStripMenuItem OptionItem, BackendPickerOption Option)> backendOptionMenuItems = [];
     private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Forms.ToolStripMenuItem Submenu)> pickerSubmenus = [];
 
+    private readonly System.Windows.Forms.ToolStripMenuItem meetingMenuItem = new("Start meeting notes");
+
     public System.Windows.Forms.ContextMenuStrip ContextMenuStrip { get; } = new();
+
+    /// <summary>The meeting item starts a meeting, or stops the running one.</summary>
+    public void SetMeetingRunning(bool isRunning) => meetingMenuItem.Text = isRunning ? "Stop meeting notes" : "Start meeting notes";
+
+    internal string MeetingMenuText => meetingMenuItem.Text;
 
     public TrayContextMenu(ClickyConfigurationStore clickyConfigurationStore, Action askAboutScreenRequested, Action testPointingRequested,
         Action speakTestLineRequested, Action saveDebugScreenshotsRequested, Action quitRequested,
-        Action showConversationRequested, Action clearConversationHistoryRequested)
+        Action showConversationRequested, Action clearConversationHistoryRequested, Action? meetingRequested = null)
     {
         this.clickyConfigurationStore = clickyConfigurationStore;
 
@@ -60,6 +67,11 @@ internal sealed class TrayContextMenu : IDisposable
         ContextMenuStrip.Items.Add("Clear conversation history…", image: null, onClick: (_, _) => clearConversationHistoryRequested());
         ContextMenuStrip.Items.Add("Open config file", image: null,
             onClick: (_, _) => BackendRoutingPickerRows.OpenConfigurationFileInEditor(clickyConfigurationStore.ConfigurationFilePath));
+        if (meetingRequested is not null)
+        {
+            meetingMenuItem.Click += (_, _) => meetingRequested();
+            ContextMenuStrip.Items.Add(meetingMenuItem);
+        }
         // Debug: the whole answer path (capture, routed backend, bubble, pointing) with a typed question instead of voice.
         ContextMenuStrip.Items.Add("Ask about my screen (typed)", image: null, onClick: (_, _) => askAboutScreenRequested());
         // Debug: flies to known spots on every monitor to check pointing at the user's scaling settings.

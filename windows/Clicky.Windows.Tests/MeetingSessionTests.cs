@@ -1,0 +1,358 @@
+using System.IO;
+using Clicky.Windows.AI;
+using Clicky.Windows.Configuration;
+using Clicky.Windows.Meeting;
+
+namespace Clicky.Windows.Tests;
+
+public sealed class MeetingSessionTests : IDisposable
+{
+    private readonly string folder = Path.Combine(Path.GetTempPath(), $"clicky-meeting-{Guid.NewGuid():N}");
+
+    public void Dispose()
+    {
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+    }
+
+    /// <summary>Answers with a scripted reply, streamed in two pieces; a gate holds it until a test releases it.</summary>
+    private sealed class ScriptedBackend(Func<CompanionChatRequest, string> reply) : ICompanionChatBackend
+    {
+        public List<CompanionChatRequest> Requests { get; } = [];
+        public List<string> Prestarted { get; } = [];
+        public TaskCompletionSource? Gate { get; set; }
+        public ChatBackendKind BackendKind => ChatBackendKind.ClaudeCodeCli;
+        public string DisplayName => "scripted";
+        public void Prestart(string systemPrompt, IReadOnlyList<LabeledScreenshotImage> screenshots) => Prestarted.Add(systemPrompt);
+
+        public int RequestCount
+        {
+            get { lock (Requests) return Requests.Count; }
+        }
+
+        public async Task<string> GetResponseTextAsync(CompanionChatRequest request, CancellationToken cancellationToken, Action<string>? onTextDelta = null)
+        {
+            lock (Requests) Requests.Add(request);
+            if (Gate is { } gate) await gate.Task;
+            string text = reply(request);
+            onTextDelta?.Invoke(text[..(text.Length / 2)]);
+            onTextDelta?.Invoke(text[(text.Length / 2)..]);
+            return text;
+        }
+    }
+
+    private const string NotesJson = """{"title":"Weekly sync","summary":["We agreed the launch date"],"decisions":[],"openQuestions":[],"actionItems":[]}""";
+
+    private sealed class Rig
+    {
+        private float nextId = 1;
+
+        public ScriptedBackend Live { get; }
+        public ScriptedBackend Search { get; } = new(_ => "It shipped in March (example.com).");
+        public ScriptedBackend Notes { get; }
+        public bool IsClickySpeaking { get; set; }
+        public Dictionary<float, string> Texts { get; } = [];
+        public Dictionary<float, int> Speakers { get; } = [];
+        public List<MeetingSuggestion> Changes { get; } = [];
+        public List<(int Id, MeetingSuggestionState State)> StateLog { get; } = []; // Each change as it happened: the object itself moves on.
+        public List<MeetingLine> Lines { get; } = [];
+        public MeetingSession Session { get; }
+
+        public Rig(string documents = "", Func<CompanionChatRequest, string>? liveReply = null, Func<CompanionChatRequest, string>? notesReply = null,
+            bool isWatched = true)
+        {
+            Live = new ScriptedBackend(liveReply ?? (_ => "Yes, by Friday.\n- The draft is ready"));
+            Notes = new ScriptedBackend(notesReply ?? (_ => NotesJson));
+            Session = new MeetingSession(new MeetingSessionParts(
+                Transcribe: samples => Texts.TryGetValue(samples[0], out string? text) ? text : throw new InvalidOperationException("no model"),
+                SpeakerOf: samples => Speakers.GetValueOrDefault(samples[0], 1),
+                LiveBackend: Live, SearchBackend: Search, NotesBackend: Notes,
+                DocumentsText: documents, DocumentNames: documents.Length > 0 ? ["brief.pdf"] : [],
+                IsClickySpeaking: () => IsClickySpeaking));
+            if (!isWatched) return;
+            Session.SuggestionChanged += suggestion =>
+            {
+                lock (Changes)
+                {
+                    Changes.Add(suggestion);
+                    StateLog.Add((suggestion.Id, suggestion.State));
+                }
+            };
+            Session.LineAdded += line => { lock (Lines) Lines.Add(line); };
+        }
+
+        /// <summary>A piece whose first sample identifies the text it transcribes to.</summary>
+        public void Say(MeetingChannel channel, string text, int speaker = 1, double atSeconds = 0)
+        {
+            float id = nextId++;
+            Texts[id] = text;
+            Speakers[id] = speaker;
+            Session.AddPiece(new MeetingAudioPiece(channel, TimeSpan.FromSeconds(atSeconds), TimeSpan.FromSeconds(atSeconds + 1), [id]));
+        }
+
+        public void SayUntranscribable(MeetingChannel channel) =>
+            Session.AddPiece(new MeetingAudioPiece(channel, TimeSpan.Zero, TimeSpan.FromSeconds(1), [-1f]));
+
+        public int LineCount
+        {
+            get { lock (Lines) return Lines.Count; }
+        }
+
+        public MeetingSuggestionState[] StatesOf(int suggestionId)
+        {
+            lock (Changes) return [.. StateLog.Where(change => change.Id == suggestionId).Select(change => change.State)];
+        }
+
+        public MeetingSuggestion[] Finished()
+        {
+            lock (Changes)
+                return [.. Changes.Where(change => change.State is not (MeetingSuggestionState.Thinking or MeetingSuggestionState.Streaming)).DistinctBy(change => change.Id)];
+        }
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        for (int attempt = 0; attempt < 500 && !condition(); attempt++) await Task.Delay(10);
+        Assert.True(condition(), "timed out");
+    }
+
+    [Fact]
+    public async Task Pieces_BecomeLines_MeForTheMicrophone_AndNumberedSpeakersForTheCall()
+    {
+        Rig rig = new();
+        rig.Say(MeetingChannel.Me, "Morning all.");
+        rig.Say(MeetingChannel.Them, "Hi there.", speaker: 2, atSeconds: 2);
+        rig.Say(MeetingChannel.Them, "   ", atSeconds: 3); // Nothing heard: no line.
+        rig.SayUntranscribable(MeetingChannel.Them); // A failed decode is skipped, and the next piece still comes through.
+        rig.Say(MeetingChannel.Them, "Shall we start", speaker: 1, atSeconds: 4);
+        await WaitForAsync(() => rig.LineCount == 3);
+
+        Assert.Equal(["Me: Morning all.", "Speaker 2: Hi there.", "Speaker 1: Shall we start"], rig.Lines.Select(line => $"{line.Speaker}: {line.Text}"));
+        Assert.Equal(TimeSpan.FromSeconds(2), rig.Lines[1].Start);
+        Assert.Equal([rig.Session.LiveSystemPrompt], rig.Live.Prestarted); // The documents are read before the first question.
+    }
+
+    [Fact]
+    public async Task WhileClickySpeaks_TheSoundOutputIsClicky_SoItsPiecesAreDropped_ButTheMicrophoneStillCounts()
+    {
+        Rig rig = new() { IsClickySpeaking = true };
+        rig.Say(MeetingChannel.Them, "Opening Settings now.");
+        rig.Say(MeetingChannel.Me, "Thanks.");
+        await WaitForAsync(() => rig.LineCount == 1);
+        await Task.Delay(50);
+
+        Assert.Equal("Me", Assert.Single(rig.Lines).Speaker);
+    }
+
+    [Fact]
+    public async Task AQuestionFromTheCall_GetsASuggestedAnswer_ThatStreamsIn_FromTheWarmSessionWithTheDocuments()
+    {
+        Rig rig = new("=== brief.pdf ===\nLaunch is on Friday.");
+        rig.Say(MeetingChannel.Them, "Can you confirm the launch date?", speaker: 2);
+        await WaitForAsync(() => rig.Finished().Length == 1);
+
+        MeetingSuggestion answer = Assert.Single(rig.Finished());
+        Assert.Equal(MeetingSuggestionKind.Automatic, answer.Kind);
+        Assert.Equal(MeetingSuggestionState.Done, answer.State);
+        Assert.Equal("Yes, by Friday.\n- The draft is ready", answer.Text);
+        Assert.Equal("Speaker 2", answer.Question.Speaker);
+        Assert.Equal([MeetingSuggestionState.Thinking, MeetingSuggestionState.Streaming, MeetingSuggestionState.Done], rig.StatesOf(answer.Id).Distinct());
+        CompanionChatRequest request = Assert.Single(rig.Live.Requests);
+        Assert.Equal(rig.Session.LiveSystemPrompt, request.SystemPrompt);
+        Assert.Contains("Launch is on Friday.", request.SystemPrompt);
+        Assert.Equal(0, request.HistoryVersion);
+        Assert.Contains("Can you confirm the launch date?", request.UserPrompt);
+        Assert.Empty(rig.Search.Requests);
+    }
+
+    [Fact]
+    public async Task EachAnswer_JoinsTheSessionsHistory_SoTheNextRequestMatchesTheLiveSession()
+    {
+        Rig rig = new();
+        rig.Say(MeetingChannel.Them, "What's the budget?");
+        await WaitForAsync(() => rig.Finished().Length == 1);
+        rig.Say(MeetingChannel.Them, "And who owns it?", atSeconds: 10);
+        await WaitForAsync(() => rig.Finished().Length == 2);
+
+        Assert.Equal([0L, 1L], rig.Live.Requests.Select(request => request.HistoryVersion ?? -1));
+        Assert.Single(rig.Live.Requests[1].ConversationHistory);
+    }
+
+    [Theory]
+    [InlineData("PASS", true)]
+    [InlineData(" pass. ", true)]
+    [InlineData("Passing the file now is fine.", false)]
+    public async Task AnAutomaticAnswerOfPass_TakesTheCardAway(string reply, bool isPassed)
+    {
+        Rig rig = new(liveReply: _ => reply);
+        rig.Say(MeetingChannel.Them, "Is that the right launch date?");
+        await WaitForAsync(() => rig.Finished().Length == 1);
+
+        Assert.Equal(isPassed ? MeetingSuggestionState.Passed : MeetingSuggestionState.Done, rig.Finished()[0].State);
+    }
+
+    [Fact]
+    public async Task NoAutomaticAnswer_ForMyOwnQuestions_ForStatements_OrWithAutoAnswerOff()
+    {
+        Rig rig = new();
+        rig.Say(MeetingChannel.Me, "Can everyone hear me?");
+        rig.Say(MeetingChannel.Them, "The numbers look good.");
+        await WaitForAsync(() => rig.LineCount == 2);
+        rig.Session.AutoAnswer = false;
+        rig.Say(MeetingChannel.Them, "What do you think about the plan?");
+        await WaitForAsync(() => rig.LineCount == 3);
+        await Task.Delay(50);
+
+        Assert.Empty(rig.Live.Requests);
+        Assert.Empty(rig.Changes);
+    }
+
+    [Fact]
+    public async Task WhileAnAnswerRuns_OnlyTheNewestWaitingQuestionIsAnsweredNext()
+    {
+        Rig rig = new();
+        rig.Live.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Say(MeetingChannel.Them, "What's the budget?");
+        await WaitForAsync(() => rig.Live.RequestCount == 1);
+        rig.Say(MeetingChannel.Them, "Who signs it off?", atSeconds: 5);
+        rig.Say(MeetingChannel.Them, "When is the deadline?", atSeconds: 9);
+        await WaitForAsync(() => rig.LineCount == 3);
+        await Task.Delay(50); // Both are waiting behind the first answer.
+        rig.Live.Gate.SetResult();
+        await WaitForAsync(() => rig.Finished().Length == 2);
+        await Task.Delay(50);
+
+        Assert.Equal(["What's the budget?", "When is the deadline?"], rig.Finished().Select(suggestion => suggestion.Question.Text));
+        Assert.Equal(2, rig.Live.RequestCount);
+    }
+
+    [Fact]
+    public async Task AnswerNow_TakesTheLatestLineFromTheCall_AndAlwaysAnswers()
+    {
+        Rig rig = new(liveReply: _ => "PASS");
+        Assert.Null(await rig.Session.AnswerNowAsync()); // Nothing said yet.
+
+        rig.Say(MeetingChannel.Them, "The numbers look good.", speaker: 3);
+        rig.Say(MeetingChannel.Me, "Great, thanks.", atSeconds: 2);
+        await WaitForAsync(() => rig.LineCount == 2);
+        MeetingSuggestion answer = (await rig.Session.AnswerNowAsync())!;
+
+        Assert.Equal(MeetingSuggestionKind.Asked, answer.Kind);
+        Assert.Equal("Speaker 3", answer.Question.Speaker);
+        Assert.Equal(MeetingSuggestionState.Done, answer.State); // Asked for, so even PASS stays on screen.
+    }
+
+    [Fact]
+    public async Task AnswerNow_WithOnlyMyLines_AnswersMyLatestLine()
+    {
+        Rig rig = new();
+        rig.Say(MeetingChannel.Me, "How do I explain the delay?");
+        await WaitForAsync(() => rig.LineCount == 1);
+
+        Assert.Equal("Me", (await rig.Session.AnswerNowAsync())!.Question.Speaker);
+    }
+
+    [Fact]
+    public async Task SearchWeb_UsesTheSearchSession_WithItsOwnHistory_AndDoesntWaitForALiveAnswer()
+    {
+        Rig rig = new();
+        Assert.Null(await rig.Session.SearchWebAsync());
+        rig.Live.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Say(MeetingChannel.Them, "When did version 2 ship?");
+        await WaitForAsync(() => rig.Live.RequestCount == 1);
+
+        MeetingSuggestion web = (await rig.Session.SearchWebAsync())!;
+        rig.Live.Gate.SetResult();
+
+        Assert.Equal(MeetingSuggestionKind.Web, web.Kind);
+        Assert.Equal("It shipped in March (example.com).", web.Text);
+        Assert.Equal(0, Assert.Single(rig.Search.Requests).HistoryVersion);
+    }
+
+    [Fact]
+    public async Task AFailedAnswer_SaysSo_OnTheCard()
+    {
+        Rig rig = new(liveReply: _ => throw new TimeoutException("Claude took too long"));
+        rig.Say(MeetingChannel.Them, "Can you send it today?");
+        await WaitForAsync(() => rig.Finished().Length == 1);
+
+        MeetingSuggestion failed = rig.Finished()[0];
+        Assert.Equal(MeetingSuggestionState.Failed, failed.State);
+        Assert.Equal("Couldn't get an answer: Claude took too long", failed.Text);
+    }
+
+    [Fact]
+    public async Task Finish_TranscribesWhatIsLeft_ThenWritesTheNotesFile()
+    {
+        Rig rig = new("=== brief.pdf ===\nx");
+        rig.Say(MeetingChannel.Me, "Let's agree the launch date.");
+        rig.Say(MeetingChannel.Them, "Friday works.", speaker: 1, atSeconds: 3);
+
+        string notesPath = await rig.Session.FinishAsync(folder, new DateTime(2026, 12, 3, 9, 30, 0), TimeSpan.FromMinutes(30), CancellationToken.None);
+
+        Assert.Equal(Path.Combine(folder, "2026-12-03 0930 meeting.md"), notesPath);
+        string notes = await File.ReadAllTextAsync(notesPath);
+        Assert.Contains("We agreed the launch date", notes);
+        Assert.Contains("Friday works.", notes);
+        CompanionChatRequest request = Assert.Single(rig.Notes.Requests);
+        Assert.Null(request.HistoryVersion); // One pass, no session.
+        Assert.Contains("brief.pdf", request.UserPrompt);
+        Assert.Equal(2, rig.LineCount);
+    }
+
+    [Fact]
+    public async Task Finish_KeepsTheTranscript_WhenTheNotesPassFails_AndSkipsThePassWhenNothingWasSaid()
+    {
+        Rig failing = new(notesReply: _ => throw new InvalidOperationException("Claude is down"));
+        failing.Say(MeetingChannel.Them, "Friday works.");
+        string failedPath = await failing.Session.FinishAsync(folder, new DateTime(2026, 12, 3, 9, 30, 0), TimeSpan.FromMinutes(5), CancellationToken.None);
+        Assert.Contains("Friday works.", await File.ReadAllTextAsync(failedPath));
+
+        Rig silent = new();
+        string silentPath = await silent.Session.FinishAsync(folder, new DateTime(2026, 12, 3, 9, 30, 0), TimeSpan.FromMinutes(1), CancellationToken.None);
+        Assert.Empty(silent.Notes.Requests);
+        Assert.Equal(Path.Combine(folder, "2026-12-03 0930 meeting (2).md"), silentPath); // Never overwrites earlier notes.
+    }
+
+    [Fact]
+    public async Task Finish_StopsWhenCancelled()
+    {
+        Rig rig = new(notesReply: _ => throw new OperationCanceledException());
+        rig.Say(MeetingChannel.Them, "Friday works.");
+        using CancellationTokenSource cancelled = new();
+        cancelled.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            rig.Session.FinishAsync(folder, DateTime.Now, TimeSpan.Zero, cancelled.Token));
+    }
+
+    [Fact]
+    public async Task WithNoPanelWatching_TheSessionStillTranscribesAndAnswers()
+    {
+        Rig rig = new(isWatched: false);
+        rig.Say(MeetingChannel.Them, "Can you send the slides tonight?");
+        await WaitForAsync(() => rig.Live.RequestCount == 1);
+        MeetingSuggestion asked = (await rig.Session.AnswerNowAsync())!;
+
+        Assert.Equal(MeetingSuggestionState.Done, asked.State);
+        Assert.Equal(1, rig.Session.Transcript.Count);
+    }
+
+    [Fact]
+    public void UniquePath_CountsUpPastExistingFiles()
+    {
+        Directory.CreateDirectory(folder);
+        Assert.Equal(Path.Combine(folder, "a.md"), MeetingSession.UniquePath(folder, "a"));
+        File.WriteAllText(Path.Combine(folder, "a.md"), "");
+        File.WriteAllText(Path.Combine(folder, "a (2).md"), "");
+        Assert.Equal(Path.Combine(folder, "a (3).md"), MeetingSession.UniquePath(folder, "a"));
+    }
+
+    [Fact]
+    public void MeetingSettings_Defaults_AutoAnswerOn_OpusNotes_FolderBesideTheModels()
+    {
+        MeetingSettings settings = new();
+        Assert.True(settings.AutoAnswer);
+        Assert.Equal("opus", settings.NotesModel);
+        Assert.Null(settings.Folder);
+    }
+}
