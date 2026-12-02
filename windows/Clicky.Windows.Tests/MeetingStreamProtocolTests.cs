@@ -18,7 +18,7 @@ public sealed class MeetingStreamProtocolTests
         MeetingServiceSettings service = MeetingServiceSettings.DeepgramDefaults();
 
         Assert.Equal("wss://api.deepgram.com/v1/listen?model=nova-3&language=en&encoding=linear16&sample_rate=16000&channels=1&punctuate=true" +
-            "&smart_format=true&endpointing=300&diarize=true&mip_opt_out=true", protocol.BuildUri(service, "en", speakerLabels: true).AbsoluteUri);
+            "&smart_format=true&endpointing=300&interim_results=true&diarize=true&mip_opt_out=true", protocol.BuildUri(service, "en", speakerLabels: true).AbsoluteUri);
         Assert.DoesNotContain("diarize", protocol.BuildUri(service, "", speakerLabels: false).Query);
         Assert.DoesNotContain("language", protocol.BuildUri(service, " ", speakerLabels: false).Query);
         Assert.Equal([new KeyValuePair<string, string>("Authorization", "Token dg-key")], protocol.Headers("dg-key"));
@@ -176,6 +176,24 @@ public sealed class MeetingStreamProtocolTests
         Assert.Equal("1.00-2.00 One. | 3.00-4.00 Two. | 5.00-6.00 Three.", Segments(protocol.Parse(Committed(5, 6, "Three."))));
         Assert.Equal("7.00-8.00 Four.", Segments(protocol.Parse(Committed(7, 8, "Four."))));
         Assert.Empty(protocol.Parse("""{"message_type":"diarized_transcript","words":[{"text":"One.","start":1,"end":2,"type":"word","speaker_id":"speaker_0"}]}""").Segments);
+    }
+
+    [Fact]
+    public void EachService_SendsTheWordsInProgress_ForThePanel_ButNoLine()
+    {
+        MeetingStreamEvent deepgram = new DeepgramStreamProtocol().Parse(
+            """{"type":"Results","is_final":false,"channel":{"alternatives":[{"transcript":" so the plan ","words":[]}]}}""");
+        Assert.Equal("so the plan", deepgram.Partial);
+        Assert.Empty(deepgram.Segments);
+        Assert.Same(MeetingStreamEvent.Nothing, new DeepgramStreamProtocol().Parse("""{"type":"Results","is_final":false,"channel":{"alternatives":[{"transcript":""}]}}"""));
+
+        Assert.Equal("good morn", new AssemblyAiStreamProtocol().Parse("""{"type":"Turn","end_of_turn":false,"transcript":"good morn","words":[]}""").Partial);
+        Assert.Equal("good morning", new AssemblyAiStreamProtocol().Parse(
+            """{"type":"Turn","end_of_turn":true,"turn_is_formatted":false,"transcript":"good morning","words":[]}""").Partial); // Not formatted yet.
+
+        Assert.Equal("My phone number", new ElevenLabsStreamProtocol().Parse("""{"message_type":"partial_transcript","text":"My phone number"}""").Partial);
+        Assert.Same(MeetingStreamEvent.Nothing, new ElevenLabsStreamProtocol().Parse("""{"message_type":"partial_transcript"}"""));
+        Assert.Same(MeetingStreamEvent.Nothing, MeetingStreamEvent.InProgress("   "));
     }
 
     [Fact]

@@ -23,6 +23,7 @@ public sealed class MeetingLiveStreamTests
                 "seg" => new([new MeetingStreamSegment(double.Parse(parts[1]), double.Parse(parts[2]), parts[3], parts.Length > 4 ? parts[4] : null)]),
                 "err" => new([], parts[1]),
                 "rej" => new([], parts[1], IsPermanent: true),
+                "part" => MeetingStreamEvent.InProgress(parts[1]),
                 _ => MeetingStreamEvent.Nothing
             };
         }
@@ -81,6 +82,7 @@ public sealed class MeetingLiveStreamTests
         public List<string?> ServiceSpeakers { get; } = [];
         public List<TimeSpan> Connections { get; } = [];
         public List<(string Reason, bool KeyRejected)> Drops { get; } = [];
+        public List<string> Partials { get; } = [];
         public MeetingLiveStream Stream { get; }
 
         public Rig(MeetingStreamProtocol? protocol = null, TimeSpan? keepAliveAfter = null, Func<TimeSpan, CancellationToken, Task>? delay = null,
@@ -109,6 +111,7 @@ public sealed class MeetingLiveStreamTests
                 }
             };
             Stream.Connected += meetingTime => { lock (Connections) Connections.Add(meetingTime); };
+            Stream.PartialText += text => { lock (Partials) Partials.Add(text); };
             Stream.Disconnected += (reason, keyRejected) => { lock (Drops) Drops.Add((reason, keyRejected)); };
         }
 
@@ -140,6 +143,7 @@ public sealed class MeetingLiveStreamTests
         rig.Stream.Append(TimeSpan.FromSeconds(10.15), Samples(800)); // Continues the first: frames run on across buffers.
         rig.Stream.Append(TimeSpan.FromSeconds(20), Samples(1700)); // After a quiet gap: not sent, the clock re-anchors.
         await WaitForAsync(() => socket.SentSoFar().Length == 3);
+        socket.Incoming.Writer.TryWrite("part:hel");
         socket.Incoming.Writer.TryWrite("seg:0.05:0.1:hello:0");
         socket.Incoming.Writer.TryWrite("seg:0.25:0.3:later");
         socket.Incoming.Writer.TryWrite("noise");
@@ -148,6 +152,7 @@ public sealed class MeetingLiveStreamTests
 
         Assert.Equal([TimeSpan.FromSeconds(9.1)], rig.Connections); // Where the audio had got to.
         Assert.Equal(["1:0", null], rig.ServiceSpeakers); // Made unique to the connection: services renumber on each one.
+        Assert.Equal(["hel"], rig.Partials);
         Assert.Equal(["10.050-10.100 hello", "20.050-20.100 later"],
             rig.Lines.Select(line => $"{line.Start.TotalSeconds:F3}-{line.End.TotalSeconds:F3} {line.Text}"));
         MeetingSocketMessage[] sent = socket.SentSoFar();
@@ -372,6 +377,7 @@ public sealed class MeetingLiveStreamTests
         MeetingLiveStream stream = new(new FakeProtocol(), new Uri("wss://example.test"), [], sockets.Dequeue, (_, _) => Task.CompletedTask);
         stream.Start();
         await WaitForAsync(() => working.SentSoFar().Length == 0 && sockets.Count == 1);
+        working.Incoming.Writer.TryWrite("part:unseen");
         working.Incoming.Writer.TryWrite("seg:0:1:unheard:0");
         working.Incoming.Writer.TryWrite(null);
         await WaitForAsync(() => sockets.Count == 0);

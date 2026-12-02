@@ -112,11 +112,12 @@ public sealed class MeetingRecordingRun
                 double shownAfter = (controller.MeetingTime - line.Start).TotalSeconds;
                 lock (log) log.Add($"{line.Start.TotalSeconds:F1}	{shownAfter:F1}	{line.Speaker}");
             };
-            StaTestThread.WaitFor(Task.Delay(TimeSpan.FromMinutes(minutes)));
+            // Until the time is up, or someone presses Stop & save on the panel.
+            for (int waited = 0; waited < minutes * 60 && controller.IsRunning; waited++) StaTestThread.WaitFor(Task.Delay(1000));
 
-            string lastStatus = controller.Panel!.Status;
-            int peopleShown = controller.Panel.PeopleCount;
-            controller.Toggle();
+            string lastStatus = controller.Panel?.Status ?? "stopped from the panel";
+            int peopleShown = controller.Panel?.PeopleCount ?? 0;
+            if (controller.IsRunning) controller.Toggle();
             WaitUntil(() => !controller.IsRunning, 900);
             controller.Panel?.Close();
             lock (log)

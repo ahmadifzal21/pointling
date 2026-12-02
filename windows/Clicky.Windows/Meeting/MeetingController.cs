@@ -393,6 +393,12 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             meeting.CloudProblem = problem;
             ShowStatus(meeting, problem);
         };
+        // The words still being said, shown live in the panel (only while the mic isn't muted or switched off).
+        live.PartialText += text =>
+        {
+            if (channel == MeetingChannel.Me && (!meeting.MicTranscribedByUser || meeting.MicMutedInCall)) return;
+            dispatcher.BeginInvoke(() => meeting.Panel?.SetLiveText(channel == MeetingChannel.Me ? "Me: " + text : text));
+        };
         live.LineFinished += (start, end, text, serviceSpeaker) =>
         {
             coverage.CloudLineFinished(end);

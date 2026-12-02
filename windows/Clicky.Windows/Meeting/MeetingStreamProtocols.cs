@@ -84,7 +84,8 @@ internal sealed class DeepgramStreamProtocol : MeetingStreamProtocol
         MeetingStreamProtocolParts.StreamUri(service.BaseUrl, "v1/listen", "meeting.transcription.deepgram.baseUrl",
         [
             ("model", service.Model), ("language", language), ("encoding", "linear16"), ("sample_rate", "16000"), ("channels", "1"),
-            ("punctuate", "true"), ("smart_format", "true"), ("endpointing", "300"), ("diarize", speakerLabels ? "true" : null),
+            ("punctuate", "true"), ("smart_format", "true"), ("endpointing", "300"), ("interim_results", "true"),
+            ("diarize", speakerLabels ? "true" : null),
             ("mip_opt_out", "true")
         ]);
 
@@ -104,10 +105,10 @@ internal sealed class DeepgramStreamProtocol : MeetingStreamProtocol
         string? type = MeetingStreamProtocolParts.Text(root, "type");
         if (type == "Error")
             return new([], MeetingStreamProtocolParts.Text(root, "description") ?? MeetingStreamProtocolParts.Text(root, "message") ?? "unknown error");
-        if (type != "Results" || !MeetingStreamProtocolParts.IsTrue(root, "is_final") || !root.TryGetProperty("channel", out JsonElement channel))
-            return MeetingStreamEvent.Nothing;
+        if (type != "Results" || !root.TryGetProperty("channel", out JsonElement channel)) return MeetingStreamEvent.Nothing;
         JsonElement alternative = MeetingStreamProtocolParts.Items(channel, "alternatives").FirstOrDefault();
         if (alternative.ValueKind != JsonValueKind.Object) return MeetingStreamEvent.Nothing;
+        if (!MeetingStreamProtocolParts.IsTrue(root, "is_final")) return MeetingStreamEvent.InProgress(MeetingStreamProtocolParts.Text(alternative, "transcript"));
         return new(MeetingStreamProtocolParts.SpeakerRuns(MeetingStreamProtocolParts.Items(alternative, "words").Select(word => (
             word.GetProperty("start").GetDouble(), word.GetProperty("end").GetDouble(),
             MeetingStreamProtocolParts.Text(word, "punctuated_word") ?? MeetingStreamProtocolParts.Text(word, "word") ?? "",
@@ -145,8 +146,9 @@ internal sealed class AssemblyAiStreamProtocol : MeetingStreamProtocol
         string? type = MeetingStreamProtocolParts.Text(root, "type");
         if (MeetingStreamProtocolParts.Text(root, "error") is { } error)
             return new([], error, IsPermanent: error.Contains("auth", StringComparison.OrdinalIgnoreCase));
-        if (type != "Turn" || !MeetingStreamProtocolParts.IsTrue(root, "end_of_turn") || !MeetingStreamProtocolParts.IsTrue(root, "turn_is_formatted"))
-            return MeetingStreamEvent.Nothing;
+        if (type != "Turn") return MeetingStreamEvent.Nothing;
+        if (!MeetingStreamProtocolParts.IsTrue(root, "end_of_turn") || !MeetingStreamProtocolParts.IsTrue(root, "turn_is_formatted"))
+            return MeetingStreamEvent.InProgress(MeetingStreamProtocolParts.Text(root, "transcript"));
         return new(MeetingStreamProtocolParts.SpeakerRuns(MeetingStreamProtocolParts.Items(root, "words").Select(word => (
             word.GetProperty("start").GetDouble() / 1000, word.GetProperty("end").GetDouble() / 1000,
             MeetingStreamProtocolParts.Text(word, "text") ?? "", MeetingStreamProtocolParts.Text(word, "speaker")))));
@@ -217,6 +219,7 @@ internal sealed class ElevenLabsStreamProtocol : MeetingStreamProtocol
             return MeetingStreamEvent.Nothing;
         }
         if (type == "diarized_transcript") return Diarized(root);
+        if (type == "partial_transcript") return MeetingStreamEvent.InProgress(MeetingStreamProtocolParts.Text(root, "text"));
         if (type != "committed_transcript_with_timestamps") return MeetingStreamEvent.Nothing;
         JsonElement[] words = Words(root);
         string text = (MeetingStreamProtocolParts.Text(root, "text") ?? "").Trim();

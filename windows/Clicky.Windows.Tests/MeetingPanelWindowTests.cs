@@ -112,6 +112,27 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
+    public void TheWordsBeingSaid_ShowInGrey_UntilTheFinishedLineReplacesThem() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            Assert.Equal("", rig.Panel.LiveText);
+            rig.Panel.SetLiveText("so the plan for");
+            Assert.Equal("so the plan for …", rig.Panel.LiveText);
+            rig.Panel.AddLine(Line("Speaker 1", "So the plan for Friday is set."));
+            Assert.Equal("", rig.Panel.LiveText);
+            rig.Panel.SetLiveText("Me: one more");
+            rig.Panel.SetLiveText(" ");
+            Assert.Equal("", rig.Panel.LiveText);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
     public void MyMic_CanBeSwitchedOff_AndShowsWhenTheCallHasItMuted() => StaTestThread.Run(() =>
     {
         Rig rig = new();

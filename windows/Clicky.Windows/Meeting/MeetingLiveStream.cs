@@ -38,9 +38,13 @@ internal sealed record MeetingStreamSegment(double StartSeconds, double EndSecon
 /// What one message from a service means: finished words, nothing, or an error. A permanent error (a turned-down key, or
 /// settings the service refuses, like ElevenLabs' speaker labels on a model without them) won't go away by reconnecting.
 /// </summary>
-internal sealed record MeetingStreamEvent(IReadOnlyList<MeetingStreamSegment> Segments, string? Error = null, bool IsPermanent = false)
+/// <param name="Partial">Words still being said, as the service hears them so far; shown live, never saved.</param>
+internal sealed record MeetingStreamEvent(IReadOnlyList<MeetingStreamSegment> Segments, string? Error = null, bool IsPermanent = false, string? Partial = null)
 {
     public static readonly MeetingStreamEvent Nothing = new([]);
+
+    public static MeetingStreamEvent InProgress(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? Nothing : new([], Partial: text.Trim());
 }
 
 /// <summary>What differs between the streaming services: address, key header, audio framing, and their messages.</summary>
@@ -150,6 +154,9 @@ internal sealed class MeetingLiveStream
     /// connection ("2:1"), since a service numbers speakers afresh each time it connects (raised on the receiving thread).
     /// </summary>
     public event Action<TimeSpan, TimeSpan, string, string?>? LineFinished;
+
+    /// <summary>The words still being said, so far (raised on the receiving thread); a finished line follows.</summary>
+    public event Action<string>? PartialText;
 
     /// <summary>Connected (again): audio from this meeting time on reaches the service.</summary>
     public event Action<TimeSpan>? Connected;
@@ -312,6 +319,7 @@ internal sealed class MeetingLiveStream
                 MeetingStreamEvent parsed = protocol.Parse(message);
                 if (parsed.IsPermanent) return PermanentPrefix + parsed.Error;
                 if (parsed.Error is { } error) return $"the service reported an error ({error})";
+                if (parsed.Partial is { } partial) PartialText?.Invoke(partial);
                 foreach (MeetingStreamSegment segment in parsed.Segments)
                     LineFinished?.Invoke(clock.ToMeetingTime(segment.StartSeconds), clock.ToMeetingTime(segment.EndSeconds), segment.Text,
                         segment.Speaker is null ? null : $"{connectionNumber}:{segment.Speaker}");

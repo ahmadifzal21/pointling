@@ -71,6 +71,11 @@ internal sealed class MeetingPanelWindow : Window
 
     private readonly TextBlock peopleText = new() { Foreground = TextBrush, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
     private int peopleCount;
+    private readonly TextBlock liveText = new()
+    {
+        Foreground = QuietText, FontSize = 12, FontStyle = FontStyles.Italic, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed,
+        Margin = new Thickness(0, 2, 0, 0)
+    };
     private readonly TextBlock sourceText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
     private readonly Button stopButton;
     private readonly ToggleButton micToggle;
@@ -153,6 +158,7 @@ internal sealed class MeetingPanelWindow : Window
         content.Children.Add(suggestionList);
         content.Children.Add(new TextBlock { Text = "Transcript", Foreground = QuietText, FontSize = 11, Margin = new Thickness(0, 10, 0, 2) });
         content.Children.Add(transcriptList);
+        content.Children.Add(liveText);
         content.Children.Add(statusText);
         SetStatus("Starting… Paste the consent note in the meeting chat.");
 
@@ -227,8 +233,21 @@ internal sealed class MeetingPanelWindow : Window
 
     public void SetElapsed(TimeSpan elapsed) => elapsedText.Text = elapsed.ToString(elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss");
 
+    /// <summary>
+    /// The words being said right now, in grey under the transcript, as the service hears them; null or empty hides it. Never
+    /// saved: the finished line replaces it.
+    /// </summary>
+    public void SetLiveText(string? text)
+    {
+        liveText.Text = string.IsNullOrWhiteSpace(text) ? "" : text + " …";
+        liveText.Visibility = liveText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal string LiveText => liveText.Text;
+
     public void AddLine(MeetingLine line)
     {
+        SetLiveText(null); // The finished words take the place of the ones in progress.
         lines.Add(line);
         if (lines.Count > ShownLineCount) lines.RemoveAt(0);
         transcriptList.Children.Clear();
