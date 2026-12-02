@@ -25,7 +25,7 @@ internal sealed class TrayContextMenu : IDisposable
     /// <summary>The meeting item starts a meeting, or stops the running one.</summary>
     public void SetMeetingRunning(bool isRunning) => meetingMenuItem.Text = isRunning ? "Stop meeting notes" : "Start meeting notes";
 
-    internal string MeetingMenuText => meetingMenuItem.Text;
+    internal string? MeetingMenuText => meetingMenuItem.Text;
 
     public TrayContextMenu(ClickyConfigurationStore clickyConfigurationStore, Action askAboutScreenRequested, Action testPointingRequested,
         Action speakTestLineRequested, Action saveDebugScreenshotsRequested, Action quitRequested,
