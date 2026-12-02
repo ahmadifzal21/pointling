@@ -27,11 +27,17 @@ internal sealed class TrayContextMenu : IDisposable
 
     internal string? MeetingMenuText => meetingMenuItem.Text;
 
+    /// <param name="settingsRequested">Opens the Settings window at a page (null: the first); null leaves the Settings items out.</param>
+    /// <param name="meetingServiceKeyRequested">
+    /// Asks for the key of a meeting service picked without one (the provider is passed); null switches to it anyway.
+    /// </param>
     public TrayContextMenu(ClickyConfigurationStore clickyConfigurationStore, Action askAboutScreenRequested, Action testPointingRequested,
         Action speakTestLineRequested, Action saveDebugScreenshotsRequested, Action quitRequested,
-        Action showConversationRequested, Action clearConversationHistoryRequested, Action? meetingRequested = null)
+        Action showConversationRequested, Action clearConversationHistoryRequested, Action? meetingRequested = null,
+        Action<string?>? settingsRequested = null, Action<string>? meetingServiceKeyRequested = null)
     {
         this.clickyConfigurationStore = clickyConfigurationStore;
+        this.meetingServiceKeyRequested = meetingServiceKeyRequested;
 
         foreach (BackendRoutingPickerRow pickerRow in BackendRoutingPickerRows.All)
         {
@@ -39,9 +45,15 @@ internal sealed class TrayContextMenu : IDisposable
             foreach (BackendPickerOption option in pickerRow.Options)
             {
                 System.Windows.Forms.ToolStripMenuItem optionItem = new(option.Label);
-                optionItem.Click += (_, _) => clickyConfigurationStore.UpdateAndSave(configuration => pickerRow.SetSelectedValue(configuration, option.Value));
+                optionItem.Click += (_, _) => ChooseOption(pickerRow, option);
                 pickerSubmenu.DropDownItems.Add(optionItem);
                 backendOptionMenuItems.Add((pickerRow, optionItem, option));
+            }
+
+            if (pickerRow == BackendRoutingPickerRows.MeetingTranscription && settingsRequested is not null)
+            {
+                pickerSubmenu.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
+                pickerSubmenu.DropDownItems.Add("Keys and models…", image: null, onClick: (_, _) => settingsRequested(Settings.SettingsCatalog.MeetingsPage));
             }
 
             ContextMenuStrip.Items.Add(pickerSubmenu);
@@ -67,6 +79,7 @@ internal sealed class TrayContextMenu : IDisposable
         ContextMenuStrip.Items.Add("Clear conversation history…", image: null, onClick: (_, _) => clearConversationHistoryRequested());
         ContextMenuStrip.Items.Add("Open config file", image: null,
             onClick: (_, _) => BackendRoutingPickerRows.OpenConfigurationFileInEditor(clickyConfigurationStore.ConfigurationFilePath));
+        if (settingsRequested is not null) ContextMenuStrip.Items.Add("Settings…", image: null, onClick: (_, _) => settingsRequested(null));
         if (meetingRequested is not null)
         {
             meetingMenuItem.Click += (_, _) => meetingRequested();
@@ -89,6 +102,24 @@ internal sealed class TrayContextMenu : IDisposable
 
         clickyConfigurationStore.ConfigurationChanged += RefreshCheckMarks;
         RefreshCheckMarks(clickyConfigurationStore.CurrentConfiguration);
+    }
+
+    private readonly Action<string>? meetingServiceKeyRequested;
+
+    /// <summary>
+    /// Saves the picked option. A meeting service with no saved key asks for the key instead, so a meeting never starts on a
+    /// service it can't use; the key dialog switches to the service once the key is saved.
+    /// </summary>
+    private void ChooseOption(BackendRoutingPickerRow pickerRow, BackendPickerOption option)
+    {
+        if (pickerRow == BackendRoutingPickerRows.MeetingTranscription && meetingServiceKeyRequested is not null
+            && clickyConfigurationStore.CurrentConfiguration.Meeting.Transcription.GetService((string)option.Value!) is { HasKey: false })
+        {
+            meetingServiceKeyRequested((string)option.Value!);
+            return;
+        }
+
+        clickyConfigurationStore.UpdateAndSave(configuration => pickerRow.SetSelectedValue(configuration, option.Value));
     }
 
     private void RefreshCheckMarks(ClickyConfiguration clickyConfiguration)

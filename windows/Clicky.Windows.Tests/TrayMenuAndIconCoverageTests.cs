@@ -177,6 +177,47 @@ public sealed class TrayMenuAndIconCoverageTests
         Assert.Equal(2, toggles);
     }
 
+    [Fact]
+    public void MeetingServices_SwitchWhenTheyHaveAKey_AndAskForOneWhenTheyDont()
+    {
+        using MenuRig rig = new(null);
+        List<string> keyRequests = [];
+        List<string?> settingsRequests = [];
+        using TrayContextMenu menu = new(rig.Store, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { },
+            settingsRequested: settingsRequests.Add, meetingServiceKeyRequested: keyRequests.Add);
+        System.Windows.Forms.ToolStripMenuItem meetingSubmenu = Item(menu, "Meeting transcription");
+        Assert.True(SubItem(meetingSubmenu, "Local (free)").Checked);
+
+        SubItem(meetingSubmenu, "Deepgram").PerformClick(); // No key yet: asks for one and stays on local.
+        Assert.Equal(["deepgram"], keyRequests);
+        Assert.Equal("local", rig.Store.CurrentConfiguration.Meeting.Transcription.Provider);
+
+        rig.Store.UpdateAndSave(configuration => configuration.Meeting.Transcription.AssemblyAi.ApiKey = UserSecret.ProtectKey("test-key"));
+        SubItem(meetingSubmenu, "AssemblyAI").PerformClick();
+        Assert.Equal("assemblyai", rig.Store.CurrentConfiguration.Meeting.Transcription.Provider);
+        Assert.True(SubItem(meetingSubmenu, "AssemblyAI").Checked);
+        SubItem(meetingSubmenu, "Local (free)").PerformClick();
+        Assert.Equal("local", rig.Store.CurrentConfiguration.Meeting.Transcription.Provider);
+        SubItem(Item(menu, "Answer with"), "Codex").PerformClick(); // Other rows never ask for a key.
+        Assert.Equal(["deepgram"], keyRequests);
+
+        SubItem(meetingSubmenu, "Keys and models…").PerformClick();
+        Item(menu, "Settings…").PerformClick();
+        Assert.Equal(["Meetings", null], settingsRequests);
+    }
+
+    [Fact]
+    public void WithoutTheSettingsWiring_ServicesSwitchDirectly_AndTheSettingsItemsAreLeftOut() => RunWithMenu(rig =>
+    {
+        System.Windows.Forms.ToolStripMenuItem meetingSubmenu = Item(rig.Menu, "Meeting transcription");
+
+        SubItem(meetingSubmenu, "Deepgram").PerformClick();
+
+        Assert.Equal("deepgram", rig.Store.CurrentConfiguration.Meeting.Transcription.Provider);
+        Assert.DoesNotContain(meetingSubmenu.DropDownItems.OfType<System.Windows.Forms.ToolStripMenuItem>(), item => item.Text == "Keys and models…");
+        Assert.DoesNotContain(rig.Menu.ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripMenuItem>(), item => item.Text == "Settings…");
+    });
+
     private static System.Windows.Forms.ToolStripMenuItem Item(TrayContextMenu menu, string text) =>
         menu.ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().Single(item => item.Text == text);
 
