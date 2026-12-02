@@ -49,12 +49,33 @@ internal sealed class MeetingAttendeeWatch
         lock (gate) names.AddSnapshot(snapshot, SpeakersTalkingAt(lines, snapshot.MeetingTime));
     }
 
+    /// <summary>The names found, cleaned (see <see cref="CleanName"/>); a name that could pass for another label is left out.</summary>
     public IReadOnlyDictionary<int, string> NamesBySpeaker
     {
         get
         {
-            lock (gate) return new Dictionary<int, string>(names.NamesBySpeaker);
+            lock (gate)
+                return names.NamesBySpeaker.Select(pair => (pair.Key, Name: CleanName(pair.Value)))
+                    .Where(pair => pair.Name is not null).ToDictionary(pair => pair.Key, pair => pair.Name!);
         }
+    }
+
+    /// <summary>The longest name kept; meeting apps cut display names shorter than this anyway.</summary>
+    internal const int MaximumNameLength = 60;
+
+    /// <summary>
+    /// A display name is typed by whoever joined, so it is untrusted text going into the transcript and the notes prompt: line
+    /// breaks, control characters and markdown or HTML marks are dropped, it is cut to <see cref="MaximumNameLength"/>, and a
+    /// name that would pass for one of Clicky's own labels ("Me", "Speaker 3") is refused.
+    /// </summary>
+    internal static string? CleanName(string name)
+    {
+        string kept = new([.. name.Select(character => char.IsControl(character) || "*_`[]#|<>\\".Contains(character) ? ' ' : character)]);
+        string cleaned = string.Join(' ', kept.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (cleaned.Length > MaximumNameLength) cleaned = cleaned[..MaximumNameLength].TrimEnd();
+        bool looksLikeALabel = cleaned.Equals("Me", StringComparison.OrdinalIgnoreCase) ||
+            System.Text.RegularExpressions.Regex.IsMatch(cleaned, @"^speaker\s*\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return cleaned.Length == 0 || looksLikeALabel ? null : cleaned;
     }
 
     /// <summary>People on the call (the user included) as the meeting window showed them, or null before any was read.</summary>

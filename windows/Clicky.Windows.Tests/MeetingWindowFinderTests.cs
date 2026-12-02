@@ -23,7 +23,6 @@ public sealed class MeetingWindowFinderTests
     [InlineData("atmgr", "Cisco Webex Meetings", "Webex", false)]
     [InlineData("slack", "Huddle with Ana - Slack", "Slack", true)]
     [InlineData("chrome", "Meet - abc-defg-hij - Google Chrome", "Google Meet", true)]
-    [InlineData("msedge", "Google Meet - Work - Microsoft Edge", "Google Meet", true)]
     [InlineData("firefox", "Meeting with Bob | Microsoft Teams — Mozilla Firefox", "Microsoft Teams", true)]
     [InlineData("brave", "Zoom Meeting - Brave", "Zoom", true)]
     [InlineData("opera", "Zoom - Opera", "Zoom", false)]
@@ -42,6 +41,7 @@ public sealed class MeetingWindowFinderTests
     [InlineData("slack", "general - Acme - Slack")]
     [InlineData("chrome", "Inbox - Gmail - Google Chrome")]
     [InlineData("notepad", "Meeting notes - Notepad")]
+    [InlineData("msedge", "Google Meet - Work - Microsoft Edge")] // Meet's home page, not a call: only a "Meet - " tab is one.
     public void RecognizeMeetingWindow_IgnoresWindowsThatCannotShowACall(string processName, string title)
     {
         Assert.Null(MeetingWindowFinder.RecognizeMeetingWindow(Window(processName, title)));
@@ -66,16 +66,19 @@ public sealed class MeetingWindowFinderTests
     }
 
     [Fact]
-    public void Pick_PrefersVisibleThenNotMinimizedThenLargest()
+    public void Pick_TakesOnlyAVisibleWindowThatIsClearlyACall_TheLargest()
     {
         TopLevelWindow hidden = Window("Zoom", "Zoom Meeting", isVisible: false, width: 3000, height: 2000);
         TopLevelWindow minimized = Window("Zoom", "Zoom Meeting", isMinimized: true, width: 2000, height: 1500);
         TopLevelWindow small = Window("chrome", "Meet - abc - Google Chrome", width: 400, height: 300);
         TopLevelWindow large = Window("msedge", "Meet - xyz - Microsoft Edge", width: 1200, height: 900);
 
-        Assert.Same(large, MeetingWindowFinder.PickMeetingWindow([hidden, minimized, small, large])!.Window);
-        Assert.Same(minimized, MeetingWindowFinder.PickMeetingWindow([hidden, minimized])!.Window);
-        Assert.Same(hidden, MeetingWindowFinder.PickMeetingWindow([hidden])!.Window);
+        TopLevelWindow teamsChat = Window("ms-teams", "Chat | Microsoft Teams", width: 3000, height: 2000);
+        TopLevelWindow zoomTab = Window("opera", "Zoom - Opera", width: 3000, height: 2000);
+
+        Assert.Same(large, MeetingWindowFinder.PickMeetingWindow([hidden, minimized, small, large, teamsChat, zoomTab])!.Window);
         Assert.Equal("Google Meet", MeetingWindowFinder.PickMeetingWindow([hidden, small])!.Platform);
+        // Hidden, minimised, a chat window and a page that only names an app are never sent to Claude.
+        Assert.Null(MeetingWindowFinder.PickMeetingWindow([hidden, minimized, teamsChat, zoomTab]));
     }
 }

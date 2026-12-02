@@ -31,7 +31,8 @@ internal static partial class MeetingWindowFinder
     public static MeetingWindowCandidate? PickMeetingWindow(IEnumerable<TopLevelWindow> windows) =>
         windows
             .Select(window => (Window: window, Match: RecognizeMeetingWindow(window)))
-            .Where(candidate => candidate.Match is not null)
+            // Only a window that is clearly a call goes to Claude: never a chat window or a page that merely names an app.
+            .Where(candidate => candidate.Match is { IsClearlyInACall: true } && candidate.Window.IsVisible && !candidate.Window.IsMinimized)
             .OrderByDescending(candidate => candidate.Window.IsVisible)
             .ThenByDescending(candidate => candidate.Match!.Value.IsClearlyInACall)
             .ThenByDescending(candidate => !candidate.Window.IsMinimized)
@@ -66,8 +67,8 @@ internal static partial class MeetingWindowFinder
             return title.Contains("Huddle", StringComparison.OrdinalIgnoreCase) ? ("Slack", true) : null;
         if (!BrowserProcessNames.Contains(processName)) return null;
 
-        if (title.StartsWith("Meet - ", StringComparison.Ordinal) || title.Contains("Google Meet", StringComparison.OrdinalIgnoreCase))
-            return ("Google Meet", true);
+        // A Meet call's tab is "Meet - abc-defg-hij"; the Meet home page ("Google Meet") isn't a call.
+        if (title.StartsWith("Meet - ", StringComparison.Ordinal)) return ("Google Meet", true);
         if (title.Contains("Microsoft Teams", StringComparison.OrdinalIgnoreCase)) return ("Microsoft Teams", titleNamesACall);
         if (title.Contains("Zoom", StringComparison.OrdinalIgnoreCase)) return ("Zoom", titleNamesACall);
         if (title.Contains("Webex", StringComparison.OrdinalIgnoreCase)) return ("Webex", titleNamesACall);

@@ -41,6 +41,31 @@ public sealed class MeetingAttendeeWatchTests
         Assert.Equal("Speaker x", watch.Display("Speaker x"));
     }
 
+    [Theory]
+    [InlineData("Priya Shah", "Priya Shah")]
+    [InlineData("  Omar\n\tAli ", "Omar Ali")]
+    [InlineData("**Boss** [click](x) <b>", "Boss click (x) b")]
+    [InlineData("me", null)]
+    [InlineData("Speaker 2", null)]
+    [InlineData("speaker3", null)]
+    [InlineData("\u0007", null)]
+    [InlineData("Speaker Two", "Speaker Two")]
+    public void DisplayNames_AreUntrusted_SoTheyAreCleaned_AndOnesPosingAsClickysLabelsAreRefused(string name, string? expected)
+    {
+        Assert.Equal(expected, MeetingAttendeeWatch.CleanName(name));
+    }
+
+    [Fact]
+    public void AVeryLongName_IsCut_AndARefusedNameLeavesItsSpeakerUnnamed()
+    {
+        Assert.Equal(MeetingAttendeeWatch.MaximumNameLength, MeetingAttendeeWatch.CleanName(new string('a', 90))!.Length);
+        MeetingAttendeeWatch watch = new();
+        watch.Add(Snapshot(30, ["Speaker 2"], ["Speaker 2"]), [Line(28, "Speaker 1")]);
+
+        Assert.Empty(watch.NamesBySpeaker);
+        Assert.Equal("Speaker 1", watch.Display("Speaker 1"));
+    }
+
     [Fact]
     public void TalkingAtAMoment_IsLinesThatBeganUpTo5SecondsBefore_Or1SecondAfter()
     {
