@@ -376,6 +376,89 @@ public sealed class MeetingSpeakerTests : IDisposable
     }
 
     [Fact]
+    public void Clusterer_Merge_TheUsersSamePerson_JoinsTheCentroids_SoTheirVoiceLandsOnTheKeptSpeaker_AndTheNumberIsNotReused()
+    {
+        using ConsoleCapture console = new();
+        SpeakerClusterer clusterer = new();
+        Assert.Equal(1, clusterer.Assign(AtAngle(0), Long));
+        Assert.Equal(2, clusterer.Assign(AtAngle(55), Long)); // cos 0.57 from a long piece: founds a speaker.
+
+        clusterer.Merge(2, 1);
+
+        Assert.Equal(1, clusterer.SpeakerCount);
+        Assert.Equal(1, clusterer.Assign(null, 0.3)); // The last speaker was 2: a short piece now follows the kept one.
+        Assert.Equal(1, clusterer.Assign(AtAngle(55), Long)); // The centroid is at 27.5° now: cos 0.89.
+        clusterer.ExpectedSpeakers = 2; // One speaker of two found: a clearly new voice still founds one...
+        Assert.Equal(3, clusterer.Assign(AtAngle(180), Long)); // ...numbered past the merged one.
+        Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 1, [3] = 2 }, clusterer.Regroup());
+        Assert.Contains("Meeting speakers: Speaker 2 merged into Speaker 1 by the user.", console.Text);
+    }
+
+    [Fact]
+    public void Clusterer_Merge_KeepsAServiceSpeakerTheService_FollowsEarlierMerges_AndFoundsNumbersNotYetFounded()
+    {
+        using ConsoleCapture console = new();
+        SpeakerClusterer clusterer = new();
+        Assert.Equal(1, clusterer.Enroll(AtAngle(0), Long));
+        Assert.Equal(2, clusterer.Assign(AtAngle(100), Long)); // The voice check's own speaker.
+        Assert.Equal(3, clusterer.Enroll(AtAngle(95), Long));
+        clusterer.Merge(1, 2); // Speaker 2 (now at 50°) is the service's: it never takes Speaker 3 at the end (cos 45° 0.71).
+        Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 1, [3] = 2 }, clusterer.Regroup());
+
+        SpeakerClusterer shortPieces = new();
+        Assert.Equal(1, shortPieces.Assign(null, 0.3)); // A first speaker heard only in short pieces: no voice print.
+        shortPieces.Merge(1, 3); // Speakers 2 and 3 are founded without one too...
+        shortPieces.Merge(3, 2); // ...and 1, merged into 3, follows 3 into 2.
+        Assert.Equal(1, shortPieces.SpeakerCount);
+        Assert.Equal(2, shortPieces.Assign(null, 0.3));
+        Assert.Equal(4, shortPieces.Assign(AtAngle(0), Long)); // No voice print to compare with: a new speaker.
+        Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 1, [3] = 1, [4] = 2 }, shortPieces.Regroup());
+
+        SpeakerClusterer intoUnfounded = new();
+        Assert.Equal(1, intoUnfounded.Assign(AtAngle(0), Long));
+        intoUnfounded.Merge(1, 2); // Speaker 2, founded by the merge, takes Speaker 1's voice.
+        Assert.Equal(2, intoUnfounded.Assign(AtAngle(10), Long));
+    }
+
+    [Fact]
+    public void Clusterer_Separate_FoundsTheUsersSomeoneElse_WhoTakesThatVoice_AndTheEndNeverMergesThemBack_EvenToReachTheCount()
+    {
+        using ConsoleCapture console = new();
+        SpeakerClusterer clusterer = new();
+        Assert.Equal(1, clusterer.Assign(AtAngle(0), Long));
+        Assert.Equal(1, clusterer.Assign(AtAngle(30), Long)); // cos 0.87: joined, but the user says it was someone else.
+
+        Assert.Equal(2, clusterer.Separate(AtAngle(30), Long, apartFrom: 1));
+        Assert.Equal(2, clusterer.Assign(AtAngle(30), Long)); // 1.0 against Speaker 1's 0.97 (at 15°).
+        Assert.Equal(3, clusterer.Enroll(AtAngle(22), Long));
+        clusterer.ExpectedSpeakers = 1;
+
+        // Speaker 3 joins Speaker 1 (cos 7°); Speakers 1 and 2 (cos 15°) stay two, whatever the count says.
+        Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 2, [3] = 1 }, clusterer.Regroup());
+        Assert.Contains("Meeting speakers: a 3.0 s line of Speaker 1 is someone else (user): Speaker 2.", console.Text);
+    }
+
+    [Fact]
+    public void Clusterer_Separate_StaysApartThroughALaterMerge_AndWorksWithoutAVoicePrint()
+    {
+        using ConsoleCapture console = new();
+        SpeakerClusterer clusterer = new();
+        Assert.Equal(1, clusterer.Assign(AtAngle(0), Long));
+        Assert.Equal(2, clusterer.Separate(AtAngle(10), Long, apartFrom: 1));
+        Assert.Equal(3, clusterer.Enroll(AtAngle(20), Long));
+        clusterer.Merge(1, 3); // Speaker 3 (now at 10°, like Speaker 2) is the one Speaker 2 was told apart from.
+        Assert.Equal(new Dictionary<int, int> { [1] = 2, [2] = 1, [3] = 2 }, clusterer.Regroup());
+
+        SpeakerClusterer shortLine = new();
+        Assert.Equal(1, shortLine.Assign(null, 0.3));
+        Assert.Equal(2, shortLine.Separate(null, 0.3, apartFrom: 1));
+        Assert.Equal(3, shortLine.Assign(AtAngle(0), Long));
+        shortLine.ExpectedSpeakers = 1; // Too many, but speakers without a voice print can't be compared: none is merged.
+        Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 2, [3] = 3 }, shortLine.Regroup());
+        Assert.Contains("a 0.3 s line of Speaker 1 is someone else (user): Speaker 2, no voice print.", console.Text);
+    }
+
+    [Fact]
     public void Clusterer_Clear_StartsANewMeeting()
     {
         SpeakerClusterer clusterer = new();
