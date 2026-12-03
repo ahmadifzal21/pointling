@@ -92,21 +92,15 @@ public sealed class MeetingProviderComparison
             string KeyOf(string name) => File.ReadAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".clicky-keys", name + ".txt")).Trim();
             run.Session = new MeetingSession(new MeetingSessionParts(
                 Transcribe: _ => "",
-                SpeakerOf: samples =>
-                {
-                    float[]? embedding;
-                    lock (embedLock) embedding = samples.Length < SpeechClip.SampleRateHertz / 2 ? null : embedder.Embed(samples);
-                    return run.Speakers.Classify(embedding, samples.Length / (double)SpeechClip.SampleRateHertz);
-                },
+                SpeakerOf: run.Speakers.Classify,
                 LiveBackend: new NoAnswers(), SearchBackend: new NoAnswers(), NotesBackend: new NoAnswers(),
                 DocumentsText: "", DocumentNames: [], IsClickySpeaking: () => false,
                 RegroupSpeakers: run.Speakers.Regroup, SpeakerNames: () => run.Attendees.NamesBySpeaker,
                 UncertainFinalSpeakers: () => run.Speakers.UncertainFinalSpeakers,
-                EnrollSpeaker: samples =>
+                EnrollSpeaker: run.Speakers.Enroll,
+                VoicePrintOf: samples =>
                 {
-                    float[]? embedding;
-                    lock (embedLock) embedding = samples.Length < SpeechClip.SampleRateHertz / 2 ? null : embedder.Embed(samples);
-                    return embedding is null ? null : run.Speakers.Enroll(embedding, samples.Length / (double)SpeechClip.SampleRateHertz);
+                    lock (embedLock) return samples.Length < SpeechClip.SampleRateHertz / 2 ? null : embedder.Embed(samples);
                 })) { AutoAnswer = false };
             run.Session.LineAdded += line => run.LiveLabelAt[line.Start] = line.Speaker;
             if (replayParts.Length == 3)

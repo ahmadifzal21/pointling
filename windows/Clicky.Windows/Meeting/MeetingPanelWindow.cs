@@ -14,8 +14,17 @@ namespace Clicky.Windows.Meeting;
 /// <summary>What the panel's buttons and hotkey do; the meeting controller supplies them.</summary>
 /// <param name="SetPeopleCount">How many people are on the call, you included; 0 for "Auto" (not known).</param>
 /// <param name="SetMicTranscribed">Whether what the user's microphone hears is transcribed (the panel's "My mic" switch).</param>
+/// <param name="CorrectSpeakers">What the other side's speaker labels offer when clicked; without it they are plain text.</param>
 internal sealed record MeetingPanelActions(Action AnswerNow, Action SearchWeb, Action<bool> SetAutoAnswer, Action Stop,
-    Func<string, bool> CopyText, Action<string> OpenFile, Action<int>? SetPeopleCount = null, Action<bool>? SetMicTranscribed = null);
+    Func<string, bool> CopyText, Action<string> OpenFile, Action<int>? SetPeopleCount = null, Action<bool>? SetMicTranscribed = null,
+    MeetingSpeakerCorrections? CorrectSpeakers = null);
+
+/// <summary>The speaker corrections for a shown line, by its <see cref="MeetingLine.Id"/>.</summary>
+/// <param name="OtherSpeakers">The "Same person as…" choices: the other speakers heard so far (number and shown label), most recent first.</param>
+/// <param name="SameSpeakerAs">Merges the line's speaker into the chosen speaker number.</param>
+/// <param name="SomeoneElse">Makes the line a new speaker's.</param>
+internal sealed record MeetingSpeakerCorrections(
+    Func<int, IReadOnlyList<(int Speaker, string Label)>> OtherSpeakers, Action<int, int> SameSpeakerAs, Action<int> SomeoneElse);
 
 /// <summary>
 /// The meeting's small always-on-top panel: suggested answers (newest first), the last few transcript lines, and the
@@ -250,14 +259,68 @@ internal sealed class MeetingPanelWindow : Window
         SetLiveText(null); // The finished words take the place of the ones in progress.
         lines.Add(line);
         if (lines.Count > ShownLineCount) lines.RemoveAt(0);
+        RenderLines();
+    }
+
+    /// <summary>Lines whose speaker the user corrected: the shown ones take their new label in place.</summary>
+    public void UpdateLines(IReadOnlyList<MeetingLine> changed)
+    {
+        for (int index = 0; index < lines.Count; index++)
+            if (changed.FirstOrDefault(line => line.Id == lines[index].Id) is { } update) lines[index] = update;
+        RenderLines();
+    }
+
+    private void RenderLines()
+    {
         transcriptList.Children.Clear();
         foreach (MeetingLine shown in lines)
         {
             TextBlock text = new() { FontSize = 12, Foreground = QuietText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 1) };
-            text.Inlines.Add(new System.Windows.Documents.Run(shown.Speaker + ": ") { Foreground = shown.Speaker == "Me" ? Ink : TextBrush, FontWeight = FontWeights.SemiBold });
+            text.Inlines.Add(SpeakerLabel(shown, text));
             text.Inlines.Add(new System.Windows.Documents.Run(shown.Text));
             transcriptList.Children.Add(text);
         }
+    }
+
+    /// <summary>"Me" as it is; another speaker's label is a link to the corrections, when the controller offers them.</summary>
+    private System.Windows.Documents.Inline SpeakerLabel(MeetingLine line, FrameworkElement owner)
+    {
+        System.Windows.Documents.Run label = new(line.Speaker + ": ") { Foreground = line.Speaker == "Me" ? Ink : TextBrush, FontWeight = FontWeights.SemiBold };
+        if (line.Speaker == "Me" || actions.CorrectSpeakers is not { } corrections) return label;
+        System.Windows.Documents.Hyperlink link = new(label)
+        {
+            Foreground = TextBrush, TextDecorations = null, Cursor = Cursors.Hand, ToolTip = "Wrong speaker? Click to correct it."
+        };
+        AutomationProperties.SetName(link, $"Correct the speaker {line.Speaker}");
+        link.Click += (_, _) =>
+        {
+            SpeakerMenu = SpeakerCorrectionMenu(line, corrections);
+            SpeakerMenu.PlacementTarget = owner;
+            SpeakerMenu.IsOpen = true;
+        };
+        return link;
+    }
+
+    /// <summary>The menu the last click on a speaker label opened.</summary>
+    internal ContextMenu? SpeakerMenu { get; private set; }
+
+    /// <summary>"Same person as…" with the other speakers heard so far, and "Someone else". The choices are read when it opens.</summary>
+    private static ContextMenu SpeakerCorrectionMenu(MeetingLine line, MeetingSpeakerCorrections corrections)
+    {
+        MenuItem samePerson = new() { Header = "Same person as…" };
+        AutomationProperties.SetName(samePerson, "Same person as");
+        foreach ((int speaker, string label) in corrections.OtherSpeakers(line.Id))
+        {
+            MenuItem choice = new() { Header = label };
+            AutomationProperties.SetName(choice, $"Same person as {label}");
+            choice.Click += (_, _) => corrections.SameSpeakerAs(line.Id, speaker);
+            samePerson.Items.Add(choice);
+        }
+        samePerson.IsEnabled = samePerson.Items.Count > 0;
+        MenuItem someoneElse = new() { Header = "Someone else" };
+        AutomationProperties.SetName(someoneElse, "Someone else");
+        someoneElse.Click += (_, _) => corrections.SomeoneElse(line.Id);
+        return new ContextMenu { Items = { samePerson, someoneElse } };
     }
 
     /// <summary>A new or changed suggestion. A passed one (nothing worth answering) is taken away; the newest shows first.</summary>

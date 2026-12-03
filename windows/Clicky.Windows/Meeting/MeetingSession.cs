@@ -1,6 +1,7 @@
 using System.IO;
 using System.Threading.Channels;
 using Clicky.Windows.AI;
+using Clicky.Windows.Voice;
 
 namespace Clicky.Windows.Meeting;
 
@@ -22,19 +23,25 @@ internal sealed class MeetingSuggestion(int id, MeetingSuggestionKind kind, Meet
 
 /// <summary>What a meeting session needs from the rest of the app; tests pass fakes.</summary>
 /// <param name="Transcribe">Speech to text for one piece (16 kHz mono), called on the session's decode thread.</param>
-/// <param name="SpeakerOf">A "Them" piece's speaker number within this meeting, with an id when it is a guess the end decides
-/// again; voices are compared in memory only.</param>
+/// <param name="SpeakerOf">A "Them" piece's speaker number within this meeting, from its voice print (null when it is too short
+/// to fingerprint) and its length in seconds, with an id when it is a guess the end decides again; voices are compared in
+/// memory only.</param>
 /// <param name="LiveBackend">Answers questions from a warm session that holds the meeting documents (no web search).</param>
 /// <param name="SearchBackend">The same, with web search, for the search button.</param>
 /// <param name="NotesBackend">The one pass after the call that writes the summary and action items.</param>
 /// <param name="IsClickySpeaking">True while Clicky's own voice plays: the PC's sound output then holds Clicky, not the call.</param>
 /// <param name="RegroupSpeakers">After the call: each speaker number's final one, once speakers who turned out alike are merged.</param>
 /// <param name="SpeakerNames">After the call: names read from the meeting window, by the speaker numbers used during the call.</param>
-/// <param name="EnrollSpeaker">A new speaker a service told apart itself, from a stretch of its voice: always a new number; null
-/// when the stretch is too short to fingerprint.</param>
+/// <param name="EnrollSpeaker">A new speaker a service told apart itself, from a voice print and its length: always a new number.</param>
+/// <param name="VoicePrintOf">A piece's voice print (16 kHz mono), null when it is too short to fingerprint. Taken once per "Them"
+/// line on the decode thread; the last few lines' prints stay in memory, for the panel's speaker corrections.</param>
+/// <param name="MergeSpeakers">The user said the first speaker is the same person as the second: the voice check and the names
+/// read from the meeting window follow.</param>
+/// <param name="SeparateSpeaker">The user said a line of the third speaker was someone else: a new speaker number, from the line's
+/// voice print (null when it had none) and length, that the end never merges back into the third.</param>
 internal sealed record MeetingSessionParts(
     Func<float[], string> Transcribe,
-    Func<float[], SpeakerAssignment> SpeakerOf,
+    Func<float[]?, double, SpeakerAssignment> SpeakerOf,
     ICompanionChatBackend LiveBackend,
     ICompanionChatBackend SearchBackend,
     ICompanionChatBackend NotesBackend,
@@ -44,7 +51,10 @@ internal sealed record MeetingSessionParts(
     Func<IReadOnlyDictionary<int, int>>? RegroupSpeakers = null,
     Func<IReadOnlyDictionary<int, string>>? SpeakerNames = null,
     Func<IReadOnlyList<int>>? UncertainFinalSpeakers = null,
-    Func<float[], int?>? EnrollSpeaker = null);
+    Func<float[], double, int>? EnrollSpeaker = null,
+    Func<float[], float[]?>? VoicePrintOf = null,
+    Action<int, int>? MergeSpeakers = null,
+    Func<float[]?, double, int, int>? SeparateSpeaker = null);
 
 /// <summary>
 /// One meeting: audio pieces from the two channels become transcript lines ("Me" for the microphone, "Speaker N" for the
@@ -72,6 +82,21 @@ internal sealed class MeetingSession
 
     /// <summary>Lines whose speaker was a guess, with the id the end of the meeting decides them by (decode thread only).</summary>
     private readonly Dictionary<MeetingLine, int> uncertainIdOfLine = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// Taken while a line is labelled and added, and while the user corrects a speaker (UI thread) or the end tidies: the
+    /// transcript, the service speakers and the voice check change together.
+    /// </summary>
+    private readonly Lock speakerGate = new();
+
+    /// <summary>The voice prints of the last few "Them" lines (no audio), so "Someone else" can found a speaker on one.</summary>
+    private readonly Queue<(int LineId, float[]? VoicePrint, double Seconds)> recentVoicePrints = new();
+
+    /// <summary>The panel shows this many lines, so only those can be corrected with their voice.</summary>
+    internal const int CorrectableLineCount = MeetingPanelWindow.ShownLineCount;
+
+    private int lastLineId;
+    private bool isTidied;
     private readonly Task decoding;
     private readonly SemaphoreSlim answering = new(1, 1);
     private readonly List<ConversationExchange> liveExchanges = [];
@@ -87,6 +112,9 @@ internal sealed class MeetingSession
 
     /// <summary>Raised on the decode thread with each new transcript line.</summary>
     public event Action<MeetingLine>? LineAdded;
+
+    /// <summary>Raised with the lines whose speaker the user just corrected (on the thread that corrected them).</summary>
+    public event Action<IReadOnlyList<MeetingLine>>? LinesChanged;
 
     /// <summary>Raised (on any thread) when a suggestion is created and each time its text or state changes.</summary>
     public event Action<MeetingSuggestion>? SuggestionChanged;
@@ -122,55 +150,139 @@ internal sealed class MeetingSession
         await foreach ((MeetingAudioPiece piece, string? transcribedText, string? serviceSpeaker, bool fromFirstConnection) in pieces.Reader.ReadAllAsync())
         {
             string text;
-            string speaker;
-            int? uncertainId = null;
+            float[]? voicePrint = null;
             try
             {
                 text = (transcribedText ?? parts.Transcribe(piece.Samples)).Trim();
                 if (text.Length == 0) continue;
-                if (piece.Channel == MeetingChannel.Me) speaker = "Me";
-                else
-                {
-                    SpeakerAssignment assignment = SpeakerNumber(piece, serviceSpeaker, fromFirstConnection);
-                    (speaker, uncertainId) = ($"Speaker {assignment.Speaker}", assignment.UncertainId);
-                }
+                if (piece.Channel == MeetingChannel.Them) voicePrint = parts.VoicePrintOf?.Invoke(piece.Samples);
             }
             catch (Exception exception)
             {
                 Console.WriteLine($"Meeting: a {piece.Channel} piece at {piece.Start:hh\\:mm\\:ss} couldn't be transcribed ({exception.GetType().Name}).");
                 continue;
             }
-            MeetingLine line = new(piece.Start, speaker, text);
-            if (piece.Channel == MeetingChannel.Me && IsEcho(line, Transcript.Snapshot()))
-            {
-                Console.WriteLine($"Meeting: a Me line at {piece.Start:hh\\:mm\\:ss} repeated the call (speaker echo); left out.");
-                continue;
-            }
-            Transcript.Add(line);
-            if (uncertainId is { } id) uncertainIdOfLine[line] = id;
-            LineAdded?.Invoke(line);
-            if (piece.Channel == MeetingChannel.Them && AutoAnswer && QuestionDetector.IsQuestion(text)) _ = AnswerAutomaticallyAsync(line);
+            MeetingLine? line = AddLine(piece, text, voicePrint, serviceSpeaker, fromFirstConnection);
+            if (line is not null && piece.Channel == MeetingChannel.Them && AutoAnswer && QuestionDetector.IsQuestion(text)) _ = AnswerAutomaticallyAsync(line);
         }
     }
+
+    /// <summary>
+    /// Labels, numbers and adds a line under <see cref="speakerGate"/>, and tells the panel inside it too, so a correction
+    /// made meanwhile reaches the panel after the line it corrects. Null for a "Me" line that repeats the call.
+    /// </summary>
+    private MeetingLine? AddLine(MeetingAudioPiece piece, string text, float[]? voicePrint, string? serviceSpeaker, bool fromFirstConnection)
+    {
+        lock (speakerGate)
+        {
+            SpeakerAssignment? assignment = piece.Channel == MeetingChannel.Me ? null : SpeakerNumber(piece, voicePrint, serviceSpeaker, fromFirstConnection);
+            MeetingLine line = new(piece.Start, assignment is { } them ? $"Speaker {them.Speaker}" : "Me", text) { Id = ++lastLineId };
+            if (assignment is null && IsEcho(line, Transcript.Snapshot()))
+            {
+                Console.WriteLine($"Meeting: a Me line at {piece.Start:hh\\:mm\\:ss} repeated the call (speaker echo); left out.");
+                return null;
+            }
+            Transcript.Add(line);
+            if (assignment?.UncertainId is { } id) uncertainIdOfLine[line] = id;
+            if (assignment is not null)
+            {
+                recentVoicePrints.Enqueue((line.Id, voicePrint, Seconds(piece)));
+                if (recentVoicePrints.Count > CorrectableLineCount) recentVoicePrints.Dequeue();
+            }
+            LineAdded?.Invoke(line);
+            return line;
+        }
+    }
+
+    private static double Seconds(MeetingAudioPiece piece) => piece.Samples.Length / (double)SpeechClip.SampleRateHertz;
 
     /// <summary>
     /// A "Them" line's speaker. A service speaker keeps the number it was given. A new one from the service's first connection
     /// becomes a new speaker, taken as the service says: re-checking a service's speakers by voice only added speakers in the
     /// 3 Dec tests. A short first line (too short to fingerprint) and speakers after a reconnect go to the voice check.
     /// </summary>
-    private SpeakerAssignment SpeakerNumber(MeetingAudioPiece piece, string? serviceSpeaker, bool fromFirstConnection)
+    private SpeakerAssignment SpeakerNumber(MeetingAudioPiece piece, float[]? voicePrint, string? serviceSpeaker, bool fromFirstConnection)
     {
         if (serviceSpeaker is not null && speakerOfServiceSpeaker.TryGetValue(serviceSpeaker, out int known)) return new SpeakerAssignment(known);
-        if (serviceSpeaker is not null && fromFirstConnection && parts.EnrollSpeaker is { } enroll && enroll(piece.Samples) is { } enrolled)
+        if (serviceSpeaker is not null && fromFirstConnection && parts.EnrollSpeaker is { } enroll && voicePrint is not null)
         {
+            int enrolled = enroll(voicePrint, Seconds(piece));
             speakerOfServiceSpeaker[serviceSpeaker] = enrolled;
             return new SpeakerAssignment(enrolled);
         }
-        SpeakerAssignment assignment = parts.SpeakerOf(piece.Samples);
+        SpeakerAssignment assignment = parts.SpeakerOf(voicePrint, Seconds(piece));
         // A guess isn't kept for the service speaker: its next long line is checked again.
         if (serviceSpeaker is not null && assignment.UncertainId is null && piece.End - piece.Start >= TrustedVoicePrintLength)
             speakerOfServiceSpeaker[serviceSpeaker] = assignment.Speaker;
         return assignment;
+    }
+
+    /// <summary>
+    /// The panel's "Same person as…" choices for a line: the other side's other speakers heard so far, most recent first.
+    /// Empty for a "Me" line, a line no longer in the transcript, or once the end has tidied the speakers.
+    /// </summary>
+    public IReadOnlyList<int> OtherSpeakers(int lineId)
+    {
+        lock (speakerGate)
+        {
+            IReadOnlyList<MeetingLine> lines = Transcript.Snapshot();
+            if (SpeakerOfLine(lines, lineId) is not { } own) return [];
+            return [.. lines.Reverse().Where(line => line.Speaker != "Me").Select(SpeakerNumberOf).Distinct().Where(speaker => speaker != own)];
+        }
+    }
+
+    /// <summary>
+    /// "Same person as…": every line of this line's speaker becomes <paramref name="keptSpeaker"/>'s, and so does that voice
+    /// from now on, including a service's speaker that was labelled it. A choice from a menu left open since that speaker was
+    /// merged away (no line has it any more) does nothing.
+    /// </summary>
+    public void SameSpeakerAs(int lineId, int keptSpeaker)
+    {
+        lock (speakerGate)
+        {
+            IReadOnlyList<MeetingLine> lines = Transcript.Snapshot();
+            if (SpeakerOfLine(lines, lineId) is not { } merged || merged == keptSpeaker || lines.All(line => line.Speaker != $"Speaker {keptSpeaker}")) return;
+            parts.MergeSpeakers?.Invoke(merged, keptSpeaker);
+            foreach ((string serviceSpeaker, int speaker) in speakerOfServiceSpeaker.ToArray())
+                if (speaker == merged) speakerOfServiceSpeaker[serviceSpeaker] = keptSpeaker;
+            Relabel(lines, line => line.Speaker == $"Speaker {merged}", keptSpeaker);
+        }
+    }
+
+    /// <summary>
+    /// "Someone else": this line alone becomes a new speaker, founded on its voice print when it is one of the last few lines
+    /// and was long enough to fingerprint. A service's speaker keeps its number: the service goes on labelling it its own way.
+    /// </summary>
+    public void SomeoneElse(int lineId)
+    {
+        lock (speakerGate)
+        {
+            IReadOnlyList<MeetingLine> lines = Transcript.Snapshot();
+            if (SpeakerOfLine(lines, lineId) is not { } labelled || parts.SeparateSpeaker is not { } separate) return;
+            (_, float[]? voicePrint, double seconds) = recentVoicePrints.FirstOrDefault(recent => recent.LineId == lineId);
+            Relabel(lines, line => line.Id == lineId, separate(voicePrint, seconds, labelled));
+        }
+    }
+
+    /// <summary>The line's speaker number, or null for "Me", a line that's gone, or after the tidy-up (speakers may be names then).</summary>
+    private int? SpeakerOfLine(IReadOnlyList<MeetingLine> lines, int lineId) =>
+        !isTidied && lines.FirstOrDefault(line => line.Id == lineId) is { Speaker: not "Me" } line ? SpeakerNumberOf(line) : null;
+
+    private static int SpeakerNumberOf(MeetingLine line) => int.Parse(line.Speaker["Speaker ".Length..]);
+
+    /// <summary>Gives the chosen lines <paramref name="speaker"/>; the user decided them, so the end doesn't guess them again.</summary>
+    private void Relabel(IReadOnlyList<MeetingLine> lines, Func<MeetingLine, bool> isMoved, int speaker)
+    {
+        List<MeetingLine> changed = [];
+        Transcript.ReplaceAll(lines.Select(line =>
+        {
+            if (!isMoved(line)) return line;
+            uncertainIdOfLine.Remove(line);
+            MeetingLine moved = line with { Speaker = $"Speaker {speaker}" };
+            changed.Add(moved);
+            return moved;
+        }));
+        LinesChanged?.Invoke(changed);
     }
 
     /// <summary>The same length the voice check needs before it starts a new speaker (<see cref="SpeakerClusterer.MinimumNewSpeakerSeconds"/>).</summary>
@@ -307,9 +419,20 @@ internal sealed class MeetingSession
 
     /// <summary>
     /// Before the notes: speakers merged at the end get their final numbers, or their names when the meeting window showed
-    /// them, and a "Me" echo decoded before the line it repeats (so it couldn't be caught then) is left out.
+    /// them, and a "Me" echo decoded before the line it repeats (so it couldn't be caught then) is left out. Corrections end
+    /// here, and the kept voice prints go.
     /// </summary>
     private void TidyTranscript()
+    {
+        lock (speakerGate)
+        {
+            isTidied = true;
+            recentVoicePrints.Clear();
+            TidyLocked();
+        }
+    }
+
+    private void TidyLocked()
     {
         IReadOnlyDictionary<int, int> finalSpeaker = parts.RegroupSpeakers?.Invoke() ?? new Dictionary<int, int>();
         IReadOnlyList<int> uncertainFinal = parts.UncertainFinalSpeakers?.Invoke() ?? [];
