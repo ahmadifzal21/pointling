@@ -58,7 +58,10 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             CopyText: Companion.CompanionActions.Copy,
             OpenFile: filePath => Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true }),
             SetPeopleCount: count => SetPeopleCount(meeting, count, setByUser: true),
-            SetMicTranscribed: isOn => meeting.MicTranscribedByUser = isOn));
+            SetMicTranscribed: isOn => meeting.MicTranscribedByUser = isOn,
+            ListDevices: () => MeetingAudioDevices.ListOptions(configurationStore.CurrentConfiguration.Meeting),
+            // Saved for the next meeting too; the running one follows through the settings change.
+            ChooseDevice: option => configurationStore.UpdateAndSave(configuration => MeetingAudioDevices.Choose(configuration.Meeting, option))));
         // A clearly new voice past the count: the meeting window is checked now, and the count goes up only if it shows someone joined.
         meeting.Speakers.VoiceBeyondExpected += meeting.Attendees.RequestCheck;
         meeting.Panel.Show();
@@ -196,6 +199,13 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
                 meeting.Segmenters[source] = segmenter;
             }
             meeting.Capture = new MeetingAudioCapture();
+            meeting.Capture.UseDevices(meeting.Configuration.Meeting.MicrophoneDevice, meeting.Configuration.Meeting.OutputDevice);
+            meeting.Capture.DeviceNote += note => ShowStatus(meeting, note);
+            meeting.Capture.CallHeardOnChanged += heardOn => dispatcher.BeginInvoke(() => meeting.Panel?.SetCallHeardOn(heardOn));
+            MeetingAudioCapture capture = meeting.Capture;
+            meeting.FollowDeviceSettings = configuration =>
+                Task.Run(() => capture.UseDevices(configuration.Meeting.MicrophoneDevice, configuration.Meeting.OutputDevice));
+            configurationStore.ConfigurationChanged += meeting.FollowDeviceSettings;
             meeting.Capture.SamplesCaptured += (source, samples, arrivedAt) =>
             {
                 // The sound output sends nothing while the call is quiet: that time becomes silence, so every source keeps one clock.
@@ -219,7 +229,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             if (meeting.Configuration.Meeting.ReadNames) _ = Task.Run(() => ReadAttendeesAsync(meeting, session));
             _ = Task.Run(() => FollowMuteAsync(meeting));
             ShowStatus(meeting, $"Listening ({documentNote}). Paste the consent note in the meeting chat.{missingKeyNote}" +
-                (meeting.CloudProblem is { } problem ? " " + problem : ""));
+                (meeting.CloudProblem is { } problem ? " " + problem : "") + (meeting.Capture.DeviceProblem is { } deviceProblem ? " " + deviceProblem : ""));
             Console.WriteLine($"Meeting started: {documents.UsedFiles.Count} document(s), {documents.Text.Length} characters.");
         }
         catch (Exception exception)
@@ -234,6 +244,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         if (meeting.IsStopping) return;
         meeting.IsStopping = true;
         meeting.Timer?.Stop();
+        configurationStore.ConfigurationChanged -= meeting.FollowDeviceSettings;
         meeting.Capture?.Dispose();
         foreach (MeetingChannelSegmenter segmenter in meeting.Segmenters.Values) segmenter.Flush();
         TimeSpan duration = DateTime.Now - meeting.StartedAt;
@@ -475,6 +486,8 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             }
         }
         public MeetingAudioCapture? Capture { get; set; }
+        /// <summary>Hands a device picked mid-meeting (panel or Settings) to the capture.</summary>
+        public Action<ClickyConfiguration>? FollowDeviceSettings { get; set; }
         public volatile bool IsStopping;
     }
 }
