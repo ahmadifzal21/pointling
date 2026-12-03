@@ -9,9 +9,9 @@ namespace Clicky.Windows.Meeting;
 /// mic hears the call (and Clicky's voice) from the speakers. Three stages, on 16 ms blocks of 16 kHz audio:
 /// <list type="number">
 /// <item>Alignment: the sound output's buffers (every loopback source, added up) are kept for 4 s on the meeting clock. How
-/// far behind the mic hears them (device buffering plus the room: 170-215 ms on a Core Ultra laptop's built-in speakers and
-/// mic) is found by cross-correlating the two (GCC-PHAT at 4 kHz, up to 600 ms), and followed as the two device clocks
-/// drift apart.</item>
+/// far behind the mic hears them (device buffering plus the room: 165-215 ms on a Core Ultra laptop's built-in speakers and
+/// mic, once past 600 ms) is found by cross-correlating the two (GCC-PHAT at 4 kHz, up to 1 s), and followed as the two
+/// device clocks drift apart.</item>
 /// <item>A linear echo canceller: a 256 ms partitioned-block frequency-domain adaptive filter (NLMS normalised per frequency)
 /// in two copies. The background one always adapts; the foreground one, whose output is used, takes the background's
 /// coefficients only while they cancel better, so the user talking over the call (which throws an adapting filter off) never
@@ -30,7 +30,7 @@ internal sealed class MeetingEchoCanceller
     internal const int BlockSamples = 256; // 16 ms.
     internal const int Partitions = 16; // 256 ms of echo tail.
     internal const int MarginSamples = BlockSamples; // The loudest echo path is kept 16 ms into the filter: earlier reflections fit before it.
-    internal const int MaxLagSamples = 9600; // 600 ms: the mic can hear the output this far behind.
+    internal const int MaxLagSamples = 16000; // 1 s: the mic can hear the output this far behind.
     private const int FftSize = 2 * BlockSamples;
     private const int Bins = BlockSamples + 1;
     private const long TicksPerSample = TimeSpan.TicksPerSecond / SpeechClip.SampleRateHertz;
@@ -459,7 +459,8 @@ internal sealed class MeetingEchoCanceller
             if (value > peak) (peak, peakShift) = (value, shift);
         }
         double ratio = peak / (total / (maxLag + 1));
-        return ratio < DelayPeakRatio ? null : ((maxLag - peakShift) * (long)Decimation, ratio >= CertainPeakRatio);
+        // A peak at the end of the range is an echo from further back, or none.
+        return ratio < DelayPeakRatio || peakShift == 0 ? null : ((maxLag - peakShift) * (long)Decimation, ratio >= CertainPeakRatio);
     }
 
     /// <summary>Moves the bulk delay, shifting both filters' taps the other way so they still describe the same room.</summary>

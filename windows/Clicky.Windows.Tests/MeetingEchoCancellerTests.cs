@@ -272,6 +272,20 @@ public sealed class MeetingEchoCancellerTests
     }
 
     [Fact]
+    public void AnEchoAtTheVeryEndOfTheSearch_IsNotTrusted()
+    {
+        using ConsoleCapture console = new();
+        float[] call = Talker(seed: 1, seconds: 5);
+        float[] mic = Add(Heard(call, Room(delay: MeetingEchoCanceller.MaxLagSamples)), Noise(call.Length));
+        MeetingEchoCanceller canceller = new();
+
+        Run(canceller, call, mic);
+
+        Assert.Equal(0, canceller.DelaySamples);
+        Assert.DoesNotContain("hears the sound output", console.Text);
+    }
+
+    [Fact]
     public void BuffersStampedBeforeTheMeetingClock_AreTakenFromWhereTheClockStarts()
     {
         MeetingEchoCanceller canceller = new();
