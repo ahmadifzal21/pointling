@@ -3,7 +3,8 @@ namespace Clicky.Windows.Configuration;
 /// <summary>
 /// What hears a meeting: a local speech model (free, nothing leaves this PC; whisper.cpp base.en by default) or a paid service
 /// with the user's own key. With a service, both the microphone and the call audio are sent to it; the local model still runs
-/// and fills in when the service can't be reached. A change applies from the next meeting.
+/// and fills in when the service can't be reached. A change applies from the next meeting; the meeting panel's source line
+/// switches the running one.
 /// </summary>
 // Populate: a service written with only its key ({"deepgram": {"apiKey": "..."}}) keeps that service's default URL and model.
 [System.Text.Json.Serialization.JsonObjectCreationHandling(System.Text.Json.Serialization.JsonObjectCreationHandling.Populate)]

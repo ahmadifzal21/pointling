@@ -14,8 +14,11 @@ namespace Clicky.Windows.Meeting;
 /// <summary>What the panel's buttons and hotkey do; the meeting controller supplies them.</summary>
 /// <param name="SetPeopleCount">How many people are on the call, you included; 0 for "Auto" (not known).</param>
 /// <param name="SetMicTranscribed">Whether what the user's microphone hears is transcribed (the panel's "My mic" switch).</param>
+/// <param name="TranscriberChoices">What can hear the meeting, listed when the user clicks the source line.</param>
+/// <param name="ChooseTranscriber">A pick from that list.</param>
 internal sealed record MeetingPanelActions(Action AnswerNow, Action SearchWeb, Action<bool> SetAutoAnswer, Action Stop,
-    Func<string, bool> CopyText, Action<string> OpenFile, Action<int>? SetPeopleCount = null, Action<bool>? SetMicTranscribed = null);
+    Func<string, bool> CopyText, Action<string> OpenFile, Action<int>? SetPeopleCount = null, Action<bool>? SetMicTranscribed = null,
+    Func<IReadOnlyList<MeetingTranscriberChoice>>? TranscriberChoices = null, Action<MeetingTranscriberChoice>? ChooseTranscriber = null);
 
 /// <summary>
 /// The meeting's small always-on-top panel: suggested answers (newest first), the last few transcript lines, and the
@@ -111,7 +114,7 @@ internal sealed class MeetingPanelWindow : Window
         DockPanel header = new() { LastChildFill = false, Cursor = Cursors.SizeAll };
         header.Children.Add(title);
         header.Children.Add(elapsedText);
-        header.Children.Add(sourceText);
+        header.Children.Add(SourceButton());
         DockPanel.SetDock(stopButton, Dock.Right);
         header.Children.Add(stopButton);
         header.MouseLeftButtonDown += (_, _) => DragMove();
@@ -230,6 +233,39 @@ internal sealed class MeetingPanelWindow : Window
 
     /// <summary>What is hearing the meeting right now, e.g. "Live: Deepgram" or "Local (Deepgram offline)".</summary>
     public void SetSource(string source) => sourceText.Text = source;
+
+    /// <summary>The source line, as a button that lists what else can hear the meeting. Plain text: no button chrome in the header.</summary>
+    private Button SourceButton()
+    {
+        StackPanel content = new() { Orientation = Orientation.Horizontal };
+        content.Children.Add(sourceText);
+        content.Children.Add(new TextBlock { Text = " ▾", Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        Button button = new()
+        {
+            Content = content, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, ToolTip = "What hears the meeting: click to switch",
+            Template = new ControlTemplate(typeof(Button)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) }
+        };
+        AutomationProperties.SetName(button, "Switch what hears the meeting");
+        button.Click += (_, _) => ShowTranscriberMenu(button);
+        return button;
+    }
+
+    /// <summary>The list under the source line; a context menu opens without activating the panel.</summary>
+    internal ContextMenu? TranscriberMenu { get; private set; }
+
+    private void ShowTranscriberMenu(Button sourceButton)
+    {
+        if (actions.TranscriberChoices is not { } choices) return;
+        TranscriberMenu = new ContextMenu { PlacementTarget = sourceButton, Placement = PlacementMode.Bottom };
+        foreach (MeetingTranscriberChoice choice in choices())
+        {
+            MenuItem item = new() { Header = choice.Label, IsChecked = choice.IsCurrent };
+            AutomationProperties.SetName(item, choice.Label);
+            item.Click += (_, _) => actions.ChooseTranscriber?.Invoke(choice);
+            TranscriberMenu.Items.Add(item);
+        }
+        TranscriberMenu.IsOpen = true;
+    }
 
     public void SetElapsed(TimeSpan elapsed) => elapsedText.Text = elapsed.ToString(elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss");
 

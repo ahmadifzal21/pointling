@@ -212,13 +212,15 @@ public partial class App : Application
         clickyConfigurationStore.ConfigurationChanged += parts.ApplyDictationSettings;
 
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
-        Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher);
+        Action<string?> openSettings = [ExcludeFromCodeCoverage] (pageName) => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester, pageName);
+        Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,
+            openSettings);
         trayContextMenu = new TrayContextMenu(clickyConfigurationStore, askAboutScreenRequested: typedScreenQuestionRunner.Run,
             testPointingRequested: pointingTestTour.Run, speakTestLineRequested: parts.SpeakTestLine,
             saveDebugScreenshotsRequested: parts.SaveDebugScreenshots, quitRequested: Shutdown,
             showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory,
             meetingRequested: meetingController.Toggle,
-            settingsRequested: [ExcludeFromCodeCoverage] (pageName) => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester, pageName),
+            settingsRequested: openSettings,
             meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester));
         meetingController.RunningChanged += trayContextMenu.SetMeetingRunning;
         trayIconManager = new TrayIconManager(trayContextMenu.ContextMenuStrip);

@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using Clicky.Windows.Meeting;
@@ -17,7 +18,9 @@ public sealed class MeetingPanelWindowTests
         public List<IntPtr> Unregistered { get; } = [];
         public MeetingPanelWindow Panel { get; }
 
-        public Rig(bool hotkeyFree = true, bool micIsWired = true)
+        public List<MeetingTranscriberChoice> Choices { get; } = [new("Local (Whisper base.en)", "local"), new("Deepgram", "deepgram", IsCurrent: true)];
+
+        public Rig(bool hotkeyFree = true, bool micIsWired = true, bool pickIsWired = true)
         {
             Panel = new MeetingPanelWindow(new MeetingPanelActions(
                 AnswerNow: () => Calls.Add("answer"),
@@ -27,13 +30,24 @@ public sealed class MeetingPanelWindowTests
                 CopyText: text => { Copied.Add(text); return CopySucceeds; },
                 OpenFile: path => Opened.Add(path),
                 SetPeopleCount: count => Calls.Add($"people {count}"),
-                SetMicTranscribed: micIsWired ? isOn => Calls.Add($"mic {isOn}") : null),
+                SetMicTranscribed: micIsWired ? isOn => Calls.Add($"mic {isOn}") : null,
+                TranscriberChoices: () => Choices,
+                ChooseTranscriber: pickIsWired ? choice => Calls.Add($"transcriber {choice.Provider}") : null),
                 registerHotkey: handle => { Registered.Add(handle); return hotkeyFree; },
                 unregisterHotkey: handle => Unregistered.Add(handle)) { Opacity = 0 };
             Panel.Show();
         }
 
-        public Button Button(string startsWith) => Descendants<Button>(Panel).First(button => ((string)button.Content).StartsWith(startsWith));
+        public Button SourceButton => Descendants<Button>(Panel).Single(button => AutomationProperties.GetName(button) == "Switch what hears the meeting");
+
+        public Button Button(string startsWith) => Descendants<Button>(Panel).First(button => button.Content is string text && text.StartsWith(startsWith));
+    }
+
+    /// <summary>Closes an opened list and lets its popup finish closing: the test thread's dispatcher shuts down right after.</summary>
+    private static void CloseMenu(ContextMenu menu)
+    {
+        menu.IsOpen = false;
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.SystemIdle);
     }
 
     private static void Click(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -230,6 +244,61 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
+    public void TheSourceLine_ListsWhatCanHearTheMeeting_TheCurrentOneChecked_AndAPickIsPassedOn() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            rig.Panel.SetSource("Live: Deepgram");
+            Assert.Contains(Descendants<TextBlock>(rig.SourceButton), text => text.Text == "Live: Deepgram");
+            Click(rig.SourceButton);
+            ContextMenu menu = Assert.IsType<ContextMenu>(rig.Panel.TranscriberMenu);
+            Assert.True(menu.IsOpen);
+            MenuItem[] items = [.. menu.Items.Cast<MenuItem>()];
+            Assert.Equal(["Local (Whisper base.en)", "Deepgram"], items.Select(item => (string)item.Header));
+            Assert.Equal([false, true], items.Select(item => item.IsChecked));
+            Assert.Equal("Local (Whisper base.en)", AutomationProperties.GetName(items[0]));
+            items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(["transcriber local"], rig.Calls);
+            CloseMenu(menu);
+
+            rig.Choices.Clear();
+            rig.Choices.Add(new("Add a service key…", null));
+            Click(rig.SourceButton); // Asked again on each click: a key added mid-meeting shows up.
+            MenuItem addKey = Assert.Single(rig.Panel.TranscriberMenu!.Items.Cast<MenuItem>());
+            addKey.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(["transcriber local", "transcriber "], rig.Calls);
+            CloseMenu(rig.Panel.TranscriberMenu);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void TheSourceLine_WithNothingWiredToIt_OpensNoList_AndAListWithNoPickDoesNothing() => StaTestThread.Run(() =>
+    {
+        MeetingPanelWindow panel = new(new MeetingPanelActions(() => { }, () => { }, _ => { }, () => { }, _ => true, _ => { }));
+        Click(Descendants<Button>(panel).Single(button => AutomationProperties.GetName(button) == "Switch what hears the meeting"));
+        Assert.Null(panel.TranscriberMenu);
+        panel.Close();
+
+        Rig rig = new(pickIsWired: false);
+        try
+        {
+            Click(rig.SourceButton);
+            rig.Panel.TranscriberMenu!.Items.Cast<MenuItem>().First().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Empty(rig.Calls);
+            CloseMenu(rig.Panel.TranscriberMenu);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
     public void Suggestions_ShowNewestFirst_UpToThree_APassGoes_AndCardsCopyAndDismiss() => StaTestThread.Run(() =>
     {
         Rig rig = new();
@@ -260,9 +329,9 @@ public sealed class MeetingPanelWindowTests
             rig.Panel.ShowSuggestion(fourth);
             Assert.Equal([3, 2], rig.Panel.ShownSuggestions.Select(suggestion => suggestion.Id));
 
-            Click(Descendants<Button>(rig.Panel).First(button => (string)button.Content == "Copy"));
+            Click(Descendants<Button>(rig.Panel).First(button => button.Content as string == "Copy"));
             Assert.Equal(["Politely."], rig.Copied);
-            Click(Descendants<Button>(rig.Panel).First(button => (string)button.Content == "Dismiss"));
+            Click(Descendants<Button>(rig.Panel).First(button => button.Content as string == "Dismiss"));
             Assert.Equal([2], rig.Panel.ShownSuggestions.Select(suggestion => suggestion.Id));
         }
         finally
@@ -327,7 +396,7 @@ public sealed class MeetingPanelWindowTests
     {
         MeetingPanelWindow panel = new(new MeetingPanelActions(() => { }, () => { }, _ => { }, () => { }, _ => true, _ => { }));
         Assert.False(panel.IsHotkeyRegistered);
-        Click(Descendants<Button>(panel).First(button => (string)button.Content == "+")); // No one listening for the count: still shown.
+        Click(Descendants<Button>(panel).First(button => button.Content as string == "+")); // No one listening for the count: still shown.
         Assert.Equal(2, panel.PeopleCount);
         panel.Close();
     });

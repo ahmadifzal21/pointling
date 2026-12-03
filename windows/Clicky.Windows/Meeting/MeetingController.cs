@@ -16,8 +16,13 @@ namespace Clicky.Windows.Meeting;
 /// </summary>
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification =
     "Opens the real microphone and sound output, loads the 670 MB speech model and starts Claude processes; its parts are tested on their own.")]
-internal sealed class MeetingController(ClickyConfigurationStore configurationStore, Func<bool> isClickySpeaking, Dispatcher dispatcher)
+/// <param name="openSettings">Opens Settings at a page: the panel's "Add a service key…" goes to the Meetings page.</param>
+internal sealed class MeetingController(ClickyConfigurationStore configurationStore, Func<bool> isClickySpeaking, Dispatcher dispatcher,
+    Action<string?>? openSettings = null)
 {
+    /// <summary>How long a service has for its last words: when the meeting stops, and when the user switches away from it.</summary>
+    private static readonly TimeSpan LastWordsTimeout = TimeSpan.FromSeconds(8);
+
     /// <summary>The documents' share of the warm session's prompt: about 30k tokens, under the session's 60k-token limit.</summary>
     internal const int DocumentCharacterLimit = 120_000;
 
@@ -58,7 +63,11 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             CopyText: Companion.CompanionActions.Copy,
             OpenFile: filePath => Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true }),
             SetPeopleCount: count => SetPeopleCount(meeting, count, setByUser: true),
-            SetMicTranscribed: isOn => meeting.MicTranscribedByUser = isOn));
+            SetMicTranscribed: isOn => meeting.MicTranscribedByUser = isOn,
+            TranscriberChoices: () => MeetingTranscriberChoices.For(configurationStore.CurrentConfiguration.Meeting.Transcription,
+                meeting.Route?.Provider ?? MeetingTranscriberChoices.Resolve(configurationStore.CurrentConfiguration.Meeting.Transcription, meeting.Provider),
+                meeting.LocalName),
+            ChooseTranscriber: choice => ChooseTranscriber(meeting, choice)));
         // A clearly new voice past the count: the meeting window is checked now, and the count goes up only if it shows someone joined.
         meeting.Speakers.VoiceBeyondExpected += meeting.Attendees.RequestCheck;
         meeting.Panel.Show();
@@ -77,26 +86,17 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             MeetingDocumentSet documents = MeetingDocuments.Load(documentsFolder, DocumentCharacterLimit);
 
             MeetingTranscriptionSettings transcription = meeting.Configuration.Meeting.Transcription;
-            string provider = transcription.GetProvider();
-            MeetingServiceSettings? service = transcription.GetService(provider);
+            string provider = meeting.Provider;
             string missingKeyNote = "";
-            if (service is { HasKey: false })
+            if (transcription.GetService(provider) is { HasKey: false })
             {
                 missingKeyNote = $" No {MeetingTranscriptionSettings.DisplayName(provider)} key is saved, so this PC transcribes it; add the key in Settings.";
                 Console.WriteLine($"Meeting: {provider} has no key; using local transcription.");
-                service = null;
             }
-            string? cloudName = service is null ? null : MeetingTranscriptionSettings.DisplayName(provider);
             string localModel = transcription.GetLocalModel();
             string localName = MeetingTranscriptionSettings.LocalModelName(localModel);
-            meeting.CloudName = cloudName;
-            await dispatcher.InvokeAsync(() =>
-            {
-                if (meeting.Panel is not { } panel) return;
-                panel.CloudServiceName = cloudName;
-                panel.ReadsNames = meeting.Configuration.Meeting.ReadNames;
-                panel.SetSource(cloudName is null ? $"Local ({localName})" : $"Connecting to {cloudName}…");
-            });
+            ShowTranscriber(meeting, MeetingTranscriberChoices.Resolve(transcription, provider));
+            await dispatcher.InvokeAsync(() => { if (meeting.Panel is { } panel) panel.ReadsNames = meeting.Configuration.Meeting.ReadNames; });
 
             ShowStatus(meeting, $"Loading the speech model ({localName})…");
             (ISpeechToTextTranscriber engine, Task loaded, Func<bool> isReady) = LocalEngine(localModel, meeting.Configuration.Voice);
@@ -106,7 +106,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             if (!isReady())
             {
                 // With a cloud service the local model only fills gaps, so the meeting goes on without it.
-                if (cloudName is null) throw new InvalidOperationException($"the speech model ({localName}) didn't load");
+                if (meeting.CloudName is not { } cloudName) throw new InvalidOperationException($"the speech model ({localName}) didn't load");
                 Console.WriteLine($"Meeting: {localName} didn't load; {cloudName} hears the meeting with no local fallback.");
                 engine.Dispose();
                 meeting.LocalEngine = null;
@@ -142,19 +142,11 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             ISpeechToTextTranscriber? localEngine = meeting.LocalEngine;
             SpeakerEmbedder embedder = meeting.Embedder;
             object decodeLock = new(); // One decode at a time: the two channels share the model.
-            Func<float[], string>? transcribeLocally = localEngine is null ? null
+            meeting.TranscribeLocally = localEngine is null ? null
                 : samples => { lock (decodeLock) return localEngine.TranscribeAsync(samples, CancellationToken.None).GetAwaiter().GetResult(); };
-            MeetingStreamProtocol? streamProtocol = service is null ? null : MeetingStreamProtocol.ForProvider(provider);
-            Func<float[], string> transcribe = (service, streamProtocol) switch
-            {
-                (null, _) => transcribeLocally!,
-                (_, not null) => samples => transcribeLocally?.Invoke(samples) ?? "", // Only the gaps the stream missed reach here.
-                _ => new MeetingPieceTranscriber(cloudName!, PieceService(provider, service, transcription.Language), transcribeLocally,
-                    status => { ShowStatus(meeting, status); ShowSource(meeting, "Local (key turned down)"); }).Transcribe
-            };
-            if (service is not null && streamProtocol is null) ShowSource(meeting, $"{cloudName}, piece by piece");
             MeetingSession session = new(new MeetingSessionParts(
-                Transcribe: transcribe,
+                // Whatever hears the meeting when the piece's turn comes: the user can switch mid-meeting.
+                Transcribe: samples => meeting.Route!.Transcribe(samples),
                 // A cloud line too short to compare voices is labelled with the closest speaker so far.
                 SpeakerOf: samples => meeting.Speakers.Classify(samples.Length < SpeechClip.SampleRateHertz / 2 ? null : embedder.Embed(samples),
                     samples.Length / (double)SpeechClip.SampleRateHertz),
@@ -172,27 +164,21 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             session.LineAdded += line => dispatcher.BeginInvoke(() => meeting.Panel?.AddLine(line with { Speaker = meeting.Attendees.Display(line.Speaker) }));
             session.SuggestionChanged += suggestion => dispatcher.BeginInvoke(() => meeting.Panel?.ShowSuggestion(suggestion));
             meeting.Session = session;
+            MeetingTranscriberRoute route;
+            lock (meeting) // A pick in the panel while the models loaded is what this route starts with.
+            {
+                route = meeting.Route = new MeetingTranscriberRoute(PlanFor(meeting, meeting.Provider), (source, piece) =>
+                {
+                    // Without headphones the mic hears the call too: those pieces are dropped before they're decoded.
+                    if (source != MeetingAudioSource.Microphone || !meeting.EchoGate.IsEcho(piece)) session.AddPiece(piece);
+                });
+                ShowTranscriber(meeting, route.Provider);
+            }
 
             foreach (MeetingAudioSource source in MeetingAudioSources.All)
             {
                 MeetingChannelSegmenter segmenter = new(source.Channel(), meeting.VoiceDetector?.CreateStream() ?? new LoudnessSpeechDetector());
-                // Without headphones the mic hears the call too: those pieces are dropped before they're decoded.
-                Action<MeetingAudioPiece> decodeLocally = source == MeetingAudioSource.Microphone
-                    ? piece => { if (!meeting.EchoGate.IsEcho(piece)) session.AddPiece(piece); }
-                    : session.AddPiece;
-                if (streamProtocol is null)
-                {
-                    segmenter.PieceReady += decodeLocally;
-                }
-                else
-                {
-                    MeetingCloudCoverage coverage = new(TimeSpan.FromSeconds(30));
-                    segmenter.PieceReady += piece => { foreach (MeetingAudioPiece uncovered in coverage.PieceReady(piece)) decodeLocally(uncovered); };
-                    // Opened on the source's first audio: a device that isn't there (or is the same as another) costs no connection.
-                    // A protocol per stream: ElevenLabs' keeps each stream's lines waiting for their speakers.
-                    meeting.StreamStarters[source] = () => StartStream(meeting, source, MeetingStreamProtocol.ForProvider(provider)!, service!,
-                        transcription.Language, session, coverage, decodeLocally);
-                }
+                segmenter.PieceReady += piece => route.PieceReady(source, piece);
                 meeting.Segmenters[source] = segmenter;
             }
             meeting.Capture = new MeetingAudioCapture();
@@ -206,12 +192,8 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
                 segmenter.AppendSilenceUntil(start);
                 segmenter.Append(samples);
                 if (source != MeetingAudioSource.Microphone) meeting.EchoGate.AddOutput(start, samples);
-                if (meeting.StreamFor(source) is { } stream)
-                {
-                    stream.History.Append(start, samples);
-                    // Clicky's own voice comes back through the sound output: the service hears silence instead.
-                    stream.Live.Append(start, source != MeetingAudioSource.Microphone && isClickySpeaking() ? new float[samples.Length] : samples);
-                }
+                // Clicky's own voice comes back through the sound output: the service hears silence instead.
+                route.Append(source, start, samples, silenceForService: source != MeetingAudioSource.Microphone && isClickySpeaking());
             };
             await meeting.Capture.StartAsync().ConfigureAwait(false);
             string documentNote = documents.UsedFiles.Count == 0 ? $"no documents in {documentsFolder}" : $"{documents.UsedFiles.Count} document(s) loaded";
@@ -239,15 +221,13 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         TimeSpan duration = DateTime.Now - meeting.StartedAt;
         try
         {
-            CloudStream[] streams;
-            lock (meeting.Streams) streams = [.. meeting.Streams.Values];
-            if (streams.Length > 0)
+            MeetingTranscriberRoute? route;
+            lock (meeting) route = meeting.Route;
+            if (route is not null)
             {
-                ShowStatus(meeting, $"Getting the last words from {meeting.CloudName}…");
-                await Task.WhenAll(streams.Select(stream => stream.Live.FinishAsync(TimeSpan.FromSeconds(8))));
-                // Whatever the service never covered is decoded here, before the notes.
-                foreach (CloudStream stream in streams)
-                    foreach (MeetingAudioPiece uncovered in stream.Coverage.CloudDown()) stream.DecodeLocally(uncovered);
+                if (route.IsStreaming) ShowStatus(meeting, $"Getting the last words from {meeting.CloudName}…");
+                // Whatever the services never covered (a switched-away one's too) is decoded here, before the notes.
+                await route.FinishAsync(LastWordsTimeout);
             }
             if (meeting.Session is not { } session)
             {
@@ -266,9 +246,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         }
         finally
         {
-            meeting.Speakers.Clear(); // The voices' fingerprints never outlive the meeting.
-            lock (meeting.Streams)
-                foreach (CloudStream stream in meeting.Streams.Values) stream.History.Clear(); // Nor does any audio.
+            meeting.Speakers.Clear(); // The voices' fingerprints never outlive the meeting; the route already cleared its audio.
             foreach (ICompanionChatBackend backend in meeting.Backends) backend.Shutdown();
             meeting.Embedder?.Dispose();
             meeting.VoiceDetector?.Dispose();
@@ -388,32 +366,105 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     }
 
     /// <summary>
-    /// Streams one source to the service. Its lines join the transcript with their audio (for the speaker and echo checks);
-    /// while it is down, local Parakeet hears the pieces it missed.
+    /// A pick in the panel's list: saved, so the tray, Settings and the next meeting agree, and the running meeting switches to
+    /// it. Before the models have loaded it only changes what the meeting starts with. Runs on the UI thread, one pick at a time.
     /// </summary>
-    private CloudStream StartStream(MeetingRun meeting, MeetingAudioSource source, MeetingStreamProtocol protocol, MeetingServiceSettings service,
-        string language, MeetingSession session, MeetingCloudCoverage coverage, Action<MeetingAudioPiece> decodeLocally)
+    private void ChooseTranscriber(MeetingRun meeting, MeetingTranscriberChoice choice)
+    {
+        if (choice.Provider is not { } provider)
+        {
+            openSettings?.Invoke(Settings.SettingsCatalog.MeetingsPage);
+            return;
+        }
+        configurationStore.UpdateAndSave(configuration => configuration.Meeting.Transcription.Provider = provider);
+        lock (meeting)
+        {
+            meeting.Provider = provider;
+            if (meeting.Route is not { } route)
+            {
+                ShowTranscriber(meeting, MeetingTranscriberChoices.Resolve(configurationStore.CurrentConfiguration.Meeting.Transcription, provider));
+                return;
+            }
+            if (meeting.IsStopping) return;
+            MeetingTranscriberPlan plan;
+            try
+            {
+                plan = PlanFor(meeting, provider);
+            }
+            catch (InvalidOperationException exception) // An address Clicky won't send a key to.
+            {
+                ShowStatus(meeting, $"Couldn't switch to {MeetingTranscriptionSettings.DisplayName(provider)}: {exception.Message}");
+                return;
+            }
+            if (plan.Provider == route.Provider) return;
+            Console.WriteLine($"Meeting: switched from {MeetingTranscriptionSettings.DisplayName(route.Provider)} to " +
+                $"{MeetingTranscriptionSettings.DisplayName(plan.Provider)} at {meeting.Capture?.MeetingTime ?? TimeSpan.Zero:hh\\:mm\\:ss}.");
+            meeting.CloudProblem = null;
+            ShowTranscriber(meeting, plan.Provider);
+            ShowStatus(meeting, MeetingTranscriberChoices.SwitchedStatus(plan.Provider, meeting.LocalName));
+            _ = route.SwitchAsync(plan, LastWordsTimeout); // Stop & save waits for its last words too.
+        }
+    }
+
+    /// <summary>The panel's source line and the consent note's service follow what hears the meeting.</summary>
+    private void ShowTranscriber(MeetingRun meeting, string provider)
+    {
+        string? cloudName = meeting.CloudName = MeetingTranscriberChoices.CloudName(provider);
+        string source = MeetingTranscriberChoices.SourceLabel(provider, meeting.LocalName);
+        dispatcher.BeginInvoke(() =>
+        {
+            if (meeting.Panel is not { } panel) return;
+            panel.CloudServiceName = cloudName;
+            panel.SetSource(source);
+        });
+    }
+
+    /// <summary>
+    /// How a provider hears the meeting, from the current settings (a key added mid-meeting counts); one with no key is local.
+    /// A streaming service's gaps, and a per-piece service's failures, go to the local model.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A per-piece service's address Clicky won't send a key to.</exception>
+    private MeetingTranscriberPlan PlanFor(MeetingRun meeting, string provider)
+    {
+        MeetingTranscriptionSettings transcription = configurationStore.CurrentConfiguration.Meeting.Transcription;
+        provider = MeetingTranscriberChoices.Resolve(transcription, provider);
+        Func<float[], string> transcribeLocally = samples => meeting.TranscribeLocally?.Invoke(samples) ?? "";
+        if (transcription.GetService(provider) is not { } service) return new MeetingTranscriberPlan(provider, transcribeLocally);
+        string cloudName = MeetingTranscriptionSettings.DisplayName(provider);
+        if (MeetingStreamProtocol.ForProvider(provider) is null)
+            return new MeetingTranscriberPlan(provider, new MeetingPieceTranscriber(cloudName, PieceService(provider, service, transcription.Language),
+                meeting.TranscribeLocally, status => { ShowStatus(meeting, status); ShowSource(meeting, "Local (key turned down)"); }).Transcribe);
+        // A protocol per stream: ElevenLabs' keeps each stream's lines waiting for their speakers.
+        return new MeetingTranscriberPlan(provider, transcribeLocally, (source, history) =>
+            StartStream(meeting, source, MeetingStreamProtocol.ForProvider(provider)!, service, transcription.Language, cloudName, history));
+    }
+
+    /// <summary>
+    /// Streams one source to the service. Its lines join the transcript with their audio (for the speaker and echo checks);
+    /// while it is down, the local model hears the pieces it missed. Once the user switches away, it only finishes its last words.
+    /// </summary>
+    private MeetingLiveStream StartStream(MeetingRun meeting, MeetingAudioSource source, MeetingStreamProtocol protocol, MeetingServiceSettings service,
+        string language, string cloudName, MeetingAudioHistory history)
     {
         MeetingChannel channel = source.Channel();
         MeetingLiveStream live = new(protocol, protocol.BuildUri(service, language, speakerLabels: channel == MeetingChannel.Them),
-            protocol.Headers(UserSecret.RevealKey(service.ApiKey, $"the {meeting.CloudName} key")), () => new ClientMeetingSocket());
-        CloudStream stream = new(live, new MeetingAudioHistory(TimeSpan.FromSeconds(60)), coverage, decodeLocally);
+            protocol.Headers(UserSecret.RevealKey(service.ApiKey, $"the {cloudName} key")), () => new ClientMeetingSocket());
+        bool IsCurrent() => meeting.Route?.IsCurrent(live) == true;
         live.Connected += meetingTime =>
         {
+            Console.WriteLine($"Meeting: {source.Describe()} streaming to {cloudName} from {meetingTime:hh\\:mm\\:ss}.");
+            if (!IsCurrent()) return;
             meeting.CloudProblem = null;
-            coverage.CloudUp(meetingTime);
-            ShowSource(meeting, $"Live: {meeting.CloudName}");
-            Console.WriteLine($"Meeting: {source.Describe()} streaming to {meeting.CloudName} from {meetingTime:hh\\:mm\\:ss}.");
+            ShowSource(meeting, $"Live: {cloudName}");
         };
         live.Disconnected += (reason, isPermanent) =>
         {
-            foreach (MeetingAudioPiece uncovered in coverage.CloudDown()) decodeLocally(uncovered);
-            Console.WriteLine($"Meeting: {source.Describe()} lost {meeting.CloudName} ({reason}){(isPermanent ? "; not retrying" : "; retrying")}.");
-            if (meeting.IsStopping) return;
-            ShowSource(meeting, $"Local ({meeting.CloudName} {(isPermanent ? "refused" : "offline")})");
+            Console.WriteLine($"Meeting: {source.Describe()} lost {cloudName} ({reason}){(isPermanent ? "; not retrying" : "; retrying")}.");
+            if (meeting.IsStopping || !IsCurrent()) return;
+            ShowSource(meeting, $"Local ({cloudName} {(isPermanent ? "refused" : "offline")})");
             string problem = isPermanent
-                ? $"{meeting.CloudName} can't be used ({reason}), so this meeting is transcribed on this PC. Check its key and model in Settings."
-                : $"{meeting.CloudName} dropped ({reason}); this PC is transcribing until it's back.";
+                ? $"{cloudName} can't be used ({reason}), so this meeting is transcribed on this PC. Check its key and model in Settings."
+                : $"{cloudName} dropped ({reason}); this PC is transcribing until it's back.";
             meeting.CloudProblem = problem;
             ShowStatus(meeting, problem);
         };
@@ -425,20 +476,15 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         };
         live.LineFinished += (start, end, text, serviceSpeaker) =>
         {
-            coverage.CloudLineFinished(end);
-            MeetingAudioPiece piece = new(channel, start, end, stream.History.Slice(start, end));
+            MeetingAudioPiece piece = new(channel, start, end, history.Slice(start, end));
             if (channel == MeetingChannel.Me && meeting.EchoGate.IsEcho(piece)) return;
             // The stream's key is "{connection}:{speaker}". Prefixed with the source, the sound output's and the call device's
             // speakers stay apart; the first connection's numbering is the meeting's own, a reconnect's is matched by voice.
-            session.AddTranscribedPiece(piece, text, serviceSpeaker is null ? null : $"{source}/{serviceSpeaker}",
+            meeting.Session!.AddTranscribedPiece(piece, text, serviceSpeaker is null ? null : $"{source}/{serviceSpeaker}",
                 fromFirstConnection: serviceSpeaker?.StartsWith("1:", StringComparison.Ordinal) == true);
         };
-        live.Start();
-        return stream;
+        return live;
     }
-
-    /// <summary>One source's live stream and what goes with it.</summary>
-    private sealed record CloudStream(MeetingLiveStream Live, MeetingAudioHistory History, MeetingCloudCoverage Coverage, Action<MeetingAudioPiece> DecodeLocally);
 
     /// <summary>Everything one meeting holds, so stopping can release it all.</summary>
     private sealed class MeetingRun(ClickyConfiguration configuration, DateTime startedAt)
@@ -456,24 +502,17 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         public ICompanionChatBackend[] Backends { get; set; } = [];
         public MeetingSession? Session { get; set; }
         public Dictionary<MeetingAudioSource, MeetingChannelSegmenter> Segmenters { get; } = [];
-        public Dictionary<MeetingAudioSource, CloudStream> Streams { get; } = [];
-        public Dictionary<MeetingAudioSource, Func<CloudStream>> StreamStarters { get; } = [];
-        public string? CloudName { get; set; }
+        /// <summary>What hears the meeting and where each piece goes; null until the models have loaded (lock the run to set it).</summary>
+        public MeetingTranscriberRoute? Route { get; set; }
+        /// <summary>The provider picked for this meeting: from the settings, then from the panel's list.</summary>
+        public volatile string Provider = configuration.Meeting.Transcription.GetProvider();
+        public string LocalName { get; } = MeetingTranscriptionSettings.LocalModelName(configuration.Meeting.Transcription.GetLocalModel());
+        public Func<float[], string>? TranscribeLocally { get; set; }
+        public volatile string? CloudName;
         public volatile bool PeopleCountSetByUser;
         public volatile bool MicTranscribedByUser = true;
         public volatile bool MicMutedInCall;
         public volatile string? CloudProblem;
-
-        /// <summary>The source's live stream, started on its first audio; null when the meeting isn't streamed or is stopping.</summary>
-        public CloudStream? StreamFor(MeetingAudioSource source)
-        {
-            lock (Streams)
-            {
-                if (Streams.TryGetValue(source, out CloudStream? stream)) return stream;
-                if (IsStopping || !StreamStarters.TryGetValue(source, out Func<CloudStream>? start)) return null;
-                return Streams[source] = start();
-            }
-        }
         public MeetingAudioCapture? Capture { get; set; }
         public volatile bool IsStopping;
     }
