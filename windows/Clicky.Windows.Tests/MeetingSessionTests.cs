@@ -564,15 +564,16 @@ public sealed class MeetingSessionTests : IDisposable
     }
 
     [Fact]
-    public async Task WithNoPanelWatching_TheSessionStillTranscribesAndAnswers()
+    public async Task WithNoPanelWatching_TheSessionStillTranscribesAnswersAndTakesCorrections()
     {
-        Rig rig = new(isWatched: false);
+        Rig rig = new(isWatched: false, separateSpeaker: (_, _, _) => 2);
         rig.Say(MeetingChannel.Them, "Can you send the slides tonight?");
         await WaitForAsync(() => rig.Live.RequestCount == 1);
         MeetingSuggestion asked = (await rig.Session.AnswerNowAsync())!;
+        rig.Session.SomeoneElse(1);
 
         Assert.Equal(MeetingSuggestionState.Done, asked.State);
-        Assert.Equal(1, rig.Session.Transcript.Count);
+        Assert.Equal("Speaker 2", rig.Session.Transcript.Snapshot().Single().Speaker);
     }
 
     [Fact]
