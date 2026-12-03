@@ -87,27 +87,31 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
                 service = null;
             }
             string? cloudName = service is null ? null : MeetingTranscriptionSettings.DisplayName(provider);
+            string localModel = transcription.GetLocalModel();
+            string localName = MeetingTranscriptionSettings.LocalModelName(localModel);
             meeting.CloudName = cloudName;
             await dispatcher.InvokeAsync(() =>
             {
                 if (meeting.Panel is not { } panel) return;
                 panel.CloudServiceName = cloudName;
                 panel.ReadsNames = meeting.Configuration.Meeting.ReadNames;
-                panel.SetSource(cloudName is null ? "Local" : $"Connecting to {cloudName}…");
+                panel.SetSource(cloudName is null ? $"Local ({localName})" : $"Connecting to {cloudName}…");
             });
 
-            ShowStatus(meeting, "Loading the speech model…");
-            meeting.Parakeet = new ParakeetTranscriber();
-            meeting.Parakeet.Prepare(meeting.Configuration.Voice);
-            await meeting.Parakeet.LoadTask.ConfigureAwait(false);
-            if (!meeting.Parakeet.IsReady)
+            ShowStatus(meeting, $"Loading the speech model ({localName})…");
+            (ISpeechToTextTranscriber engine, Task loaded, Func<bool> isReady) = LocalEngine(localModel, meeting.Configuration.Voice);
+            meeting.LocalEngine = engine;
+            engine.StatusChanged += status => ShowStatus(meeting, status);
+            await loaded.ConfigureAwait(false);
+            if (!isReady())
             {
-                // With a cloud service Parakeet only fills gaps, so the meeting goes on without it.
-                if (cloudName is null) throw new InvalidOperationException("the speech model (Parakeet) didn't load");
-                Console.WriteLine($"Meeting: Parakeet didn't load; {cloudName} hears the meeting with no local fallback.");
-                meeting.Parakeet.Dispose();
-                meeting.Parakeet = null;
+                // With a cloud service the local model only fills gaps, so the meeting goes on without it.
+                if (cloudName is null) throw new InvalidOperationException($"the speech model ({localName}) didn't load");
+                Console.WriteLine($"Meeting: {localName} didn't load; {cloudName} hears the meeting with no local fallback.");
+                engine.Dispose();
+                meeting.LocalEngine = null;
             }
+            else Console.WriteLine($"Meeting: local speech model {localName} ready.");
             ShowStatus(meeting, "Loading the speaker model…");
             meeting.Embedder = await SpeakerEmbedder.LoadAsync(status => ShowStatus(meeting, status), CancellationToken.None).ConfigureAwait(false);
             try
@@ -135,11 +139,11 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             meeting.Backends = [new ClaudeCodeCliChatBackend(() => live), new ClaudeCodeCliChatBackend(() => search), new ClaudeCodeCliChatBackend(() => notes),
                 new ClaudeCodeCliChatBackend(() => attendees)];
 
-            ParakeetTranscriber? parakeet = meeting.Parakeet;
+            ISpeechToTextTranscriber? localEngine = meeting.LocalEngine;
             SpeakerEmbedder embedder = meeting.Embedder;
             object decodeLock = new(); // One decode at a time: the two channels share the model.
-            Func<float[], string>? transcribeLocally = parakeet is null ? null
-                : samples => { lock (decodeLock) return parakeet.TranscribeAsync(samples, CancellationToken.None).GetAwaiter().GetResult(); };
+            Func<float[], string>? transcribeLocally = localEngine is null ? null
+                : samples => { lock (decodeLock) return localEngine.TranscribeAsync(samples, CancellationToken.None).GetAwaiter().GetResult(); };
             MeetingStreamProtocol? streamProtocol = service is null ? null : MeetingStreamProtocol.ForProvider(provider);
             Func<float[], string> transcribe = (service, streamProtocol) switch
             {
@@ -158,7 +162,10 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
                 DocumentsText: documents.Text, DocumentNames: documents.UsedFiles, IsClickySpeaking: isClickySpeaking,
                 RegroupSpeakers: meeting.Speakers.Regroup,
                 SpeakerNames: () => meeting.Attendees.NamesBySpeaker,
-                UncertainFinalSpeakers: () => meeting.Speakers.UncertainFinalSpeakers))
+                UncertainFinalSpeakers: () => meeting.Speakers.UncertainFinalSpeakers,
+                // A speaker the service told apart itself is a new speaker, taken as the service says (once it can be fingerprinted).
+                EnrollSpeaker: samples => samples.Length < SpeechClip.SampleRateHertz / 2 || embedder.Embed(samples) is not { } voicePrint ? null
+                    : meeting.Speakers.Enroll(voicePrint, samples.Length / (double)SpeechClip.SampleRateHertz)))
             {
                 AutoAnswer = meeting.Configuration.Meeting.AutoAnswer
             };
@@ -265,7 +272,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             foreach (ICompanionChatBackend backend in meeting.Backends) backend.Shutdown();
             meeting.Embedder?.Dispose();
             meeting.VoiceDetector?.Dispose();
-            meeting.Parakeet?.Dispose();
+            meeting.LocalEngine?.Dispose();
             run = null;
             await dispatcher.InvokeAsync(() => RunningChanged?.Invoke(false));
         }
@@ -352,6 +359,23 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         Console.WriteLine($"Meeting: {(count > 0 ? $"{count} people" : "people count automatic")} ({(setByUser ? "set in the panel" : "worked out")}).");
     }
 
+    /// <summary>
+    /// The local speech model the settings name, starting to load: whisper.cpp base.en or small.en (on the GPU through Vulkan when it
+    /// can), or Parakeet. Each meeting gets its own instance, released when it ends.
+    /// </summary>
+    private static (ISpeechToTextTranscriber Engine, Task Loaded, Func<bool> IsReady) LocalEngine(string localModel, VoiceSettings voice)
+    {
+        if (localModel == MeetingTranscriptionSettings.ParakeetLocalModel)
+        {
+            ParakeetTranscriber parakeet = new();
+            parakeet.Prepare(voice);
+            return (parakeet, parakeet.LoadTask, () => parakeet.IsReady);
+        }
+        WhisperLocalTranscriber whisper = new();
+        whisper.Prepare(new VoiceSettings { WhisperModel = localModel == MeetingTranscriptionSettings.WhisperSmallLocalModel ? "small.en" : "base.en" });
+        return (whisper, whisper.LoadTask, () => whisper.IsReady);
+    }
+
     private void ShowSource(MeetingRun meeting, string source) => dispatcher.BeginInvoke(() => meeting.Panel?.SetSource(source));
 
     /// <summary>The per-piece request of an OpenAI- or Gemini-compatible service.</summary>
@@ -404,7 +428,10 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             coverage.CloudLineFinished(end);
             MeetingAudioPiece piece = new(channel, start, end, stream.History.Slice(start, end));
             if (channel == MeetingChannel.Me && meeting.EchoGate.IsEcho(piece)) return;
-            session.AddTranscribedPiece(piece, text, serviceSpeaker);
+            // The stream's key is "{connection}:{speaker}". Prefixed with the source, the sound output's and the call device's
+            // speakers stay apart; the first connection's numbering is the meeting's own, a reconnect's is matched by voice.
+            session.AddTranscribedPiece(piece, text, serviceSpeaker is null ? null : $"{source}/{serviceSpeaker}",
+                fromFirstConnection: serviceSpeaker?.StartsWith("1:", StringComparison.Ordinal) == true);
         };
         live.Start();
         return stream;
@@ -420,7 +447,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         public DateTime StartedAt { get; } = startedAt;
         public MeetingPanelWindow? Panel { get; set; }
         public DispatcherTimer? Timer { get; set; }
-        public ParakeetTranscriber? Parakeet { get; set; }
+        public ISpeechToTextTranscriber? LocalEngine { get; set; }
         public SpeakerEmbedder? Embedder { get; set; }
         public SileroVoiceDetector? VoiceDetector { get; set; }
         public SpeakerClusterer Speakers { get; } = new();

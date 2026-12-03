@@ -91,7 +91,8 @@ public sealed class BackendRoutingPickerRowsTests
         BackendRoutingPickerRow meetingRow = BackendRoutingPickerRows.MeetingTranscription;
         ClickyConfiguration clickyConfiguration = new();
 
-        Assert.Equal(["Local (free)", "Deepgram", "AssemblyAI", "ElevenLabs", "OpenAI-compatible", "Gemini-compatible"], meetingRow.Options.Select(option => option.Label));
+        Assert.Equal(["Local (free)", "ElevenLabs (best for talk-over)", "AssemblyAI", "Deepgram", "OpenAI-compatible", "Gemini-compatible"],
+            meetingRow.Options.Select(option => option.Label));
         Assert.False(meetingRow.ShownInPanel);
         Assert.True(BackendRoutingPickerRows.DictationModel.ShownInPanel);
         meetingRow.SetSelectedValue(clickyConfiguration, "deepgram");

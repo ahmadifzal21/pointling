@@ -75,9 +75,13 @@ public class WhisperLocalTranscriberTests
         });
         StatusRecorder statusRecorder = new(whisperLocalTranscriber);
 
+        Assert.False(whisperLocalTranscriber.IsReady);
         whisperLocalTranscriber.Prepare(new VoiceSettings { WhisperModel = "base.en" });
         whisperLocalTranscriber.Prepare(new VoiceSettings { WhisperModel = "base.en" }); // Same model: no second load.
-        await statusRecorder.WaitForAsync(status => status == "Speech model base.en ready.");
+        await whisperLocalTranscriber.LoadTask;
+
+        Assert.True(whisperLocalTranscriber.IsReady);
+        Assert.Equal("Speech model base.en ready.", statusRecorder.Statuses[^1]);
 
         Assert.Equal(1, downloadCallCount);
         Assert.Equal(
@@ -148,6 +152,8 @@ public class WhisperLocalTranscriberTests
         StatusRecorder statusRecorder = new(whisperLocalTranscriber);
 
         whisperLocalTranscriber.Prepare(new VoiceSettings { WhisperModel = "base.en" });
+        await whisperLocalTranscriber.LoadTask; // A failed load completes without throwing.
+        Assert.False(whisperLocalTranscriber.IsReady);
         await statusRecorder.WaitForAsync(status => status.Contains("failed"));
         whisperLocalTranscriber.Prepare(new VoiceSettings { WhisperModel = "base.en" });
         await Task.Delay(100);

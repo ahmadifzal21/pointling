@@ -30,6 +30,8 @@ internal sealed class MeetingSuggestion(int id, MeetingSuggestionKind kind, Meet
 /// <param name="IsClickySpeaking">True while Clicky's own voice plays: the PC's sound output then holds Clicky, not the call.</param>
 /// <param name="RegroupSpeakers">After the call: each speaker number's final one, once speakers who turned out alike are merged.</param>
 /// <param name="SpeakerNames">After the call: names read from the meeting window, by the speaker numbers used during the call.</param>
+/// <param name="EnrollSpeaker">A new speaker a service told apart itself, from a stretch of its voice: always a new number; null
+/// when the stretch is too short to fingerprint.</param>
 internal sealed record MeetingSessionParts(
     Func<float[], string> Transcribe,
     Func<float[], SpeakerAssignment> SpeakerOf,
@@ -41,7 +43,8 @@ internal sealed record MeetingSessionParts(
     Func<bool> IsClickySpeaking,
     Func<IReadOnlyDictionary<int, int>>? RegroupSpeakers = null,
     Func<IReadOnlyDictionary<int, string>>? SpeakerNames = null,
-    Func<IReadOnlyList<int>>? UncertainFinalSpeakers = null);
+    Func<IReadOnlyList<int>>? UncertainFinalSpeakers = null,
+    Func<float[], int?>? EnrollSpeaker = null);
 
 /// <summary>
 /// One meeting: audio pieces from the two channels become transcript lines ("Me" for the microphone, "Speaker N" for the
@@ -58,8 +61,8 @@ internal sealed class MeetingSession
     /// Pieces to decode here, or pieces a cloud service already transcribed (Text set, with the service's speaker if it gave
     /// one): one reader keeps lines in order.
     /// </summary>
-    private readonly Channel<(MeetingAudioPiece Piece, string? Text, string? ServiceSpeaker)> pieces =
-        Channel.CreateUnbounded<(MeetingAudioPiece, string?, string?)>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly Channel<(MeetingAudioPiece Piece, string? Text, string? ServiceSpeaker, bool FromFirstConnection)> pieces =
+        Channel.CreateUnbounded<(MeetingAudioPiece, string?, string?, bool)>(new UnboundedChannelOptions { SingleReader = true });
 
     /// <summary>
     /// Which speaker number each of a service's speakers turned out to be. Short cloud lines make poor voice prints, so the
@@ -101,7 +104,7 @@ internal sealed class MeetingSession
     {
         // Clicky's own voice comes back through the PC's sound output: it isn't the call.
         if (piece.Channel == MeetingChannel.Them && parts.IsClickySpeaking()) return;
-        pieces.Writer.TryWrite((piece, null, null));
+        pieces.Writer.TryWrite((piece, null, null, false));
     }
 
     /// <summary>
@@ -109,12 +112,14 @@ internal sealed class MeetingSession
     /// speaker for it when it labels speakers. It isn't checked against Clicky's voice here: the line arrives seconds after
     /// its audio, and that audio was already silenced.
     /// </summary>
-    public void AddTranscribedPiece(MeetingAudioPiece piece, string text, string? serviceSpeaker = null) =>
-        pieces.Writer.TryWrite((piece, text, serviceSpeaker));
+    /// <param name="fromFirstConnection">The service speaker comes from the service's first connection of the meeting, where its
+    /// numbering is the meeting's own; after a reconnect it may renumber, so those speakers are matched by voice instead.</param>
+    public void AddTranscribedPiece(MeetingAudioPiece piece, string text, string? serviceSpeaker = null, bool fromFirstConnection = false) =>
+        pieces.Writer.TryWrite((piece, text, serviceSpeaker, fromFirstConnection));
 
     private async Task DecodePiecesAsync()
     {
-        await foreach ((MeetingAudioPiece piece, string? transcribedText, string? serviceSpeaker) in pieces.Reader.ReadAllAsync())
+        await foreach ((MeetingAudioPiece piece, string? transcribedText, string? serviceSpeaker, bool fromFirstConnection) in pieces.Reader.ReadAllAsync())
         {
             string text;
             string speaker;
@@ -126,7 +131,7 @@ internal sealed class MeetingSession
                 if (piece.Channel == MeetingChannel.Me) speaker = "Me";
                 else
                 {
-                    SpeakerAssignment assignment = SpeakerNumber(piece, serviceSpeaker);
+                    SpeakerAssignment assignment = SpeakerNumber(piece, serviceSpeaker, fromFirstConnection);
                     (speaker, uncertainId) = ($"Speaker {assignment.Speaker}", assignment.UncertainId);
                 }
             }
@@ -148,10 +153,19 @@ internal sealed class MeetingSession
         }
     }
 
-    /// <summary>A "Them" line's speaker: the one its service speaker was matched to, else the voice check's answer.</summary>
-    private SpeakerAssignment SpeakerNumber(MeetingAudioPiece piece, string? serviceSpeaker)
+    /// <summary>
+    /// A "Them" line's speaker. A service speaker keeps the number it was given. A new one from the service's first connection
+    /// becomes a new speaker, taken as the service says: re-checking a service's speakers by voice only added speakers in the
+    /// 3 Dec tests. A short first line (too short to fingerprint) and speakers after a reconnect go to the voice check.
+    /// </summary>
+    private SpeakerAssignment SpeakerNumber(MeetingAudioPiece piece, string? serviceSpeaker, bool fromFirstConnection)
     {
         if (serviceSpeaker is not null && speakerOfServiceSpeaker.TryGetValue(serviceSpeaker, out int known)) return new SpeakerAssignment(known);
+        if (serviceSpeaker is not null && fromFirstConnection && parts.EnrollSpeaker is { } enroll && enroll(piece.Samples) is { } enrolled)
+        {
+            speakerOfServiceSpeaker[serviceSpeaker] = enrolled;
+            return new SpeakerAssignment(enrolled);
+        }
         SpeakerAssignment assignment = parts.SpeakerOf(piece.Samples);
         // A guess isn't kept for the service speaker: its next long line is checked again.
         if (serviceSpeaker is not null && assignment.UncertainId is null && piece.End - piece.Start >= TrustedVoicePrintLength)

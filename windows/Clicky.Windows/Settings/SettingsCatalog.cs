@@ -127,10 +127,12 @@ internal static class SettingsCatalog
         MeetingTranscriptionSettings.DeepgramProvider => "Deepgram Nova-3: about $0.29 an hour, plus $0.12 an hour for speaker labels. " + PaidMeetingNote,
         MeetingTranscriptionSettings.AssemblyAiProvider => "AssemblyAI stt-3.7-realtime: about $0.30 an hour, plus $0.12 an hour for speaker " +
             "labels, billed for the whole time the connection is open. " + PaidMeetingNote,
-        MeetingTranscriptionSettings.ElevenLabsProvider => "ElevenLabs Scribe v2 Realtime: about $0.22 an hour. " + PaidMeetingNote,
+        MeetingTranscriptionSettings.ElevenLabsProvider => "ElevenLabs Scribe v3 Live: about $0.22 an hour, and the best at overlapping speech in " +
+            "Clicky's tests (91 % of words on the right person when people talked over each other). " + PaidMeetingNote,
         MeetingTranscriptionSettings.OpenAiCompatibleProvider => "OpenAI gpt-transcribe: about $0.27 an hour; other servers set their own price. " + PaidMeetingNote,
         MeetingTranscriptionSettings.GeminiCompatibleProvider => "Gemini 3.5 Flash-Lite: about $0.04 an hour of audio, plus output tokens. " + PaidMeetingNote,
-        _ => "Free: the meeting is transcribed on this PC and nothing leaves it."
+        _ => "Free: the meeting is transcribed on this PC and nothing leaves it. Good when people take turns; for calls where people " +
+            "often talk over each other, ElevenLabs keeps the speakers apart much better."
     };
 
     /// <summary>A push-to-talk shortcut must parse; the error explains the form.</summary>
@@ -366,6 +368,15 @@ internal static class SettingsCatalog
         Text(MeetingsPage, Service, "Language", "The spoken language as an ISO code (en), or empty to let the service detect it.",
             "meeting.transcription.language", configuration => configuration.Meeting.Transcription.Language,
             (configuration, value) => configuration.Meeting.Transcription.Language = value);
+        Choice(MeetingsPage, Service, "Local speech model", "The model on this PC: it hears local meetings, and fills gaps when a service drops.",
+            "meeting.transcription.localModel",
+            [
+                new SettingChoice("Whisper base.en (most accurate, fast)", MeetingTranscriptionSettings.WhisperBaseLocalModel),
+                new SettingChoice("Whisper small.en (as accurate, slower)", MeetingTranscriptionSettings.WhisperSmallLocalModel),
+                new SettingChoice("Parakeet (steadiest timing, more word errors)", MeetingTranscriptionSettings.ParakeetLocalModel)
+            ],
+            configuration => configuration.Meeting.Transcription.GetLocalModel(),
+            (configuration, value) => configuration.Meeting.Transcription.LocalModel = (string)value!);
 
         const string Notes = "Notes and answers";
         Toggle(MeetingsPage, Notes, "Suggest answers", "Suggest an answer by itself when someone on the call finishes a question.", "meeting.autoAnswer",

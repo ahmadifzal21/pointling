@@ -101,7 +101,13 @@ public sealed class MeetingProviderComparison
                 LiveBackend: new NoAnswers(), SearchBackend: new NoAnswers(), NotesBackend: new NoAnswers(),
                 DocumentsText: "", DocumentNames: [], IsClickySpeaking: () => false,
                 RegroupSpeakers: run.Speakers.Regroup, SpeakerNames: () => run.Attendees.NamesBySpeaker,
-                UncertainFinalSpeakers: () => run.Speakers.UncertainFinalSpeakers)) { AutoAnswer = false };
+                UncertainFinalSpeakers: () => run.Speakers.UncertainFinalSpeakers,
+                EnrollSpeaker: samples =>
+                {
+                    float[]? embedding;
+                    lock (embedLock) embedding = samples.Length < SpeechClip.SampleRateHertz / 2 ? null : embedder.Embed(samples);
+                    return embedding is null ? null : run.Speakers.Enroll(embedding, samples.Length / (double)SpeechClip.SampleRateHertz);
+                })) { AutoAnswer = false };
             run.Session.LineAdded += line => run.LiveLabelAt[line.Start] = line.Speaker;
             if (replayParts.Length == 3)
             {
@@ -152,7 +158,8 @@ public sealed class MeetingProviderComparison
                 run.EndOfLineAt[start] = end;
                 run.ServiceSpeakerAt[start] = serviceSpeaker ?? "-";
                 run.ArrivedAt[start] = clock.Elapsed.TotalSeconds;
-                run.Session.AddTranscribedPiece(new MeetingAudioPiece(MeetingChannel.Them, start, end, run.History.Slice(start, end)), text, serviceSpeaker);
+                run.Session.AddTranscribedPiece(new MeetingAudioPiece(MeetingChannel.Them, start, end, run.History.Slice(start, end)), text, serviceSpeaker,
+                    fromFirstConnection: serviceSpeaker?.StartsWith("1:", StringComparison.Ordinal) == true); // As MeetingController does.
             };
             run.Live.Disconnected += (reason, isPermanent) => { lock (run.Drops) run.Drops.Add($"{reason}{(isPermanent ? " (permanent)" : "")}"); };
             runs.Add(run);

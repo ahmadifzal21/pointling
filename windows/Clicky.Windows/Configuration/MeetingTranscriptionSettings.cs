@@ -1,9 +1,9 @@
 namespace Clicky.Windows.Configuration;
 
 /// <summary>
-/// What hears a meeting: local Parakeet (free, nothing leaves this PC) or a paid service with the user's own key. With a
-/// service, both the microphone and the call audio are sent to it; local Parakeet still runs and fills in when the service
-/// can't be reached. A change applies from the next meeting.
+/// What hears a meeting: a local speech model (free, nothing leaves this PC; whisper.cpp base.en by default) or a paid service
+/// with the user's own key. With a service, both the microphone and the call audio are sent to it; the local model still runs
+/// and fills in when the service can't be reached. A change applies from the next meeting.
 /// </summary>
 // Populate: a service written with only its key ({"deepgram": {"apiKey": "..."}}) keeps that service's default URL and model.
 [System.Text.Json.Serialization.JsonObjectCreationHandling(System.Text.Json.Serialization.JsonObjectCreationHandling.Populate)]
@@ -16,14 +16,43 @@ public sealed class MeetingTranscriptionSettings
     public const string OpenAiCompatibleProvider = "openai-compatible";
     public const string GeminiCompatibleProvider = "gemini-compatible";
 
+    /// <summary>ElevenLabs comes right after local: in Clicky's 3 Dec tests it kept overlapping speakers apart best.</summary>
     public static readonly IReadOnlyList<string> Providers =
-        [LocalProvider, DeepgramProvider, AssemblyAiProvider, ElevenLabsProvider, OpenAiCompatibleProvider, GeminiCompatibleProvider];
+        [LocalProvider, ElevenLabsProvider, AssemblyAiProvider, DeepgramProvider, OpenAiCompatibleProvider, GeminiCompatibleProvider];
+
+    public const string WhisperBaseLocalModel = "whisper-base";
+    public const string WhisperSmallLocalModel = "whisper-small";
+    public const string ParakeetLocalModel = "parakeet";
+
+    public static readonly IReadOnlyList<string> LocalModels = [WhisperBaseLocalModel, WhisperSmallLocalModel, ParakeetLocalModel];
 
     /// <summary>"local", "deepgram", "assemblyai", "elevenlabs", "openai-compatible" or "gemini-compatible". Anything else is local.</summary>
     public string Provider { get; set; } = LocalProvider;
 
     /// <summary>The spoken language as an ISO code ("en"), or empty to let the service detect it.</summary>
     public string Language { get; set; } = "en";
+
+    /// <summary>
+    /// The local speech model: "whisper-base" (whisper.cpp base.en, the default: 10 % word errors on human-captioned audio in the
+    /// 3 Dec benchmark, about 0.5 s a piece), "whisper-small" (small.en, about as accurate, slower) or "parakeet" (16 %, the
+    /// steadiest timing; the earlier default). Used for local meetings, and to fill gaps when a service drops.
+    /// </summary>
+    public string LocalModel { get; set; } = WhisperBaseLocalModel;
+
+    /// <summary>The local model as one of <see cref="LocalModels"/>; an unknown or empty value is whisper base.en.</summary>
+    public string GetLocalModel()
+    {
+        string model = (LocalModel ?? "").Trim().ToLowerInvariant();
+        return LocalModels.Contains(model) ? model : WhisperBaseLocalModel;
+    }
+
+    /// <summary>A local model's name for the panel and logs, e.g. "Whisper base.en".</summary>
+    public static string LocalModelName(string localModel) => localModel switch
+    {
+        WhisperSmallLocalModel => "Whisper small.en",
+        ParakeetLocalModel => "Parakeet",
+        _ => "Whisper base.en"
+    };
 
     public MeetingServiceSettings Deepgram { get; set; } = MeetingServiceSettings.DeepgramDefaults();
 
@@ -65,6 +94,10 @@ public sealed class MeetingTranscriptionSettings
         GeminiCompatibleProvider => "Gemini-compatible",
         _ => "Local (free)"
     };
+
+    /// <summary>The name in the tray's and Settings' pickers, with a hint where the tests showed one stands out.</summary>
+    public static string PickerLabel(string provider) =>
+        provider == ElevenLabsProvider ? "ElevenLabs (best for talk-over)" : DisplayName(provider);
 }
 
 /// <summary>One paid transcription service: where it is, which model, and the user's key (encrypted in the file).</summary>

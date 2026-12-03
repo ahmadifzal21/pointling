@@ -63,8 +63,8 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
         IReadOnlyList<ApiKeySlot> slots = configuration.ApiKeySlots();
 
         Assert.Equal(
-            ["apiEndpoint.apiKey", "dictation.api.apiKey", "meeting.transcription.deepgram.apiKey", "meeting.transcription.assemblyAi.apiKey",
-             "meeting.transcription.elevenLabs.apiKey", "meeting.transcription.openAiCompatible.apiKey", "meeting.transcription.geminiCompatible.apiKey"],
+            ["apiEndpoint.apiKey", "dictation.api.apiKey", "meeting.transcription.elevenLabs.apiKey", "meeting.transcription.assemblyAi.apiKey",
+             "meeting.transcription.deepgram.apiKey", "meeting.transcription.openAiCompatible.apiKey", "meeting.transcription.geminiCompatible.apiKey"],
             slots.Select(slot => slot.SettingName));
         for (int index = 0; index < slots.Count; index++) slots[index].Set($"key-{index}");
 
@@ -72,10 +72,10 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
         Assert.Equal("key-1", configuration.Dictation.Api.ApiKey);
         MeetingTranscriptionSettings transcription = configuration.Meeting.Transcription;
         Assert.Equal(["key-2", "key-3", "key-4", "key-5", "key-6"],
-            new[] { transcription.Deepgram, transcription.AssemblyAi, transcription.ElevenLabs, transcription.OpenAiCompatible, transcription.GeminiCompatible }
+            new[] { transcription.ElevenLabs, transcription.AssemblyAi, transcription.Deepgram, transcription.OpenAiCompatible, transcription.GeminiCompatible }
                 .Select(service => service.ApiKey));
         Assert.Equal(slots.Select(slot => slot.Get()), slots.Select((_, index) => $"key-{index}"));
-        Assert.Equal("Meetings: Deepgram", slots[2].Title);
+        Assert.Equal("Meetings: ElevenLabs", slots[2].Title);
     }
 
     [Theory]
@@ -102,8 +102,25 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
         Assert.Same(transcription.ElevenLabs, transcription.GetService("elevenlabs"));
         Assert.Same(transcription.OpenAiCompatible, transcription.GetService("openai-compatible"));
         Assert.Same(transcription.GeminiCompatible, transcription.GetService("gemini-compatible"));
-        Assert.Equal(["Local (free)", "Deepgram", "AssemblyAI", "ElevenLabs", "OpenAI-compatible", "Gemini-compatible"],
+        Assert.Equal(["Local (free)", "ElevenLabs", "AssemblyAI", "Deepgram", "OpenAI-compatible", "Gemini-compatible"],
             MeetingTranscriptionSettings.Providers.Select(MeetingTranscriptionSettings.DisplayName));
+        Assert.Equal("ElevenLabs (best for talk-over)", MeetingTranscriptionSettings.PickerLabel("elevenlabs"));
+        Assert.Equal("Deepgram", MeetingTranscriptionSettings.PickerLabel("deepgram"));
+    }
+
+    [Theory]
+    [InlineData(null, "whisper-base", "Whisper base.en")]
+    [InlineData("", "whisper-base", "Whisper base.en")]
+    [InlineData("moonshine", "whisper-base", "Whisper base.en")]
+    [InlineData(" Whisper-Small ", "whisper-small", "Whisper small.en")]
+    [InlineData("parakeet", "parakeet", "Parakeet")]
+    public void MeetingLocalModel_DefaultsToWhisperBase_AndUnknownIsWhisperBase(string? localModel, string expected, string expectedName)
+    {
+        Assert.Equal("whisper-base", new MeetingTranscriptionSettings().LocalModel);
+        MeetingTranscriptionSettings transcription = new() { LocalModel = localModel! };
+
+        Assert.Equal(expected, transcription.GetLocalModel());
+        Assert.Equal(expectedName, MeetingTranscriptionSettings.LocalModelName(transcription.GetLocalModel()));
     }
 
     [Fact]

@@ -332,6 +332,33 @@ public sealed class MeetingSpeakerTests : IDisposable
     }
 
     [Fact]
+    public void Clusterer_Enroll_AlwaysStartsANewSpeaker_AndTheEndNeverMergesTwoTheServiceToldApart()
+    {
+        using ConsoleCapture console = new();
+        SpeakerClusterer clusterer = new() { ExpectedSpeakers = 1 };
+
+        Assert.Equal(1, clusterer.Enroll(AtAngle(0), Long));
+        Assert.Equal(2, clusterer.Enroll(AtAngle(5), Long)); // Sounds the same, but the service says it's someone else.
+        Assert.Equal(2, clusterer.Classify(null, 0.3).Speaker); // A line too short to compare follows the last speaker.
+
+        Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 2 }, clusterer.Regroup());
+        Assert.Contains("Speaker 2 from the service's own labels.", console.Text);
+    }
+
+    [Fact]
+    public void Clusterer_AVoiceCheckSpeakerMergedWithAServiceSpeaker_StaysApartFromTheServicesOthers()
+    {
+        using ConsoleCapture console = new();
+        SpeakerClusterer clusterer = new(similarityThreshold: 0.8f);
+        clusterer.Assign(AtAngle(0), Long); // A local gap-fill piece: the voice check's own speaker.
+        clusterer.Enroll(AtAngle(8), Long);
+        clusterer.Enroll(AtAngle(20), Long);
+
+        // Speaker 2 joins Speaker 1 (cos 8° 0.99); the merged speaker is then the service's, so it never takes Speaker 3 (cos 0.95).
+        Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 1, [3] = 2 }, clusterer.Regroup());
+    }
+
+    [Fact]
     public void Clusterer_Regroup_MergesSpeakersWhoseCentroidsConverged_AndRenumbersInOrderOfAppearance()
     {
         using ConsoleCapture console = new();

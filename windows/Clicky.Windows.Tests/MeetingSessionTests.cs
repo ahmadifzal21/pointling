@@ -60,7 +60,7 @@ public sealed class MeetingSessionTests : IDisposable
 
         public Rig(string documents = "", Func<CompanionChatRequest, string>? liveReply = null, Func<CompanionChatRequest, string>? notesReply = null,
             bool isWatched = true, Func<IReadOnlyDictionary<int, int>>? regroupSpeakers = null, Func<IReadOnlyDictionary<int, string>>? speakerNames = null,
-            Func<IReadOnlyList<int>>? uncertainFinalSpeakers = null)
+            Func<IReadOnlyList<int>>? uncertainFinalSpeakers = null, Func<float[], int?>? enrollSpeaker = null)
         {
             Live = new ScriptedBackend(liveReply ?? (_ => "Yes, by Friday.\n- The draft is ready"));
             Notes = new ScriptedBackend(notesReply ?? (_ => NotesJson));
@@ -72,7 +72,7 @@ public sealed class MeetingSessionTests : IDisposable
                 LiveBackend: Live, SearchBackend: Search, NotesBackend: Notes,
                 DocumentsText: documents, DocumentNames: documents.Length > 0 ? ["brief.pdf"] : [],
                 IsClickySpeaking: () => IsClickySpeaking, RegroupSpeakers: regroupSpeakers, SpeakerNames: speakerNames,
-                UncertainFinalSpeakers: uncertainFinalSpeakers));
+                UncertainFinalSpeakers: uncertainFinalSpeakers, EnrollSpeaker: enrollSpeaker));
             if (!isWatched) return;
             Session.SuggestionChanged += suggestion =>
             {
@@ -167,6 +167,33 @@ public sealed class MeetingSessionTests : IDisposable
         await WaitForAsync(() => rig.LineCount == 4);
 
         Assert.Equal(["Speaker 4", "Speaker 2", "Speaker 2", "Speaker 6"], rig.Lines.Select(line => line.Speaker));
+    }
+
+    [Fact]
+    public async Task AServiceSpeaker_FromTheFirstConnection_IsTakenAsTheServiceSays_ButAfterAReconnectTheVoiceCheckMatchesIt()
+    {
+        List<float> enrolled = [];
+        Rig rig = new(enrollSpeaker: samples =>
+        {
+            enrolled.Add(samples[0]);
+            return samples[0] == 1f ? null : 7; // Piece 1 is too short to fingerprint.
+        });
+        rig.Speakers[1f] = 4; // The short first line: the closest speaker so far, not kept for the service speaker.
+        rig.Speakers[2f] = 5; // The voice check would say otherwise; the service's speaker becomes a new speaker instead.
+        rig.Speakers[4f] = 2; // After a reconnect: matched by voice, and kept.
+        rig.Speakers[5f] = 3;
+        void Add(float id, double start, double end, string serviceSpeaker, bool fromFirstConnection) => rig.Session.AddTranscribedPiece(
+            new MeetingAudioPiece(MeetingChannel.Them, TimeSpan.FromSeconds(start), TimeSpan.FromSeconds(end), [id]), "Words.", serviceSpeaker,
+            fromFirstConnection);
+        Add(1f, 0, 1, "output/1:0", fromFirstConnection: true);
+        Add(2f, 2, 6, "output/1:0", fromFirstConnection: true);
+        Add(3f, 7, 8, "output/1:0", fromFirstConnection: true);
+        Add(4f, 9, 13, "output/2:0", fromFirstConnection: false);
+        Add(5f, 14, 15, "output/2:0", fromFirstConnection: false);
+        await WaitForAsync(() => rig.LineCount == 5);
+
+        Assert.Equal(["Speaker 4", "Speaker 7", "Speaker 7", "Speaker 2", "Speaker 2"], rig.Lines.Select(line => line.Speaker));
+        Assert.Equal([1f, 2f], enrolled);
     }
 
     [Fact]

@@ -41,7 +41,7 @@ internal static class BackendRoutingPickerRows
 
     /// <summary>What hears a meeting. Tray only: six choices are too wide for the panel's segments.</summary>
     public static BackendRoutingPickerRow MeetingTranscription { get; } = new("Meetings", "Meeting transcription",
-        MeetingTranscriptionSettings.Providers.Select(provider => new BackendPickerOption(MeetingTranscriptionSettings.DisplayName(provider), provider)).ToArray(),
+        MeetingTranscriptionSettings.Providers.Select(provider => new BackendPickerOption(MeetingTranscriptionSettings.PickerLabel(provider), provider)).ToArray(),
         configuration => configuration.Meeting.Transcription.GetProvider(),
         (configuration, value) => configuration.Meeting.Transcription.Provider = (string)value!, ShownInPanel: false);
 

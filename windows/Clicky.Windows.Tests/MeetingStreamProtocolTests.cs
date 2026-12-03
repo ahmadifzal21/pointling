@@ -43,6 +43,7 @@ public sealed class MeetingStreamProtocolTests
         Assert.Equal("1.00-1.50 ok", Segments(protocol.Parse("""{"type":"Results","is_final":true,"channel":{"alternatives":[{"words":[{"word":"ok","start":1,"end":1.5}]}]}}""")));
         Assert.Empty(protocol.Parse("[1]").Segments); // JSON, but not an object.
         Assert.Empty(protocol.Parse("""{"type":"Results","is_final":false,"channel":{"alternatives":[]}}""").Segments);
+        Assert.Empty(protocol.Parse("""{"type":"Results","channel":{"alternatives":[{"transcript":"hel"}]}}""").Segments); // No is_final: in progress.
         Assert.Empty(protocol.Parse("""{"type":"Results","is_final":true}""").Segments);
         Assert.Empty(protocol.Parse("""{"type":"Results","channel":{"alternatives":[]}}""").Segments); // No is_final at all.
         Assert.Empty(protocol.Parse("""{"type":"Results","is_final":true,"channel":{"alternatives":[]}}""").Segments);
@@ -156,6 +157,7 @@ public sealed class MeetingStreamProtocolTests
 
         Assert.Empty(protocol.Parse("""{"message_type":"speakers_merged","from_speaker_id":"speaker_1","to_speaker_id":"speaker_0"}""").Segments);
         Assert.Empty(protocol.Parse("""{"message_type":"speakers_merged","from_speaker_id":"speaker_2"}""").Segments); // Half a merge: ignored.
+        Assert.Empty(protocol.Parse("""{"message_type":"speakers_merged","to_speaker_id":"speaker_0"}""").Segments); // The other half: ignored too.
         Assert.Empty(protocol.Parse(Committed(3, 4, "Right.")).Segments); // Speaker versions do come: always waits for them now.
         Assert.Empty(protocol.Parse(Committed(5, 6, "Okay.")).Segments);
         Assert.Empty(protocol.Parse(Committed(7, 8, "Sure.")).Segments);
@@ -163,6 +165,11 @@ public sealed class MeetingStreamProtocolTests
             {"message_type":"diarized_transcript","words":[{"text":"Right.","start":3,"end":4,"type":"word","speaker_id":"speaker_1"}]}
             """);
         Assert.Equal("speaker_0", Assert.Single(merged.Segments).Speaker); // speaker_1 turned out to be speaker_0.
+        MeetingStreamEvent textless = protocol.Parse("""
+            {"message_type":"diarized_transcript","words":[{"text":"Okay.","start":5,"end":5.5,"type":"word","speaker_id":"speaker_0"},
+                                                          {"start":5.5,"end":6,"type":"word","speaker_id":"speaker_0"}]}
+            """);
+        Assert.Equal("5.00-6.00 Okay. ", Segments(textless)); // A word with no text adds only a space, which the session trims.
     }
 
     [Fact]

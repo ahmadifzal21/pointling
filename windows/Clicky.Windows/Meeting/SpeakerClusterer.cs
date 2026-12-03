@@ -76,6 +76,8 @@ internal sealed class SpeakerClusterer(
     private readonly List<float[]> uncertainVoices = [];
     private int[] uncertainFinalSpeakers = [];
     private readonly List<double> speakerSeconds = [];
+    // Speakers a transcription service told apart itself (Enroll): never merged with one another.
+    private readonly HashSet<int> confirmedSpeakers = [];
     private int previousLabel; // 0 until the first utterance.
 
     public int SpeakerCount => speakerSums.Count;
@@ -133,6 +135,21 @@ internal sealed class SpeakerClusterer(
     public IReadOnlyList<int> UncertainFinalSpeakers => uncertainFinalSpeakers;
 
     /// <summary>
+    /// A new speaker that a transcription service told apart by its own speaker labels: always a new number, whatever the voice
+    /// print says, since in Clicky's 3 Dec tests re-checking a service's speakers by voice only added speakers (ElevenLabs 6
+    /// for 4 people). Their voice print still helps match a voice after a reconnect, and the end never merges two of them.
+    /// </summary>
+    public int Enroll(float[] embedding, double seconds)
+    {
+        int label = StartSpeaker(embedding, seconds);
+        confirmedSpeakers.Add(label - 1);
+        speakerSeconds[label - 1] += seconds;
+        previousLabel = label;
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Meeting speakers: {seconds:F1} s piece: Speaker {label} from the service's own labels."));
+        return label;
+    }
+
+    /// <summary>
     /// After the call: merges speakers whose centroids are at least the join threshold alike (one person split into two while
     /// their voice print was still settling), closest pair first. With <see cref="ExpectedSpeakers"/> set it then keeps merging
     /// the closest pair until that many are left, except two established, clearly different speakers. The rest are numbered in
@@ -150,11 +167,14 @@ internal sealed class SpeakerClusterer(
                 for (int second = first + 1; second < groups.Count; second++)
                 {
                     float pairSimilarity = Cosine(speakerSums[groups[first]], speakerSums[groups[second]]);
-                    bool mayMerge = pairSimilarity >= similarityThreshold || (tooMany && !AreTwoPeople(groups[first], groups[second], pairSimilarity));
+                    bool bothConfirmed = confirmedSpeakers.Contains(groups[first]) && confirmedSpeakers.Contains(groups[second]);
+                    bool mayMerge = !bothConfirmed &&
+                        (pairSimilarity >= similarityThreshold || (tooMany && !AreTwoPeople(groups[first], groups[second], pairSimilarity)));
                     if (mayMerge && pairSimilarity > similarity) (keep, merge, similarity) = (groups[first], groups[second], pairSimilarity);
                 }
             if (keep < 0) break; // Nothing alike enough, or under two groups left.
             AddWeighted(speakerSums[keep], speakerSums[merge], 1);
+            if (confirmedSpeakers.Contains(merge)) confirmedSpeakers.Add(keep); // The merged speaker is still one the service named.
             speakerSeconds[keep] += speakerSeconds[merge];
             groups.Remove(merge);
             for (int speaker = 0; speaker < groupOf.Length; speaker++)
@@ -189,6 +209,7 @@ internal sealed class SpeakerClusterer(
         speakerSums.Clear();
         uncertainVoices.Clear();
         uncertainFinalSpeakers = [];
+        confirmedSpeakers.Clear();
         speakerSeconds.Clear();
         previousLabel = 0;
     }

@@ -17,7 +17,7 @@ public sealed class MeetingPanelWindowTests
         public List<IntPtr> Unregistered { get; } = [];
         public MeetingPanelWindow Panel { get; }
 
-        public Rig(bool hotkeyFree = true)
+        public Rig(bool hotkeyFree = true, bool micIsWired = true)
         {
             Panel = new MeetingPanelWindow(new MeetingPanelActions(
                 AnswerNow: () => Calls.Add("answer"),
@@ -27,7 +27,7 @@ public sealed class MeetingPanelWindowTests
                 CopyText: text => { Copied.Add(text); return CopySucceeds; },
                 OpenFile: path => Opened.Add(path),
                 SetPeopleCount: count => Calls.Add($"people {count}"),
-                SetMicTranscribed: isOn => Calls.Add($"mic {isOn}")),
+                SetMicTranscribed: micIsWired ? isOn => Calls.Add($"mic {isOn}") : null),
                 registerHotkey: handle => { Registered.Add(handle); return hotkeyFree; },
                 unregisterHotkey: handle => Unregistered.Add(handle)) { Opacity = 0 };
             Panel.Show();
@@ -149,6 +149,25 @@ public sealed class MeetingPanelWindowTests
             mic().IsChecked = true;
             Assert.Equal("My mic: on", mic().Content);
             Assert.Equal(["mic False", "mic True"], rig.Calls);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void MyMic_WithNothingWiredToIt_StillShowsItsState() => StaTestThread.Run(() =>
+    {
+        Rig rig = new(micIsWired: false);
+        try
+        {
+            ToggleButton mic = Descendants<ToggleButton>(rig.Panel).Single(toggle => ((string)toggle.Content).StartsWith("My mic"));
+            mic.IsChecked = false;
+            Assert.Equal("My mic: off", mic.Content);
+            mic.IsChecked = true;
+            Assert.Equal("My mic: on", mic.Content);
+            Assert.Empty(rig.Calls);
         }
         finally
         {
