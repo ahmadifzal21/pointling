@@ -57,6 +57,27 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
     }
 
     [Fact]
+    public void MeetingDevices_DefaultToWindowsDefault_AndRoundTripTheirIds()
+    {
+        Directory.CreateDirectory(temporaryTestDirectoryPath);
+        using (ClickyConfigurationStore store = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath))
+        {
+            Assert.Null(store.CurrentConfiguration.Meeting.MicrophoneDevice);
+            Assert.Null(store.CurrentConfiguration.Meeting.OutputDevice);
+            store.UpdateAndSave(configuration =>
+            {
+                configuration.Meeting.MicrophoneDevice = "{0.0.1.00000000}.{mic}";
+                configuration.Meeting.OutputDevice = "{0.0.0.00000000}.{buds}";
+            });
+        }
+        Assert.Contains("\"microphoneDevice\": \"{0.0.1.00000000}.{mic}\"", File.ReadAllText(TemporaryConfigurationFilePath));
+
+        using ClickyConfigurationStore reloaded = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath);
+        Assert.Equal("{0.0.1.00000000}.{mic}", reloaded.CurrentConfiguration.Meeting.MicrophoneDevice);
+        Assert.Equal("{0.0.0.00000000}.{buds}", reloaded.CurrentConfiguration.Meeting.OutputDevice);
+    }
+
+    [Fact]
     public void ApiKeySlots_ListEveryKey_AndReadAndWriteTheirOwnField()
     {
         ClickyConfiguration configuration = new();

@@ -52,7 +52,8 @@ internal sealed class SettingsWindow : Window
         if (openWindow is null)
         {
             openWindow = new SettingsWindow(configurationStore, apiKeyTester,
-                SettingsCatalog.Create(SettingsCatalog.ListKokoroVoices(Path.Combine(AppContext.BaseDirectory, "voices"))));
+                SettingsCatalog.Create(SettingsCatalog.ListKokoroVoices(Path.Combine(AppContext.BaseDirectory, "voices")),
+                    Meeting.MeetingAudioDevices.ListOptions(configurationStore.CurrentConfiguration.Meeting)));
             openWindow.Show();
         }
 

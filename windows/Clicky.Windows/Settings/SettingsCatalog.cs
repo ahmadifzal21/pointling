@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Input;
+using Clicky.Windows.Meeting;
 using Clicky.Windows.Tray;
 
 namespace Clicky.Windows.Settings;
@@ -153,7 +154,9 @@ internal static class SettingsCatalog
 
     /// <summary>Every setting, in page order.</summary>
     /// <param name="kokoroVoiceNames">The voices offered for Kokoro; the current voice is offered too when it isn't one of them.</param>
-    public static IReadOnlyList<SettingDescriptor> Create(IReadOnlyList<string> kokoroVoiceNames)
+    /// <param name="meetingDevices">The microphones and outputs offered for meetings (see <see cref="MeetingAudioDevices.ListOptions"/>),
+    /// listed when the window opens; the Windows default is always offered.</param>
+    public static IReadOnlyList<SettingDescriptor> Create(IReadOnlyList<string> kokoroVoiceNames, IReadOnlyList<MeetingDeviceOption>? meetingDevices = null)
     {
         List<SettingDescriptor> settings = [];
 
@@ -377,6 +380,18 @@ internal static class SettingsCatalog
             ],
             configuration => configuration.Meeting.Transcription.GetLocalModel(),
             (configuration, value) => configuration.Meeting.Transcription.LocalModel = (string)value!);
+
+        const string Devices = "Devices";
+        void DeviceChoice(MeetingChannel channel, string label, string help, string jsonPath) =>
+            Choice(MeetingsPage, Devices, label, help, jsonPath,
+                [new SettingChoice(MeetingAudioDevices.DefaultLabel, null),
+                 .. (meetingDevices ?? []).Where(option => option.Channel == channel && option.DeviceId is not null).Select(option => new SettingChoice(option.Label, option.DeviceId))],
+                configuration => MeetingAudioDevices.Chosen(configuration.Meeting, channel),
+                (configuration, value) => MeetingAudioDevices.Choose(configuration.Meeting, new MeetingDeviceOption(channel, (string?)value, "", true)));
+        DeviceChoice(MeetingChannel.Me, "Microphone", "The microphone heard as you. The panel's Devices button changes it during a meeting.",
+            "meeting.microphoneDevice");
+        DeviceChoice(MeetingChannel.Them, "Call plays on", "The output the call is heard from. The device a meeting app plays on is heard too.",
+            "meeting.outputDevice");
 
         const string Notes = "Notes and answers";
         Toggle(MeetingsPage, Notes, "Suggest answers", "Suggest an answer by itself when someone on the call finishes a question.", "meeting.autoAnswer",

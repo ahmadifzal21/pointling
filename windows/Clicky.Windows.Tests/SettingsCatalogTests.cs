@@ -3,13 +3,16 @@ using System.IO;
 using System.Reflection;
 using System.Text.Json;
 using Clicky.Windows.Configuration;
+using Clicky.Windows.Meeting;
 using Clicky.Windows.Settings;
 
 namespace Clicky.Windows.Tests;
 
 public sealed class SettingsCatalogTests
 {
-    private static readonly IReadOnlyList<SettingDescriptor> Catalog = SettingsCatalog.Create(["af_heart", "am_michael"]);
+    private static readonly IReadOnlyList<SettingDescriptor> Catalog = SettingsCatalog.Create(["af_heart", "am_michael"],
+        [new(MeetingChannel.Me, null, MeetingAudioDevices.DefaultLabel, true), new(MeetingChannel.Me, "usb", "USB mic", false),
+         new(MeetingChannel.Them, null, MeetingAudioDevices.DefaultLabel, true), new(MeetingChannel.Them, "buds", "Headphones (Buds Pro)", false)]);
 
     [Fact]
     public void EverySettableConfigProperty_AppearsExactlyOnce_AndKeysAreAllOnTheKeysPage()
@@ -89,6 +92,22 @@ public sealed class SettingsCatalogTests
         Assert.DoesNotContain(ShownMeetingPaths(), path => path.Contains("assemblyAi"));
         Assert.Contains("$0.29", serviceSetting.Note!(configuration));
         Assert.Equal("API key", Catalog.Single(setting => setting.Page == SettingsCatalog.MeetingsPage && setting.JsonPath.EndsWith("deepgram.apiKey")).Label);
+    }
+
+    [Fact]
+    public void MeetingDevices_OfferTheDefaultThenTheListedDevicesOfTheirChannel_AndSaveTheId()
+    {
+        SettingDescriptor microphone = Catalog.Single(setting => setting.JsonPath == "meeting.microphoneDevice");
+        SettingDescriptor output = Catalog.Single(setting => setting.JsonPath == "meeting.outputDevice");
+        ClickyConfiguration configuration = new();
+
+        Assert.Equal([new SettingChoice(MeetingAudioDevices.DefaultLabel, null), new SettingChoice("USB mic", "usb")], microphone.Choices);
+        Assert.Equal([MeetingAudioDevices.DefaultLabel, "Headphones (Buds Pro)"], output.Choices.Select(choice => choice.Label));
+        output.Set(configuration, "buds");
+        Assert.Equal("buds", configuration.Meeting.OutputDevice);
+        Assert.Null(microphone.Get(configuration));
+        Assert.Equal([MeetingAudioDevices.DefaultLabel],
+            SettingsCatalog.Create([]).Single(setting => setting.JsonPath == "meeting.outputDevice").Choices.Select(choice => choice.Label));
     }
 
     [Theory]

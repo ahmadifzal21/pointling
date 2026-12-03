@@ -283,6 +283,18 @@ public sealed class MeetingSettings
 
     /// <summary>What hears the meeting: local Parakeet, or a paid service with your own key.</summary>
     public MeetingTranscriptionSettings Transcription { get; set; } = new();
+
+    /// <summary>
+    /// The microphone heard as "Me": a Windows sound device id, or null for the Windows default (followed when it changes). A
+    /// chosen device that isn't connected is replaced by the default until it is back.
+    /// </summary>
+    public string? MicrophoneDevice { get; set; }
+
+    /// <summary>
+    /// The output the call plays on, heard as "Them": a Windows sound device id, or null for the default output. Either way the
+    /// device a meeting app plays on is heard too when it is another one.
+    /// </summary>
+    public string? OutputDevice { get; set; }
 }
 
 public sealed class HistorySettings
