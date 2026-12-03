@@ -16,6 +16,8 @@ namespace Clicky.Windows.Tests;
 /// CLICKY_MEETING_STT=deepgram (or another provider) with CLICKY_MEETING_STT_KEY_FILE=path hears it through that paid service
 /// instead; the key is read from the file and kept in memory only, encrypted, never written to the run folder.
 /// CLICKY_MEETING_PEOPLE=5 sets "People on the call" (you included) as the panel's − / + would; the run folder gets "-5people".
+/// CLICKY_MEETING_ECHO=off switches the echo canceller off, as with headphones; the run folder gets "-echooff". Every "Me" line
+/// of such a run is the speakers coming back through the mic: the count is printed.
 /// </summary>
 public sealed class MeetingRecordingRun
 {
@@ -27,7 +29,8 @@ public sealed class MeetingRecordingRun
         string provider = Environment.GetEnvironmentVariable("CLICKY_MEETING_STT") ?? MeetingTranscriptionSettings.LocalProvider;
         string runFolder = Path.Combine(outputFolder, $"{Path.GetFileNameWithoutExtension(recordingPath)}-clicky" +
             (provider == MeetingTranscriptionSettings.LocalProvider ? "" : "-" + provider) +
-            (int.TryParse(Environment.GetEnvironmentVariable("CLICKY_MEETING_PEOPLE"), out int people) ? $"-{people}people" : ""));
+            (int.TryParse(Environment.GetEnvironmentVariable("CLICKY_MEETING_PEOPLE"), out int people) ? $"-{people}people" : "") +
+            (Environment.GetEnvironmentVariable("CLICKY_MEETING_ECHO") == "off" ? "-echooff" : ""));
         Directory.CreateDirectory(runFolder);
         File.Delete(Path.Combine(runFolder, "playing.flag"));
         string configCopy = Path.Combine(runFolder, "clicky.config.json");
@@ -49,6 +52,7 @@ public sealed class MeetingRecordingRun
             WaitUntil(() => controller.Panel?.Status.StartsWith("Listening") == true || controller.Panel?.Status.StartsWith("Couldn't") == true, 180);
             Assert.StartsWith("Listening", controller.Panel!.Status);
             if (people > 0) controller.SetPeopleCount(people);
+            if (Environment.GetEnvironmentVariable("CLICKY_MEETING_ECHO") == "off") controller.EchoCanceller!.Enabled = false;
 
             List<string> log = [];
             TimeSpan playStart = TimeSpan.Zero;
@@ -69,7 +73,7 @@ public sealed class MeetingRecordingRun
             Console.WriteLine($"Status before stopping: {lastStatus}");
             controller.Panel?.Close();
             lock (log) File.WriteAllLines(Path.Combine(runFolder, "lines.tsv"), ["start_s\tshown_after_s\tspeaker\ttext", .. log]);
-            Console.WriteLine($"{log.Count} lines; notes in {runFolder}");
+            Console.WriteLine($"{log.Count} lines ({log.Count(entry => entry.Split('\t')[2] == "Me")} \"Me\"); notes in {runFolder}");
         });
     }
 

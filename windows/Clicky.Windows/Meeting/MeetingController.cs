@@ -9,7 +9,7 @@ namespace Clicky.Windows.Meeting;
 
 /// <summary>
 /// Starts and stops meeting notes from the tray: loads the speech, speaker and voice-detector models, reads the meeting
-/// documents, opens the panel, wires the audio sources through the echo check and the pause cutter into a
+/// documents, opens the panel, wires the audio sources through the echo canceller, the echo check and the pause cutter into a
 /// <see cref="MeetingSession"/>, and on stop writes
 /// the notes file and unloads everything. Only one meeting runs at a time. All of this is wiring around real devices,
 /// models and processes; the decisions it relies on live in the tested classes it calls.
@@ -34,6 +34,9 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     internal MeetingSession? Session => run?.Session;
     internal MeetingPanelWindow? Panel => run?.Panel;
     internal TimeSpan MeetingTime => run?.Capture?.MeetingTime ?? TimeSpan.Zero;
+
+    /// <summary>The running meeting's echo canceller: <see cref="MeetingEchoCanceller.Enabled"/> can be switched off with headphones.</summary>
+    internal MeetingEchoCanceller? EchoCanceller => run?.EchoCanceller;
 
     /// <summary>Raised on the UI thread when a meeting starts or its notes are saved.</summary>
     public event Action<bool>? RunningChanged;
@@ -196,7 +199,13 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             meeting.Capture = new MeetingAudioCapture();
             meeting.Capture.UseDevices(meeting.Configuration.Meeting.MicrophoneDevice, meeting.Configuration.Meeting.OutputDevice);
             meeting.Capture.DeviceNote += note => ShowStatus(meeting, note);
-            meeting.Capture.CallHeardOnChanged += heardOn => dispatcher.BeginInvoke(() => meeting.Panel?.SetCallHeardOn(heardOn));
+            meeting.Capture.CallHeardOnChanged += heardOn =>
+            {
+                // On headphones the mic can't hear the call: no echo to take out, and no start-up mute to lose words to.
+                meeting.EchoCanceller.Enabled = heardOn.OnHeadphones != true;
+                Console.WriteLine($"Meeting: echo canceller {(meeting.EchoCanceller.Enabled ? "on" : "off")} (call heard on {heardOn.Kind}).");
+                dispatcher.BeginInvoke(() => meeting.Panel?.SetCallHeardOn(heardOn));
+            };
             MeetingAudioCapture capture = meeting.Capture;
             meeting.FollowDeviceSettings = configuration =>
                 Task.Run(() => capture.UseDevices(configuration.Meeting.MicrophoneDevice, configuration.Meeting.OutputDevice));
@@ -205,6 +214,9 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             {
                 // The sound output sends nothing while the call is quiet: that time becomes silence, so every source keeps one clock.
                 TimeSpan start = arrivedAt - TimeSpan.FromSeconds(samples.Length / (double)SpeechClip.SampleRateHertz);
+                // Without headphones the mic hears the call: the PC's sound is taken out before anything else hears the mic.
+                if (source == MeetingAudioSource.Microphone) (samples, start) = (meeting.EchoCanceller.Process(start, samples), start - MeetingEchoCanceller.Latency);
+                else meeting.EchoCanceller.AddReference(source, start, samples);
                 // Muted in the call, or switched off on the panel: the user's mic is heard as silence, so the clock runs on.
                 if (source == MeetingAudioSource.Microphone && (!meeting.MicTranscribedByUser || meeting.MicMutedInCall)) samples = new float[samples.Length];
                 MeetingChannelSegmenter segmenter = meeting.Segmenters[source];
@@ -519,6 +531,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         public SpeakerClusterer Speakers { get; } = new();
         public MeetingAttendeeWatch Attendees { get; } = new();
         public MeetingEchoGate EchoGate { get; } = new();
+        public MeetingEchoCanceller EchoCanceller { get; } = new();
         public ICompanionChatBackend[] Backends { get; set; } = [];
         public MeetingSession? Session { get; set; }
         public Dictionary<MeetingAudioSource, MeetingChannelSegmenter> Segmenters { get; } = [];

@@ -283,7 +283,7 @@ internal sealed class MeetingPanelWindow : Window
     {
         heardOnText.Text = HeardOnLabel(heardOn);
         heardOnText.ToolTip = heardOn.DeviceName is null ? null : $"The call plays on \"{heardOn.DeviceName}\"." + (heardOn.Kind == MeetingOutputKind.Headphones ? ""
-            : " Your microphone may hear it there; Clicky leaves out what it recognises as the call, but headphones keep your lines cleanest.");
+            : " Your microphone may hear it there: Clicky takes the call's sound out of your microphone, but headphones keep your lines cleanest.");
     }
 
     internal string HeardOnText => heardOnText.Text;
@@ -292,8 +292,8 @@ internal sealed class MeetingPanelWindow : Window
     {
         { DeviceName: null } => "",
         { Kind: MeetingOutputKind.Headphones } => "Headphones",
-        { Kind: MeetingOutputKind.Speakers } => "Speakers: headphones work better",
-        _ => "Headphones or speakers? Not sure"
+        { Kind: MeetingOutputKind.Speakers } => "Speakers: echo canceller on",
+        _ => "Headphones or speakers? Echo canceller on"
     };
 
     /// <summary>What is hearing the meeting right now, e.g. "Live: Deepgram" or "Local (Deepgram offline)".</summary>
