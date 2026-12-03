@@ -67,7 +67,12 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             TranscriberChoices: () => MeetingTranscriberChoices.For(configurationStore.CurrentConfiguration.Meeting.Transcription,
                 meeting.Route?.Provider ?? MeetingTranscriberChoices.Resolve(configurationStore.CurrentConfiguration.Meeting.Transcription, meeting.Provider),
                 meeting.LocalName),
-            ChooseTranscriber: choice => ChooseTranscriber(meeting, choice)));
+            ChooseTranscriber: choice => ChooseTranscriber(meeting, choice),
+            CorrectSpeakers: new MeetingSpeakerCorrections(
+                OtherSpeakers: lineId => meeting.Session is { } session
+                    ? [.. session.OtherSpeakers(lineId).Select(speaker => (speaker, meeting.Attendees.Display($"Speaker {speaker}")))] : [],
+                SameSpeakerAs: (lineId, speaker) => meeting.Session?.SameSpeakerAs(lineId, speaker),
+                SomeoneElse: lineId => meeting.Session?.SomeoneElse(lineId))));
         // A clearly new voice past the count: the meeting window is checked now, and the count goes up only if it shows someone joined.
         meeting.Speakers.VoiceBeyondExpected += meeting.Attendees.RequestCheck;
         meeting.Panel.Show();
@@ -148,20 +153,24 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
                 // Whatever hears the meeting when the piece's turn comes: the user can switch mid-meeting.
                 Transcribe: samples => meeting.Route!.Transcribe(samples),
                 // A cloud line too short to compare voices is labelled with the closest speaker so far.
-                SpeakerOf: samples => meeting.Speakers.Classify(samples.Length < SpeechClip.SampleRateHertz / 2 ? null : embedder.Embed(samples),
-                    samples.Length / (double)SpeechClip.SampleRateHertz),
+                SpeakerOf: meeting.Speakers.Classify,
                 LiveBackend: meeting.Backends[0], SearchBackend: meeting.Backends[1], NotesBackend: meeting.Backends[2],
                 DocumentsText: documents.Text, DocumentNames: documents.UsedFiles, IsClickySpeaking: isClickySpeaking,
                 RegroupSpeakers: meeting.Speakers.Regroup,
                 SpeakerNames: () => meeting.Attendees.NamesBySpeaker,
                 UncertainFinalSpeakers: () => meeting.Speakers.UncertainFinalSpeakers,
                 // A speaker the service told apart itself is a new speaker, taken as the service says (once it can be fingerprinted).
-                EnrollSpeaker: samples => samples.Length < SpeechClip.SampleRateHertz / 2 || embedder.Embed(samples) is not { } voicePrint ? null
-                    : meeting.Speakers.Enroll(voicePrint, samples.Length / (double)SpeechClip.SampleRateHertz)))
+                EnrollSpeaker: meeting.Speakers.Enroll,
+                VoicePrintOf: samples => samples.Length < SpeechClip.SampleRateHertz / 2 ? null : embedder.Embed(samples),
+                // The panel's corrections: the voice check and the names read from the meeting window follow a merge.
+                MergeSpeakers: (merged, kept) => { meeting.Speakers.Merge(merged, kept); meeting.Attendees.MergeSpeakers(merged, kept); },
+                SeparateSpeaker: meeting.Speakers.Separate))
             {
                 AutoAnswer = meeting.Configuration.Meeting.AutoAnswer
             };
             session.LineAdded += line => dispatcher.BeginInvoke(() => meeting.Panel?.AddLine(line with { Speaker = meeting.Attendees.Display(line.Speaker) }));
+            session.LinesChanged += lines => dispatcher.BeginInvoke(() =>
+                meeting.Panel?.UpdateLines([.. lines.Select(line => line with { Speaker = meeting.Attendees.Display(line.Speaker) })]));
             session.SuggestionChanged += suggestion => dispatcher.BeginInvoke(() => meeting.Panel?.ShowSuggestion(suggestion));
             meeting.Session = session;
             MeetingTranscriberRoute route;

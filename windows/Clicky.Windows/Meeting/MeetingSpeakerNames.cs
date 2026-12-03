@@ -76,6 +76,25 @@ internal sealed partial class MeetingSpeakerNames
         }
     }
 
+    /// <summary>
+    /// The user merged speaker <paramref name="merged"/> into <paramref name="kept"/>: the kept speaker keeps its name if it
+    /// has one; otherwise the merged one's votes become its votes, so it takes that name.
+    /// </summary>
+    public void MergeSpeakers(int merged, int kept)
+    {
+        bool keptIsNamed = NamesBySpeaker.ContainsKey(kept);
+        foreach (KeyValuePair<(int SpeakerNumber, string Name), (int Votes, int FirstVoteOrder)> pairing in votesBySpeakerAndName.ToArray())
+        {
+            if (pairing.Key.SpeakerNumber != merged) continue;
+            votesBySpeakerAndName.Remove(pairing.Key);
+            if (keptIsNamed) continue;
+            (int SpeakerNumber, string Name) keptKey = (kept, pairing.Key.Name);
+            votesBySpeakerAndName[keptKey] = votesBySpeakerAndName.TryGetValue(keptKey, out (int Votes, int FirstVoteOrder) tally)
+                ? (tally.Votes + pairing.Value.Votes, Math.Min(tally.FirstVoteOrder, pairing.Value.FirstVoteOrder))
+                : pairing.Value;
+        }
+    }
+
     /// <summary>The highest count from a participants list; without one, the highest from tiles (or unknown).</summary>
     public int? AttendeeCount => highestParticipantsListCount ?? highestOtherCount;
 

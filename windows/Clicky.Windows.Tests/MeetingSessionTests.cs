@@ -2,6 +2,7 @@ using System.IO;
 using Clicky.Windows.AI;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Meeting;
+using Clicky.Windows.Voice;
 
 namespace Clicky.Windows.Tests;
 
@@ -53,6 +54,9 @@ public sealed class MeetingSessionTests : IDisposable
         public Dictionary<float, string> Texts { get; } = [];
         public Dictionary<float, int> Speakers { get; } = [];
         public Dictionary<float, int> Uncertain { get; } = []; // Pieces whose speaker is a guess, by their uncertain id.
+        public HashSet<float> Unprintable { get; } = []; // Pieces too short to fingerprint: no voice print...
+        public int UnprintableSpeaker { get; set; } = 1; // ...so the voice check gives this speaker.
+        public List<MeetingLine> Changed { get; } = []; // Lines the user's corrections relabelled, in order.
         public List<MeetingSuggestion> Changes { get; } = [];
         public List<(int Id, MeetingSuggestionState State)> StateLog { get; } = []; // Each change as it happened: the object itself moves on.
         public List<MeetingLine> Lines { get; } = [];
@@ -60,20 +64,26 @@ public sealed class MeetingSessionTests : IDisposable
 
         public Rig(string documents = "", Func<CompanionChatRequest, string>? liveReply = null, Func<CompanionChatRequest, string>? notesReply = null,
             bool isWatched = true, Func<IReadOnlyDictionary<int, int>>? regroupSpeakers = null, Func<IReadOnlyDictionary<int, string>>? speakerNames = null,
-            Func<IReadOnlyList<int>>? uncertainFinalSpeakers = null, Func<float[], int?>? enrollSpeaker = null)
+            Func<IReadOnlyList<int>>? uncertainFinalSpeakers = null, Func<float[], double, int>? enrollSpeaker = null,
+            Action<int, int>? mergeSpeakers = null, Func<float[]?, double, int, int>? separateSpeaker = null, bool printsVoices = true)
         {
             Live = new ScriptedBackend(liveReply ?? (_ => "Yes, by Friday.\n- The draft is ready"));
             Notes = new ScriptedBackend(notesReply ?? (_ => NotesJson));
+            // A piece's voice print is its samples (the first one identifies it), so the fakes below can tell pieces apart.
             Session = new MeetingSession(new MeetingSessionParts(
                 Transcribe: samples => Texts.TryGetValue(samples[0], out string? text) ? text : throw new InvalidOperationException("no model"),
-                SpeakerOf: samples => Uncertain.TryGetValue(samples[0], out int uncertainId)
-                    ? new SpeakerAssignment(Speakers.GetValueOrDefault(samples[0], 1), uncertainId)
-                    : new SpeakerAssignment(Speakers.GetValueOrDefault(samples[0], 1)),
+                SpeakerOf: (voicePrint, _) => voicePrint is null ? new SpeakerAssignment(UnprintableSpeaker)
+                    : Uncertain.TryGetValue(voicePrint[0], out int uncertainId)
+                    ? new SpeakerAssignment(Speakers.GetValueOrDefault(voicePrint[0], 1), uncertainId)
+                    : new SpeakerAssignment(Speakers.GetValueOrDefault(voicePrint[0], 1)),
                 LiveBackend: Live, SearchBackend: Search, NotesBackend: Notes,
                 DocumentsText: documents, DocumentNames: documents.Length > 0 ? ["brief.pdf"] : [],
                 IsClickySpeaking: () => IsClickySpeaking, RegroupSpeakers: regroupSpeakers, SpeakerNames: speakerNames,
-                UncertainFinalSpeakers: uncertainFinalSpeakers, EnrollSpeaker: enrollSpeaker));
+                UncertainFinalSpeakers: uncertainFinalSpeakers, EnrollSpeaker: enrollSpeaker,
+                VoicePrintOf: printsVoices ? samples => Unprintable.Contains(samples[0]) ? null : samples : null,
+                MergeSpeakers: mergeSpeakers, SeparateSpeaker: separateSpeaker));
             if (!isWatched) return;
+            Session.LinesChanged += lines => { lock (Lines) Changed.AddRange(lines); };
             Session.SuggestionChanged += suggestion =>
             {
                 lock (Changes)
@@ -173,12 +183,13 @@ public sealed class MeetingSessionTests : IDisposable
     public async Task AServiceSpeaker_FromTheFirstConnection_IsTakenAsTheServiceSays_ButAfterAReconnectTheVoiceCheckMatchesIt()
     {
         List<float> enrolled = [];
-        Rig rig = new(enrollSpeaker: samples =>
+        Rig rig = new(enrollSpeaker: (voicePrint, _) =>
         {
-            enrolled.Add(samples[0]);
-            return samples[0] == 1f ? null : 7; // Piece 1 is too short to fingerprint.
+            enrolled.Add(voicePrint[0]);
+            return 7;
         });
-        rig.Speakers[1f] = 4; // The short first line: the closest speaker so far, not kept for the service speaker.
+        rig.Unprintable.Add(1f); // Piece 1 is too short to fingerprint...
+        rig.UnprintableSpeaker = 4; // ...so it is the closest speaker so far, not kept for the service speaker.
         rig.Speakers[2f] = 5; // The voice check would say otherwise; the service's speaker becomes a new speaker instead.
         rig.Speakers[4f] = 2; // After a reconnect: matched by voice, and kept.
         rig.Speakers[5f] = 3;
@@ -193,7 +204,7 @@ public sealed class MeetingSessionTests : IDisposable
         await WaitForAsync(() => rig.LineCount == 5);
 
         Assert.Equal(["Speaker 4", "Speaker 7", "Speaker 7", "Speaker 2", "Speaker 2"], rig.Lines.Select(line => line.Speaker));
-        Assert.Equal([1f, 2f], enrolled);
+        Assert.Equal([2f], enrolled);
     }
 
     [Fact]
@@ -423,6 +434,109 @@ public sealed class MeetingSessionTests : IDisposable
         Assert.Equal(["Priya", "Priya", "Speaker 2", "Omar", "Me"], rig.Session.Transcript.Snapshot().OrderBy(line => line.Start).Select(line => line.Speaker));
     }
 
+    private static string[] TranscriptSpeakers(Rig rig) => [.. rig.Session.Transcript.Snapshot().OrderBy(line => line.Start).Select(line => line.Speaker)];
+
+    [Fact]
+    public async Task SamePersonAs_MergesEveryLineOfTheSpeaker_InThePanelAndTheNotes_AndTheEndDoesntGuessThemAgain()
+    {
+        List<(int Merged, int Kept)> merges = [];
+        Rig rig = new(regroupSpeakers: () => new Dictionary<int, int> { [1] = 1, [2] = 1, [3] = 2 }, uncertainFinalSpeakers: () => [2],
+            speakerNames: () => new Dictionary<int, string> { [1] = "Priya" }, mergeSpeakers: (merged, kept) => merges.Add((merged, kept)));
+        rig.Uncertain[2f] = 0; // A guess the end would make Speaker 2: the user's merge wins.
+        rig.Say(MeetingChannel.Them, "Morning.", speaker: 1, atSeconds: 1);
+        rig.Say(MeetingChannel.Them, "Hi all.", speaker: 2, atSeconds: 2);
+        rig.Say(MeetingChannel.Me, "Hello.", atSeconds: 3);
+        rig.Say(MeetingChannel.Them, "Shall we?", speaker: 3, atSeconds: 4);
+        rig.Say(MeetingChannel.Them, "Yes.", speaker: 2, atSeconds: 5);
+        await WaitForAsync(() => rig.LineCount == 5);
+        Assert.Equal([1, 2, 3, 4, 5], rig.Lines.Select(line => line.Id));
+        int hiAll = rig.Lines[1].Id;
+
+        Assert.Equal([3, 1], rig.Session.OtherSpeakers(hiAll)); // Most recent first, its own speaker left out.
+        Assert.Empty(rig.Session.OtherSpeakers(rig.Lines[2].Id)); // My own line has no speaker to correct.
+        Assert.Empty(rig.Session.OtherSpeakers(99));
+
+        rig.Session.SameSpeakerAs(hiAll, 1);
+
+        Assert.Equal([(2, 1)], merges);
+        Assert.Equal(["2 Speaker 1: Hi all.", "5 Speaker 1: Yes."], rig.Changed.Select(line => $"{line.Id} {line.Speaker}: {line.Text}"));
+        Assert.Equal(["Speaker 1", "Speaker 1", "Me", "Speaker 3", "Speaker 1"], TranscriptSpeakers(rig));
+        rig.Session.SameSpeakerAs(hiAll, 1); // Already the same speaker.
+        rig.Session.SameSpeakerAs(rig.Lines[3].Id, 2); // A menu left open since: Speaker 2 is gone.
+        rig.Session.SameSpeakerAs(rig.Lines[2].Id, 1); // My own line.
+        rig.Session.SomeoneElse(hiAll); // Nothing to found a new speaker with.
+        Assert.Single(merges);
+        Assert.Equal(2, rig.Changed.Count);
+
+        await rig.Session.FinishAsync(folder, new DateTime(2026, 12, 3, 9, 30, 0), TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        Assert.Equal(["Priya", "Priya", "Me", "Speaker 2", "Priya"], TranscriptSpeakers(rig));
+        Assert.Empty(rig.Session.OtherSpeakers(hiAll)); // Corrections end with the tidy-up (speakers may be names now).
+        rig.Session.SameSpeakerAs(hiAll, 2);
+        Assert.Equal(2, rig.Changed.Count);
+    }
+
+    [Fact]
+    public async Task SamePersonAs_OnACloudLine_SendsThatServiceSpeakerToTheKeptSpeaker_FromThenOn()
+    {
+        Rig rig = new();
+        rig.Speakers[2f] = 2;
+        rig.Speakers[3f] = 3;
+        rig.Speakers[4f] = 5; // The voice check would say otherwise: the service's speaker is followed.
+        void Add(float id, double start, string text, string? serviceSpeaker) => rig.Session.AddTranscribedPiece(
+            new MeetingAudioPiece(MeetingChannel.Them, TimeSpan.FromSeconds(start), TimeSpan.FromSeconds(start + 4), [id]), text, serviceSpeaker);
+        Add(1f, 0, "I'm Priya.", null);
+        Add(2f, 5, "Can you hear me?", "1:0");
+        Add(3f, 10, "I'm Omar.", "1:1");
+        await WaitForAsync(() => rig.LineCount == 3);
+
+        rig.Session.SameSpeakerAs(rig.Lines[1].Id, 1);
+        Add(4f, 15, "It's Priya again.", "1:0");
+        Add(4f, 20, "Omar here.", "1:1");
+        await WaitForAsync(() => rig.LineCount == 5);
+
+        Assert.Equal(["Speaker 1", "Speaker 1", "Speaker 3", "Speaker 1", "Speaker 3"], TranscriptSpeakers(rig));
+    }
+
+    [Fact]
+    public async Task SomeoneElse_MovesTheLineAlone_ToANewSpeakerFoundedOnItsVoicePrint_WhenItIsRecentAndLongEnough()
+    {
+        List<(float? Print, double Seconds, int ApartFrom)> separated = [];
+        Rig rig = new(uncertainFinalSpeakers: () => [1], separateSpeaker: (voicePrint, seconds, apartFrom) =>
+        {
+            separated.Add((voicePrint?[0], seconds, apartFrom));
+            return 8 + separated.Count;
+        });
+        rig.Unprintable.Add(6f);
+        rig.Uncertain[7f] = 0; // A guess the end would make Speaker 1: the user's choice wins.
+        for (int line = 1; line <= 7; line++) rig.Say(MeetingChannel.Them, $"Line {line}.", speaker: 1, atSeconds: line);
+        rig.Say(MeetingChannel.Me, "Mine.", atSeconds: 8);
+        await WaitForAsync(() => rig.LineCount == 8);
+
+        rig.Session.SomeoneElse(7); // Recent, with a voice print.
+        rig.Session.SomeoneElse(6); // Recent, too short to fingerprint.
+        rig.Session.SomeoneElse(1); // Past the panel's last lines: its voice print is gone.
+        rig.Session.SomeoneElse(8); // My own line.
+
+        double seconds = 1.0 / SpeechClip.SampleRateHertz;
+        Assert.Equal(new (float?, double, int)[] { (7f, seconds, 1), (null, seconds, 1), (null, 0, 1) }, separated);
+        Assert.Equal(["7 Speaker 9", "6 Speaker 10", "1 Speaker 11"], rig.Changed.Select(line => $"{line.Id} {line.Speaker}"));
+        await rig.Session.FinishAsync(folder, new DateTime(2026, 12, 3, 9, 30, 0), TimeSpan.FromMinutes(1), CancellationToken.None);
+        Assert.Equal(["Speaker 11", "Speaker 1", "Speaker 1", "Speaker 1", "Speaker 1", "Speaker 10", "Speaker 9", "Me"], TranscriptSpeakers(rig));
+    }
+
+    [Fact]
+    public async Task WithoutVoicePrints_TheVoiceCheckGetsNone_AndAServiceSpeakerIsntEnrolled()
+    {
+        Rig rig = new(printsVoices: false, enrollSpeaker: (_, _) => throw new InvalidOperationException("no voice print to enroll"));
+        rig.UnprintableSpeaker = 3;
+        rig.Session.AddTranscribedPiece(new MeetingAudioPiece(MeetingChannel.Them, TimeSpan.Zero, TimeSpan.FromSeconds(4), [1f]), "Hello.", "1:0",
+            fromFirstConnection: true);
+        await WaitForAsync(() => rig.LineCount == 1);
+
+        Assert.Equal("Speaker 3", rig.Lines[0].Speaker);
+    }
+
     [Fact]
     public async Task Finish_KeepsTheTranscript_WhenTheNotesPassFails_AndSkipsThePassWhenNothingWasSaid()
     {
@@ -450,15 +564,16 @@ public sealed class MeetingSessionTests : IDisposable
     }
 
     [Fact]
-    public async Task WithNoPanelWatching_TheSessionStillTranscribesAndAnswers()
+    public async Task WithNoPanelWatching_TheSessionStillTranscribesAnswersAndTakesCorrections()
     {
-        Rig rig = new(isWatched: false);
+        Rig rig = new(isWatched: false, separateSpeaker: (_, _, _) => 2);
         rig.Say(MeetingChannel.Them, "Can you send the slides tonight?");
         await WaitForAsync(() => rig.Live.RequestCount == 1);
         MeetingSuggestion asked = (await rig.Session.AnswerNowAsync())!;
+        rig.Session.SomeoneElse(1);
 
         Assert.Equal(MeetingSuggestionState.Done, asked.State);
-        Assert.Equal(1, rig.Session.Transcript.Count);
+        Assert.Equal("Speaker 2", rig.Session.Transcript.Snapshot().Single().Speaker);
     }
 
     [Fact]

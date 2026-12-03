@@ -133,6 +133,25 @@ public sealed class MeetingSpeakerNamesTests
     }
 
     [Fact]
+    public void MergingSpeakers_KeepsTheKeptSpeakersName_OrGivesItTheMergedOnesVotes()
+    {
+        MeetingSpeakerNames speakerNames = new();
+        Vote(speakerNames, "Speaker 1", "Priya");
+        Vote(speakerNames, "Speaker 2", "Sam");
+        Vote(speakerNames, "Speaker 4", "Omar", times: 3);
+        Vote(speakerNames, "Speaker 3", "Omar"); // Omar is Speaker 4's, so 3 and 5 are unnamed.
+        Vote(speakerNames, "Speaker 5", "Omar");
+        Vote(speakerNames, "Speaker 7", "Lee");
+
+        speakerNames.MergeSpeakers(2, 1); // Both named: the kept speaker keeps its name.
+        speakerNames.MergeSpeakers(5, 3); // Neither named: the votes add up, to 2 for Omar...
+        Vote(speakerNames, "Speaker 3", "Omar", times: 2); // ...so 2 more beat Speaker 4's 3.
+        speakerNames.MergeSpeakers(7, 8); // Only the merged one named: the kept one takes the name.
+
+        Assert.Equal(new Dictionary<int, string> { [1] = "Priya", [3] = "Omar", [8] = "Lee" }, speakerNames.NamesBySpeaker);
+    }
+
+    [Fact]
     public void AttendeeCount_IsTheHighestSeen_PreferringTheParticipantsList()
     {
         MeetingSpeakerNames speakerNames = new();

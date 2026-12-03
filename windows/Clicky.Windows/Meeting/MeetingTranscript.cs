@@ -3,7 +3,11 @@ using System.Globalization;
 namespace Clicky.Windows.Meeting;
 
 /// <summary>One finished utterance: when it started (from the start of the call), who said it ("Me" or "Speaker N"), and the words.</summary>
-public sealed record MeetingLine(TimeSpan Start, string Speaker, string Text);
+public sealed record MeetingLine(TimeSpan Start, string Speaker, string Text)
+{
+    /// <summary>The session's number for the line (from 1), kept when its speaker is corrected, so the panel can point at it.</summary>
+    public int Id { get; init; }
+}
 
 /// <summary>
 /// The call's transcript as it grows. Both channels (mic and loopback) add lines from their own threads, so every read takes

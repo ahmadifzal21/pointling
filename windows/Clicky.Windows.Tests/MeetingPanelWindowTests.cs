@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using Clicky.Windows.Meeting;
 
 namespace Clicky.Windows.Tests;
@@ -20,7 +21,7 @@ public sealed class MeetingPanelWindowTests
 
         public List<MeetingTranscriberChoice> Choices { get; } = [new("Local (Whisper base.en)", "local"), new("Deepgram", "deepgram", IsCurrent: true)];
 
-        public Rig(bool hotkeyFree = true, bool micIsWired = true, bool pickIsWired = true)
+        public Rig(bool hotkeyFree = true, bool micIsWired = true, bool pickIsWired = true, bool correctsSpeakers = false)
         {
             Panel = new MeetingPanelWindow(new MeetingPanelActions(
                 AnswerNow: () => Calls.Add("answer"),
@@ -32,7 +33,11 @@ public sealed class MeetingPanelWindowTests
                 SetPeopleCount: count => Calls.Add($"people {count}"),
                 SetMicTranscribed: micIsWired ? isOn => Calls.Add($"mic {isOn}") : null,
                 TranscriberChoices: () => Choices,
-                ChooseTranscriber: pickIsWired ? choice => Calls.Add($"transcriber {choice.Provider}") : null),
+                ChooseTranscriber: pickIsWired ? choice => Calls.Add($"transcriber {choice.Provider}") : null,
+                CorrectSpeakers: correctsSpeakers ? new MeetingSpeakerCorrections(
+                    OtherSpeakers: lineId => lineId == 5 ? [(2, "Priya"), (1, "Speaker 1")] : [],
+                    SameSpeakerAs: (lineId, speaker) => Calls.Add($"same {lineId} {speaker}"),
+                    SomeoneElse: lineId => Calls.Add($"else {lineId}")) : null),
                 registerHotkey: handle => { Registered.Add(handle); return hotkeyFree; },
                 unregisterHotkey: handle => Unregistered.Add(handle)) { Opacity = 0 };
             Panel.Show();
@@ -348,6 +353,7 @@ public sealed class MeetingPanelWindowTests
         {
             for (int index = 1; index <= 8; index++) rig.Panel.AddLine(Line(index % 2 == 0 ? "Me" : "Speaker 1", $"line {index}"));
             Assert.Equal(Enumerable.Range(3, 6).Select(index => $"line {index}"), rig.Panel.ShownLines.Select(line => line.Text));
+            Assert.Empty(Descendants<Hyperlink>(rig.Panel)); // No corrections offered: the labels are plain text.
 
             rig.Panel.SetElapsed(TimeSpan.FromSeconds(75));
             Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "01:15");
@@ -356,6 +362,47 @@ public sealed class MeetingPanelWindowTests
         }
         finally
         {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void ASpeakerLabel_OffersSamePersonOrSomeoneElse_AndACorrectionRelabelsTheShownLine() => StaTestThread.Run(() =>
+    {
+        Rig rig = new(correctsSpeakers: true);
+        try
+        {
+            rig.Panel.AddLine(Line("Me", "Morning.") with { Id = 4 });
+            rig.Panel.AddLine(Line("Omar", "Shall we start?") with { Id = 5 });
+            rig.Panel.AddLine(Line("Speaker 3", "Yes.") with { Id = 6 });
+            Hyperlink[] links = [.. Descendants<Hyperlink>(rig.Panel)];
+            Assert.Equal(["Correct the speaker Omar", "Correct the speaker Speaker 3"], links.Select(link => AutomationProperties.GetName(link)));
+
+            links[0].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+            ContextMenu menu = rig.Panel.SpeakerMenu!;
+            Assert.True(menu.IsOpen);
+            MenuItem samePerson = (MenuItem)menu.Items[0];
+            MenuItem someoneElse = (MenuItem)menu.Items[1];
+            Assert.True(samePerson.IsEnabled);
+            Assert.Equal(["Same person as Priya", "Same person as Speaker 1"], samePerson.Items.Cast<MenuItem>().Select(item => AutomationProperties.GetName(item)));
+            Assert.Equal("Someone else", AutomationProperties.GetName(someoneElse));
+            ((MenuItem)samePerson.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            someoneElse.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            menu.IsOpen = false;
+
+            links[1].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent)); // Nobody else heard yet: nothing to be the same as.
+            Assert.False(((MenuItem)rig.Panel.SpeakerMenu!.Items[0]).IsEnabled);
+            rig.Panel.SpeakerMenu.IsOpen = false;
+            Assert.Equal(["same 5 2", "else 5"], rig.Calls);
+
+            rig.Panel.UpdateLines([Line("Priya", "Shall we start?") with { Id = 5 }, Line("Priya", "Scrolled away.") with { Id = 1 }]);
+            Assert.Equal(["Me", "Priya", "Speaker 3"], rig.Panel.ShownLines.Select(line => line.Speaker));
+            Assert.Contains(Descendants<Hyperlink>(rig.Panel), link => AutomationProperties.GetName(link) == "Correct the speaker Priya");
+        }
+        finally
+        {
+            // The menus finish closing on the dispatcher: without this pump the test thread never ends.
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             rig.Panel.Close();
         }
     });
