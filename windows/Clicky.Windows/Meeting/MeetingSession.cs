@@ -80,7 +80,7 @@ internal sealed class MeetingSession
     /// </summary>
     private readonly Dictionary<string, int> speakerOfServiceSpeaker = [];
 
-    /// <summary>Lines whose speaker was a guess, with the id the end of the meeting decides them by (decode thread only).</summary>
+    /// <summary>Lines whose speaker was a guess, with the id the end of the meeting decides them by (under <see cref="speakerGate"/>).</summary>
     private readonly Dictionary<MeetingLine, int> uncertainIdOfLine = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
