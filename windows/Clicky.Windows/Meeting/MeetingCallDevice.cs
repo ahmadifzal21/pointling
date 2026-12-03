@@ -35,8 +35,9 @@ internal static class MeetingCallDevice
     }
 
     /// <summary>The device id <see cref="Choose"/> picks on this PC now.</summary>
+    /// <param name="outputInUse">The output already heard when the user chose one; null for the default output.</param>
     [ExcludeFromCodeCoverage(Justification = "Reads the real Windows audio endpoints and sessions; the choice is Choose, tested with fixed lists.")]
-    public static string? FindOnThisPc()
+    public static string? FindOnThisPc(string? outputInUse)
     {
         using MMDeviceEnumerator enumerator = new();
         using MMDevice output = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
@@ -56,7 +57,7 @@ internal static class MeetingCallDevice
                 }
             }
         }
-        return Choose(sessions, output.ID, communications?.ID);
+        return Choose(sessions, outputInUse ?? output.ID, communications?.ID);
     }
 
     [ExcludeFromCodeCoverage(Justification = "Looks up a real process by id.")]

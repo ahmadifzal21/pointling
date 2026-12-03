@@ -74,7 +74,7 @@ public sealed class MeetingAudioCaptureTests
         string? callDevice = null;
         bool checkFails = false;
         FakeDevices devices = new();
-        MeetingAudioCapture capture = devices.CreateCapture(() => checkFails ? throw new InvalidOperationException("audio service") : callDevice);
+        MeetingAudioCapture capture = devices.CreateCapture(_ => checkFails ? throw new InvalidOperationException("audio service") : callDevice);
         await capture.StartAsync();
         Assert.Equal(2, devices.Opened.Count);
 
@@ -83,10 +83,9 @@ public sealed class MeetingAudioCaptureTests
         Assert.Equal(2, devices.Opened.Count);
 
         callDevice = "laptop speakers"; // Teams started the call on its own speaker setting.
-        devices.CallDeviceDiffers = true;
         capture.CheckCallDevice();
         await WaitUntilAsync(() => devices.Opened.Count == 3);
-        Assert.Contains("Meeting capture: Them (call device) followed the meeting app to its device", console.Text);
+        await WaitUntilAsync(() => console.Text.Contains("Meeting capture: Them (call device) followed the meeting app to its device"));
 
         checkFails = true;
         capture.CheckCallDevice();
@@ -138,7 +137,7 @@ public sealed class MeetingAudioCaptureTests
         await WaitUntilAsync(() => devices.Opened.Count == 3);
         Assert.True(failedMicrophone.IsDisposed);
         Assert.Contains("Meeting capture: Me stopped (device unplugged); reopening.", console.Text);
-        Assert.Contains("Meeting capture: Me reopened after an error", console.Text);
+        await WaitUntilAsync(() => console.Text.Contains("Meeting capture: Me reopened after an error"));
 
         // A device change already replaced this capture by the time its error reopen comes due.
         FakeCapture replacedSpeaker = devices.Current(MeetingAudioSource.Output);
@@ -161,7 +160,7 @@ public sealed class MeetingAudioCaptureTests
 
         devices.ChangeDefault(MeetingChannel.Me);
         await WaitUntilAsync(() => devices.Opened.Count == 2);
-        Assert.Contains("Meeting capture: Me switched to the new default device", console.Text);
+        await WaitUntilAsync(() => console.Text.Contains("Meeting capture: Me switched to the new default device"));
     }
 
     [Fact]
@@ -204,6 +203,110 @@ public sealed class MeetingAudioCaptureTests
         Assert.Equal(TimeSpan.Zero, capture.MeetingTime);
     }
 
+    [Fact]
+    public async Task ChosenDevices_AreOpened_AndAMissingOneFallsBackToTheDefault_UntilItIsBack()
+    {
+        using ConsoleCapture console = new();
+        FakeDevices devices = new()
+        {
+            Known =
+            {
+                ["jabra"] = new MeetingAudioEndpoint("jabra", "Jabra Evolve", FormFactor: 5, IsActive: false),
+                ["usb speakers"] = new MeetingAudioEndpoint("usb speakers", "USB speakers", FormFactor: 1),
+            }
+        };
+        ConcurrentQueue<string> notes = new();
+        using MeetingAudioCapture capture = devices.CreateCapture();
+        capture.DeviceNote += notes.Enqueue;
+        capture.UseDevices("jabra", "usb speakers"); // Before the start: only kept.
+        Assert.Empty(devices.Opened);
+
+        await capture.StartAsync();
+        Assert.Null(devices.Current(MeetingAudioSource.Microphone).DeviceId);
+        Assert.Equal("usb speakers", devices.Current(MeetingAudioSource.Output).DeviceId);
+        Assert.Equal("usb speakers", devices.LastOutputInUse); // The call device is looked for beside the chosen output.
+        const string missing = "The chosen microphone, \"Jabra Evolve\", isn't connected: using the Windows default until it's back.";
+        Assert.Equal([missing], notes);
+        Assert.Equal(missing, capture.DeviceProblem);
+        Assert.Contains("Meeting capture: " + missing, console.Text);
+
+        devices.ChangeDefault(MeetingChannel.Me); // Still missing: the new default is followed, and nothing is said again.
+        await WaitUntilAsync(() => devices.Opened.Count == 3);
+        devices.ChangeDevice("someone else's device");
+        await Task.Delay(RestartDelay * 5);
+        Assert.Equal(3, devices.Opened.Count);
+        Assert.Single(notes);
+
+        devices.Known["jabra"] = devices.Known["jabra"] with { IsActive = true }; // Plugged back in.
+        devices.ChangeDevice("jabra");
+        await WaitUntilAsync(() => devices.Opened.Count == 4);
+        Assert.Equal("jabra", devices.Current(MeetingAudioSource.Microphone).DeviceId);
+        await WaitUntilAsync(() => notes.Count == 2);
+        Assert.Contains("Meeting capture: Me followed the chosen device", console.Text);
+        Assert.Equal("Back on the chosen microphone, \"Jabra Evolve\".", notes.Last());
+        Assert.Null(capture.DeviceProblem);
+    }
+
+    [Fact]
+    public async Task APickDuringTheMeeting_ReopensJustThatChannel_AndADeviceNoLongerOnThePcSaysSo()
+    {
+        using ConsoleCapture console = new();
+        FakeDevices devices = new();
+        using MeetingAudioCapture capture = devices.CreateCapture();
+        await capture.StartAsync();
+        FakeCapture microphone = devices.Current(MeetingAudioSource.Microphone);
+
+        devices.LastOutputInUse = "not asked yet";
+        capture.UseDevices(null, "removed dock");
+        // The call device is looked for beside the default output, which is the one in use, even if it reopens first.
+        await WaitUntilAsync(() => devices.LastOutputInUse is null && console.Text.Contains("Meeting capture: Them switched to the chosen device"));
+        Assert.Equal("The chosen output is no longer on this PC: using the Windows default.", capture.DeviceProblem);
+        Assert.Null(devices.Current(MeetingAudioSource.Output).DeviceId);
+        Assert.False(microphone.IsDisposed);
+
+        capture.UseDevices(null, "removed dock"); // The same choice: nothing reopens.
+        await Task.Delay(RestartDelay * 5);
+        Assert.Equal(3, devices.Opened.Count);
+
+        capture.UseDevices(null, null); // Back to the default: nothing is missing any more.
+        await WaitUntilAsync(() => devices.Opened.Count == 4);
+        Assert.Null(capture.DeviceProblem);
+        Assert.DoesNotContain("Back on", console.Text);
+    }
+
+    [Fact]
+    public async Task TheCallIsHeardOn_TheCallDeviceWhenThereIsOne_ElseTheOutput_AndEachChangeIsRaised()
+    {
+        using ConsoleCapture console = new();
+        FakeDevices devices = new() { Known = { ["call device"] = new MeetingAudioEndpoint("call device", "Headphones (Buds Pro)", FormFactor: 3) } };
+        ConcurrentQueue<MeetingCallHeardOn> heard = new();
+        using MeetingAudioCapture capture = devices.CreateCapture();
+        capture.CallHeardOnChanged += heard.Enqueue;
+        Assert.Equal(new MeetingCallHeardOn(MeetingOutputKind.Unknown, null), capture.CallHeardOn);
+
+        await capture.StartAsync();
+        MeetingCallHeardOn speakers = new(MeetingOutputKind.Speakers, "default speakers");
+        Assert.Equal([speakers], heard);
+        Assert.Equal(speakers, capture.CallHeardOn);
+        Assert.Contains("Meeting capture: the call is heard on \"default speakers\": speakers.", console.Text);
+
+        devices.CallDeviceDiffers = true; // The meeting app plays on the earbuds.
+        devices.ChangeDefault(MeetingChannel.Them);
+        MeetingCallHeardOn headphones = new(MeetingOutputKind.Headphones, "Headphones (Buds Pro)");
+        await WaitUntilAsync(() => heard.Count == 2);
+        await Task.Delay(RestartDelay * 5);
+        Assert.Equal([speakers, headphones], heard);
+        Assert.True(capture.CallHeardOn.OnHeadphones);
+
+        FakeDevices noOutput = new() { FailNextOpen = { [MeetingAudioSource.Output] = new InvalidOperationException("no output") } };
+        using MeetingAudioCapture silent = noOutput.CreateCapture();
+        MeetingCallHeardOn? silentHeard = null;
+        silent.CallHeardOnChanged += heardOn => silentHeard = heardOn;
+        await silent.StartAsync();
+        Assert.Equal(new MeetingCallHeardOn(MeetingOutputKind.Unknown, null), silentHeard);
+        Assert.Contains("Meeting capture: no output is open, so whether the call is heard on headphones isn't known.", console.Text);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (int attempt = 0; attempt < 200 && !condition(); attempt++) await Task.Delay(10);
@@ -225,8 +328,22 @@ public sealed class MeetingAudioCaptureTests
         public bool WatchDisposed { get; private set; }
         private Action<MeetingChannel>? defaultDeviceChanged;
 
-        public MeetingAudioCapture CreateCapture(Func<string?>? findCallDevice = null) =>
-            new(Open, Watch, RestartDelay, findCallDevice, Timeout.InfiniteTimeSpan); // Tests check the device by hand.
+        /// <summary>The devices Windows knows, by id; a chosen device is opened only when it is here and active.</summary>
+        public Dictionary<string, MeetingAudioEndpoint> Known { get; } = [];
+        /// <summary>The output the call device was last chosen against (null: the default).</summary>
+        public string? LastOutputInUse { get; set; }
+        private Action<string>? deviceChanged;
+
+        public MeetingAudioCapture CreateCapture(Func<string?, string?>? findCallDevice = null) =>
+            new(Open, Watch, id => Known.GetValueOrDefault(id), RestartDelay, findCallDevice ?? FindCallDevice, Timeout.InfiniteTimeSpan); // Tests check the device by hand.
+
+        public void ChangeDevice(string deviceId) => deviceChanged!(deviceId);
+
+        private string? FindCallDevice(string? outputInUse)
+        {
+            LastOutputInUse = outputInUse;
+            return CallDeviceDiffers ? "call device" : null;
+        }
 
         public FakeCapture Current(MeetingAudioSource source)
         {
@@ -235,18 +352,20 @@ public sealed class MeetingAudioCaptureTests
 
         public void ChangeDefault(MeetingChannel channel) => defaultDeviceChanged!(channel);
 
-        private IWaveIn? Open(MeetingAudioSource source)
+        /// <summary>A null id opens the default: "default mic" or "default speakers" (Speakers form factor).</summary>
+        private (IWaveIn, MeetingAudioEndpoint) Open(MeetingAudioSource source, string? deviceId)
         {
             if (FailNextOpen.Remove(source, out Exception? failure)) throw failure;
-            if (source == MeetingAudioSource.CallOutput && !CallDeviceDiffers) return null;
-            FakeCapture device = new(source, FormatOf[source]);
+            FakeCapture device = new(source, FormatOf[source]) { DeviceId = deviceId };
             lock (Opened) Opened.Add(device);
-            return device;
+            string id = deviceId ?? (source == MeetingAudioSource.Microphone ? "default mic" : "default speakers");
+            return (device, Known.GetValueOrDefault(id) ?? new MeetingAudioEndpoint(id, id, FormFactor: 1));
         }
 
-        private IDisposable Watch(Action<MeetingChannel> changed)
+        private IDisposable Watch(Action<MeetingChannel> changed, Action<string> deviceChanged)
         {
             defaultDeviceChanged = changed;
+            this.deviceChanged = deviceChanged;
             return new Disposal(() => WatchDisposed = true);
         }
     }
@@ -259,6 +378,7 @@ public sealed class MeetingAudioCaptureTests
     private sealed class FakeCapture(MeetingAudioSource source, WaveFormat waveFormat) : IWaveIn
     {
         public MeetingAudioSource Source { get; } = source;
+        public string? DeviceId { get; init; }
         public WaveFormat WaveFormat { get; set; } = waveFormat;
         public bool IsDisposed { get; private set; }
         public int StopCount { get; private set; }

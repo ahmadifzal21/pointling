@@ -16,11 +16,14 @@ namespace Clicky.Windows.Meeting;
 /// <param name="SetMicTranscribed">Whether what the user's microphone hears is transcribed (the panel's "My mic" switch).</param>
 /// <param name="TranscriberChoices">What can hear the meeting, listed when the user clicks the source line.</param>
 /// <param name="ChooseTranscriber">A pick from that list.</param>
+/// <param name="ListDevices">The microphones and outputs the Devices menu offers, microphones first, chosen ones marked.</param>
+/// <param name="ChooseDevice">A device picked in the Devices menu.</param>
 /// <param name="CorrectSpeakers">What the other side's speaker labels offer when clicked; without it they are plain text.</param>
 internal sealed record MeetingPanelActions(Action AnswerNow, Action SearchWeb, Action<bool> SetAutoAnswer, Action Stop,
     Func<string, bool> CopyText, Action<string> OpenFile, Action<int>? SetPeopleCount = null, Action<bool>? SetMicTranscribed = null,
     Func<IReadOnlyList<MeetingTranscriberChoice>>? TranscriberChoices = null, Action<MeetingTranscriberChoice>? ChooseTranscriber = null,
-    MeetingSpeakerCorrections? CorrectSpeakers = null);
+    MeetingSpeakerCorrections? CorrectSpeakers = null, Func<IReadOnlyList<MeetingDeviceOption>>? ListDevices = null,
+    Action<MeetingDeviceOption>? ChooseDevice = null);
 
 /// <summary>The speaker corrections for a shown line, by its <see cref="MeetingLine.Id"/>.</summary>
 /// <param name="OtherSpeakers">The "Same person as…" choices: the other speakers heard so far (number and shown label), most recent first.</param>
@@ -94,6 +97,8 @@ internal sealed class MeetingPanelWindow : Window
     private bool micMutedInCall;
     private readonly Button answerButton;
     private readonly Button searchButton;
+    private readonly Button devicesButton;
+    private readonly TextBlock heardOnText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
     private IntPtr handle;
     private bool isHotkeyRegistered;
 
@@ -157,8 +162,14 @@ internal sealed class MeetingPanelWindow : Window
         people.Children.Add(fewerPeople);
         people.Children.Add(morePeople);
         SetPeopleCount(0);
+        devicesButton = PanelButton("Devices", OpenDeviceMenu);
+        devicesButton.ToolTip = "The microphone and the output the meeting is heard from.";
+        AutomationProperties.SetName(devicesButton, "Choose the meeting's microphone and output");
+        StackPanel devices = new() { Orientation = Orientation.Horizontal };
+        devices.Children.Add(devicesButton);
+        devices.Children.Add(heardOnText);
         WrapPanel controls = new() { Margin = new Thickness(0, 10, 0, 0) };
-        foreach (UIElement control in new UIElement[] { answerButton, searchButton, autoToggle, micToggle, consentButton, people })
+        foreach (UIElement control in new UIElement[] { answerButton, searchButton, autoToggle, micToggle, consentButton, people, devices })
         {
             if (control is FrameworkElement element) element.Margin = new Thickness(0, 0, 8, 6);
             controls.Children.Add(control);
@@ -239,6 +250,51 @@ internal sealed class MeetingPanelWindow : Window
         SetPeopleCount(count);
         actions.SetPeopleCount?.Invoke(peopleCount);
     }
+
+    /// <summary>
+    /// The Devices menu, listed fresh on each click (devices come and go): each channel's devices under a heading, the chosen
+    /// ones checked.
+    /// </summary>
+    private void OpenDeviceMenu()
+    {
+        ContextMenu menu = new() { PlacementTarget = devicesButton, Placement = PlacementMode.Bottom };
+        MeetingChannel? shownChannel = null;
+        foreach (MeetingDeviceOption option in actions.ListDevices?.Invoke() ?? [])
+        {
+            if (option.Channel != shownChannel)
+            {
+                if (shownChannel is not null) menu.Items.Add(new Separator());
+                menu.Items.Add(new MenuItem { Header = option.Channel == MeetingChannel.Me ? "Microphone" : "Call plays on", IsEnabled = false });
+                shownChannel = option.Channel;
+            }
+            // Doubled: a single underscore in a device's name would be taken as an access key.
+            MenuItem item = new() { Header = option.Label.Replace("_", "__"), IsChecked = option.IsChosen };
+            item.Click += (_, _) => actions.ChooseDevice?.Invoke(option);
+            menu.Items.Add(item);
+        }
+        devicesButton.ContextMenu = menu;
+        menu.IsOpen = true;
+    }
+
+    internal ContextMenu? DeviceMenu => devicesButton.ContextMenu;
+
+    /// <summary>Where the call is heard, beside the Devices button; the tooltip names the device and why headphones help.</summary>
+    public void SetCallHeardOn(MeetingCallHeardOn heardOn)
+    {
+        heardOnText.Text = HeardOnLabel(heardOn);
+        heardOnText.ToolTip = heardOn.DeviceName is null ? null : $"The call plays on \"{heardOn.DeviceName}\"." + (heardOn.Kind == MeetingOutputKind.Headphones ? ""
+            : " Your microphone may hear it there; Clicky leaves out what it recognises as the call, but headphones keep your lines cleanest.");
+    }
+
+    internal string HeardOnText => heardOnText.Text;
+
+    internal static string HeardOnLabel(MeetingCallHeardOn heardOn) => heardOn switch
+    {
+        { DeviceName: null } => "",
+        { Kind: MeetingOutputKind.Headphones } => "Headphones",
+        { Kind: MeetingOutputKind.Speakers } => "Speakers: headphones work better",
+        _ => "Headphones or speakers? Not sure"
+    };
 
     /// <summary>What is hearing the meeting right now, e.g. "Live: Deepgram" or "Local (Deepgram offline)".</summary>
     public void SetSource(string source) => sourceText.Text = source;
