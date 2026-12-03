@@ -75,6 +75,16 @@ internal sealed partial class MeetingAttendeeWatch
         return (snapshot.Speaking.Count, talking.Count);
     }
 
+    /// <summary>The user merged two speakers from the panel: names follow (see <see cref="MeetingSpeakerNames.MergeSpeakers"/>).</summary>
+    public void MergeSpeakers(int merged, int kept)
+    {
+        lock (gate)
+        {
+            names.MergeSpeakers(merged, kept);
+            voicesHeard.Remove($"Speaker {merged}");
+        }
+    }
+
     /// <summary>The names found, cleaned (see <see cref="CleanName"/>); a name that could pass for another label is left out.</summary>
     public IReadOnlyDictionary<int, string> NamesBySpeaker
     {

@@ -78,6 +78,18 @@ public sealed class MeetingAttendeeWatchTests
     }
 
     [Fact]
+    public void ANameFollowsTheUsersMerge_SoThePanelShowsItForTheKeptSpeaker()
+    {
+        MeetingAttendeeWatch watch = new();
+        watch.Add(Snapshot(30, ["Priya", "Omar"], ["Priya"]), [Line(28, "Speaker 2")]);
+
+        watch.MergeSpeakers(2, 1);
+
+        Assert.Equal("Priya", watch.Display("Speaker 1"));
+        Assert.Equal("Speaker 2", watch.Display("Speaker 2"));
+    }
+
+    [Fact]
     public void AVeryLongName_IsCut_AndARefusedNameLeavesItsSpeakerUnnamed()
     {
         Assert.Null(MeetingAttendeeWatch.CleanName("Ana\uD800")); // Broken text isn't shown.
