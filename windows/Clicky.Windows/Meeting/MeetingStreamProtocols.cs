@@ -160,7 +160,7 @@ internal sealed class AssemblyAiStreamProtocol : MeetingStreamProtocol
 /// asked for. With speaker labels on, each committed line is sent again later as a "diarized" one with a speaker per word, in
 /// the same order: that one is used, and the plain one dropped. If no diarized line has come after
 /// <see cref="CommittedLinesBeforeGivingUp"/> committed ones (a model without speaker labels), the plain lines are used after
-/// all. "Speakers merged" messages are followed. One instance per stream: it keeps that state.
+/// all. "Speakers merged" messages are followed. One instance per stream: it keeps that state, per connection.
 /// </summary>
 internal sealed class ElevenLabsStreamProtocol : MeetingStreamProtocol
 {
@@ -233,6 +233,16 @@ internal sealed class ElevenLabsStreamProtocol : MeetingStreamProtocol
         MeetingStreamSegment[] held = [.. committedAwaitingSpeakers];
         committedAwaitingSpeakers.Clear();
         return new(held);
+    }
+
+    /// <summary>
+    /// The old connection's merges and its lines still waiting for speakers don't carry over: the new one numbers speakers
+    /// afresh, and the waiting lines' audio is decoded locally after the drop. Whether the model labels speakers does carry over.
+    /// </summary>
+    public override void NewConnection()
+    {
+        committedAwaitingSpeakers.Clear();
+        mergedSpeakers.Clear();
     }
 
     /// <summary>A committed line again, a speaker per word: it replaces the oldest plain line still waiting.</summary>

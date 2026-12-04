@@ -209,6 +209,56 @@ public sealed class MeetingLiveStreamTests
     }
 
     [Fact]
+    public async Task AConnectionThatTimesOut_CountsAsAFailedConnection_AndIsRetried()
+    {
+        // The real socket cancels its own 10 s connect timeout, which surfaces as a cancellation the stream didn't ask for.
+        ScriptedSocket hangs = new() { ConnectFailure = new TaskCanceledException("no answer") };
+        ScriptedSocket working = new();
+        working.ConnectGate.SetResult();
+        Rig rig = new(script: [hangs, working]);
+        rig.Stream.Start();
+        await WaitForAsync(() => rig.Count(rig.Connections) == 1);
+        await rig.Stream.FinishAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal([("couldn't connect (no answer)", false)], rig.Drops);
+        Assert.Equal([TimeSpan.FromSeconds(1)], rig.Delays);
+    }
+
+    [Fact]
+    public async Task AReconnect_StartsTheServicesSpeakerBookkeepingAfresh()
+    {
+        ElevenLabsStreamProtocol protocol = new();
+        protocol.BuildUri(MeetingServiceSettings.ElevenLabsDefaults(), "en", speakerLabels: true);
+        ScriptedSocket first = new();
+        ScriptedSocket second = new();
+        first.ConnectGate.SetResult();
+        second.ConnectGate.SetResult();
+        Rig rig = new(protocol, script: [first, second]);
+        rig.Stream.Start();
+        await WaitForAsync(() => rig.Count(rig.Connections) == 1);
+        first.Incoming.Writer.TryWrite(ElevenLabsCommitted(1, 2, "One."));
+        first.Incoming.Writer.TryWrite(ElevenLabsDiarized(1, 2, "One.", "speaker_0"));
+        first.Incoming.Writer.TryWrite("""{"message_type":"speakers_merged","from_speaker_id":"speaker_1","to_speaker_id":"speaker_0"}""");
+        first.Incoming.Writer.TryWrite(ElevenLabsCommitted(3, 4, "Two.")); // Its speaker version never comes: the drop hands it to local.
+        first.Incoming.Writer.TryWrite(null);
+        await WaitForAsync(() => rig.Count(rig.Connections) == 2);
+        second.Incoming.Writer.TryWrite(ElevenLabsCommitted(1, 2, "Three."));
+        second.Incoming.Writer.TryWrite(ElevenLabsDiarized(1, 2, "Three.", "speaker_1")); // A new person: the old merge doesn't apply.
+        second.Incoming.Writer.TryWrite(null);
+        await WaitForAsync(() => rig.Count(rig.Drops) == 2);
+        await rig.Stream.FinishAsync(TimeSpan.FromMilliseconds(100)); // The third connection waits for ever: finishing cuts it off.
+
+        Assert.Equal(["One.", "Three."], rig.Lines.Select(line => line.Text));
+        Assert.Equal(["1:speaker_0", "2:speaker_1"], rig.ServiceSpeakers);
+    }
+
+    private static string ElevenLabsCommitted(double start, double end, string text) =>
+        $$"""{"message_type":"committed_transcript_with_timestamps","text":"{{text}}","words":[{"text":"{{text}}","start":{{start}},"end":{{end}},"type":"word"}]}""";
+
+    private static string ElevenLabsDiarized(double start, double end, string text, string speaker) =>
+        $$"""{"message_type":"diarized_transcript","words":[{"text":"{{text}}","start":{{start}},"end":{{end}},"type":"word","speaker_id":"{{speaker}}"}]}""";
+
+    [Fact]
     public async Task AConnectionThatFailsSoonAfterOpening_KeepsBackingOff_InsteadOfReconnectingEverySecond()
     {
         ScriptedSocket[] script = [.. Enumerable.Range(0, 4).Select(_ => new ScriptedSocket())];
@@ -478,13 +528,15 @@ public sealed class MeetingLiveStreamTests
     }
 
     [Fact]
-    public void Coverage_DropsHeldPieces_TheServiceStayedSilentOnForTooLong()
+    public void Coverage_HandsBackHeldPieces_NoServiceLineReachedInTime_OnceEach()
     {
         MeetingCloudCoverage coverage = new(TimeSpan.FromSeconds(10));
         coverage.CloudUp(TimeSpan.Zero);
-        coverage.PieceReady(Piece(1, 2)); // Noise the service rightly ignored.
-        coverage.PieceReady(Piece(20, 22));
+        MeetingAudioPiece missed = Piece(1, 2);
+        MeetingAudioPiece later = Piece(20, 22);
+        Assert.Empty(coverage.PieceReady(missed));
+        Assert.Equal([missed], coverage.PieceReady(later)); // Connected but silent for 10 s past it: decoded here, not dropped.
 
-        Assert.Equal([Piece(20, 22).Start], coverage.CloudDown().Select(piece => piece.Start));
+        Assert.Equal([later], coverage.CloudDown());
     }
 }
