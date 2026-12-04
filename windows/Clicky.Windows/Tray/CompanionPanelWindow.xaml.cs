@@ -91,6 +91,26 @@ public partial class CompanionPanelWindow : Window
         VoiceNoteTextBlock.Visibility = string.IsNullOrEmpty(voiceNote) ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    /// <summary>Raised by the update row's Restart button; the app restarts into the downloaded update once Clicky is free.</summary>
+    public event Action? RestartToUpdateRequested;
+
+    /// <summary>A downloaded update: "Clicky 1.2.3 is ready. Restart now?" with a Restart button.</summary>
+    public void ShowUpdateReady(string version)
+    {
+        UpdateTextBlock.Text = Updates.ClickyUpdater.DescribeReady(version);
+        RestartToUpdateButton.Visibility = Visibility.Visible;
+        UpdateRow.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Restart was pressed while Clicky is busy: says it restarts once free, and the button goes (it's already waiting).</summary>
+    public void ShowUpdateWaiting(string busyReason)
+    {
+        UpdateTextBlock.Text = Updates.ClickyUpdater.DescribeWaiting(busyReason);
+        RestartToUpdateButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void HandleRestartToUpdateButtonClick(object sender, RoutedEventArgs routedEventArgs) => RestartToUpdateRequested?.Invoke();
+
     private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Controls.Primitives.ToggleButton SegmentButton, BackendPickerOption Option)> backendSegmentButtons = [];
 
     /// <summary>

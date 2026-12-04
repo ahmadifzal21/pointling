@@ -1,0 +1,120 @@
+# Clicky for Windows release: a version tag (v1.2.3) builds, tests and packs Clicky with Velopack and publishes it to the
+# public releases repo, where Setup is downloaded and installed copies look for updates. See AGENTS.md "Windows release".
+name: Release (Windows)
+
+on:
+  push:
+    tags: ['v*.*.*']
+  # Run by hand (Actions > Release (Windows) > Run workflow) to try the test gate on a clean runner; it stops after the
+  # tests and publishes nothing.
+  workflow_dispatch:
+
+permissions:
+  contents: read # This repo is only read; the releases repo is written with the RELEASES_TOKEN secret.
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+env:
+  RELEASES_REPO_URL: https://github.com/ahmadifzal21/clicky-windows-releases
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: windows/global.json
+
+      - name: Version from the tag, and the release token
+        if: github.event_name == 'push'
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          # v1.2.3 -> 1.2.3. Only plain versions: Velopack orders releases by them, and a -beta would be published as stable.
+          if ($env:TAG_NAME -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Tag '$env:TAG_NAME' isn't vMAJOR.MINOR.PATCH (like v1.2.3)." }
+          "CLICKY_VERSION=$($Matches[1])" >> $env:GITHUB_ENV
+          # Now, not after 20 minutes of tests.
+          if (-not $env:RELEASES_TOKEN) { throw 'The RELEASES_TOKEN secret is missing (AGENTS.md "Windows release" says how to add it).' }
+
+      - name: Restore
+        run: |
+          dotnet restore windows/Clicky.Windows.sln
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet restore failed.' }
+          dotnet tool restore --tool-manifest windows/.config/dotnet-tools.json
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet tool restore failed.' }
+
+      # Two tests load real models the app normally downloads at first run: Whisper base.en and Silero VAD.
+      - name: Cache the models the tests load
+        uses: actions/cache@v6
+        with:
+          path: ~\AppData\Local\Clicky\models
+          key: test-models-whisper-base.en-a03779c8-silero-v6.3
+
+      - name: Download the models the tests load
+        run: |
+          $models = Join-Path $env:LOCALAPPDATA 'Clicky\models'
+          New-Item -ItemType Directory -Force $models | Out-Null
+          $files = @(
+            @{ Name = 'ggml-base.en.bin'; Url = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin'
+               Sha256 = 'a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002' },
+            @{ Name = 'silero_vad.onnx'; Url = 'https://github.com/snakers4/silero-vad/raw/v6.3/src/silero_vad/data/silero_vad.onnx'
+               Sha256 = 'f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31' })
+          foreach ($file in $files) {
+            $path = Join-Path $models $file.Name
+            if (-not (Test-Path $path)) { Invoke-WebRequest $file.Url -OutFile $path }
+            $hash = (Get-FileHash $path -Algorithm SHA256).Hash
+            if ($hash -ne $file.Sha256) { Remove-Item $path; throw "$($file.Name) has SHA-256 $hash, expected $($file.Sha256)." }
+          }
+
+      - name: Test (coverage gate, 100% line and branch)
+        run: |
+          dotnet test windows/Clicky.Windows.Tests -p:CollectCoverage=true --blame-hang --blame-hang-timeout 3m -- xUnit.ParallelizeTestCollections=false
+          if ($LASTEXITCODE -ne 0) { throw 'Tests or the coverage gate failed.' }
+
+      - name: Publish
+        if: github.event_name == 'push'
+        run: |
+          dotnet publish windows/Clicky.Windows/Clicky.Windows.csproj -c Release --self-contained false -o publish -p:Version=$env:CLICKY_VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
+
+      - name: Download the previous release (for delta updates)
+        if: github.event_name == 'push'
+        working-directory: windows
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          # Finds nothing before the first release, and carries on.
+          dotnet vpk download github --repoUrl $env:RELEASES_REPO_URL --token $env:RELEASES_TOKEN --outputDir ../releases
+          if ($LASTEXITCODE -ne 0) { throw 'vpk download failed.' }
+
+      - name: Pack
+        if: github.event_name == 'push'
+        working-directory: windows
+        run: |
+          # Keep these options in step with publish.ps1 -Installer. packId ClickyApp, not Clicky: Velopack installs to
+          # %LOCALAPPDATA%\<packId> and deletes it on uninstall, and %LOCALAPPDATA%\Clicky holds the user's models and logs.
+          dotnet vpk pack --packId ClickyApp --packTitle Clicky --packAuthors Clicky --packVersion $env:CLICKY_VERSION --packDir ../publish `
+            --mainExe Clicky.exe --icon installer/Clicky.ico --runtime win10.0.19041-x64 --framework net10.0-x64-desktop `
+            --shortcuts StartMenuRoot --noPortable --outputDir ../releases
+          if ($LASTEXITCODE -ne 0) { throw 'vpk pack failed.' }
+
+      - name: Upload to the releases repo
+        if: github.event_name == 'push'
+        working-directory: windows
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          dotnet vpk upload github --repoUrl $env:RELEASES_REPO_URL --token $env:RELEASES_TOKEN --outputDir ../releases `
+            --publish --releaseName "Clicky $env:CLICKY_VERSION" --tag "v$env:CLICKY_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw 'vpk upload failed.' }

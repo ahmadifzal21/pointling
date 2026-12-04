@@ -9,6 +9,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Clicky.Windows</RootNamespace>
     <AssemblyName>Clicky</AssemblyName>
+    <!-- Release CI passes the tag's version (-p:Version=1.2.3); every other build is a dev build. -->
+    <Version>0.0.0-dev</Version>
+    <!-- Velopack's install/update hooks must run before WPF starts, so App has its own Main (Velopack's WPF sample). -->
+    <StartupObject>Clicky.Windows.App</StartupObject>
     <!-- Clicky only ships win-x64. Every build names it (Foundry Local 2.2.1 did this for us; 2.5 no longer does) so
          foundry_local.dll and onnxruntime.dll land beside Clicky.exe, where FoundryLocalRuntime and the ORT preload load
          them, in a plain `dotnet build` as in publish. The output path stays bin\<config>\<tfm>\. -->
@@ -24,6 +28,8 @@
     <!-- PerMonitorV2 DPI awareness lives in the manifest so every Win32 API
          we call reports physical pixels. See PORTING-PLAN.md "Coordinates". -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The blue cursor icon for Clicky.exe itself: Velopack's Start Menu shortcut uses the exe's icon (installer/make-icon.ps1 draws it). -->
+    <ApplicationIcon>..\installer\Clicky.ico</ApplicationIcon>
     <!-- WFAC010 (WFO0003 from .NET 9) is a WinForms-only analyzer suggesting Application.SetHighDpiMode. This is a
          WPF app, where the manifest is the correct place to declare DPI awareness. -->
     <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>
@@ -35,6 +41,12 @@
   <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
     <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- A Page, not the ApplicationDefinition, so WPF doesn't generate a Main of its own (App.Main is ours). -->
+    <ApplicationDefinition Remove="App.xaml" />
+    <Page Include="App.xaml" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- E11 T11.6: the companion prompt is a long document, kept as Markdown so it reads (and diffs) like one. -->
@@ -68,6 +80,9 @@
     <!-- Meeting mode: WasapiCapture for the mic and WasapiLoopbackCapture for everything the PC plays. Brings NAudio.Core. -->
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
+    <!-- Velopack (MIT): Setup.exe, background updates from the public releases repo, apply on restart. Keep the vpk tool in
+         windows/.config/dotnet-tools.json on the same version. -->
+    <PackageReference Include="Velopack" Version="1.2.161" />
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />

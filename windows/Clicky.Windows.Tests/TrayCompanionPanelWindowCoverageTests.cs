@@ -145,6 +145,25 @@ public sealed class TrayCompanionPanelWindowCoverageTests
     });
 
     [Fact]
+    public void UpdateRow_ShowsOnceAnUpdateIsReady_RestartAsksTheApp_AndWaitingHidesTheButton() => RunWithPanel(rig =>
+    {
+        Assert.Equal(Visibility.Collapsed, rig.Panel.UpdateRow.Visibility);
+        ClickButton(rig.Panel.RestartToUpdateButton); // Nobody listening yet: nothing happens.
+        int restartRequests = 0;
+        rig.Panel.RestartToUpdateRequested += () => restartRequests++;
+
+        rig.Panel.ShowUpdateReady("1.2.3");
+        Assert.Equal((Visibility.Visible, Visibility.Visible), (rig.Panel.UpdateRow.Visibility, rig.Panel.RestartToUpdateButton.Visibility));
+        Assert.Equal("Clicky 1.2.3 is ready. Restart now?", rig.Panel.UpdateTextBlock.Text);
+        ClickButton(rig.Panel.RestartToUpdateButton);
+        Assert.Equal(1, restartRequests);
+
+        rig.Panel.ShowUpdateWaiting("meeting notes are running");
+        Assert.Equal("Clicky restarts to update once it's free (meeting notes are running).", rig.Panel.UpdateTextBlock.Text);
+        Assert.Equal(Visibility.Collapsed, rig.Panel.RestartToUpdateButton.Visibility);
+    });
+
+    [Fact]
     public void Jobs_ShowTheNewestSixFirst_AndHideWhenThereAreNone() => RunWithPanel(rig =>
     {
         List<AgentJob> jobs = [.. Enumerable.Range(1, 8).Select(jobNumber => new AgentJob($"j{jobNumber}", $"Job {jobNumber}", "task", "folder"))];

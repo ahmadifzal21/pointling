@@ -46,6 +46,40 @@ A GPU isn't needed. Speech runs on the CPU (Whisper can use a Vulkan GPU if ther
 
 ## 2. Install and first run
 
+### Install
+
+1. Open the releases page, [github.com/ahmadifzal21/clicky-windows-releases/releases/latest](https://github.com/ahmadifzal21/clicky-windows-releases/releases/latest),
+   and download **`ClickyApp-win-Setup.exe`** (the other files there are for updates).
+2. Run it. Windows may show **"Windows protected your PC"** (SmartScreen), because the setup isn't signed with a paid
+   code-signing certificate yet. Click **More info**, then **Run anyway**.
+3. Setup installs Clicky for your Windows user only (no admin password), into `%LOCALAPPDATA%\ClickyApp`, adds
+   **Clicky** to the Start menu and to **Settings > Apps > Installed apps**, and starts it. If the .NET 10 Desktop
+   Runtime isn't on the PC, Setup downloads and installs it first (that one step may ask for permission).
+
+Windows 10 version 2004 or later, or Windows 11, 64-bit, is needed; Setup says so on anything older.
+
+### Updates
+
+Clicky looks for a new version a minute after it starts and then every 4 hours, and downloads it quietly in the
+background. Nothing changes while you use it. When an update is ready:
+
+- the panel (left-click the tray icon) shows **"Clicky 1.2.3 is ready. Restart now?"** with a **Restart** button,
+- the tray menu's first item is **Restart to update to 1.2.3**,
+- and one Windows notification says so.
+
+**Restart** closes Clicky, installs the update and opens it again, in a few seconds. If Clicky is busy (answering,
+listening, speaking, dictating, taking meeting notes, or running a background job), it says it will restart once it's
+free and waits for that; it never cuts one of those off. If you never press Restart, the update installs the next time
+Clicky starts (after a reboot, or when you quit and open it again). Settings, history, models and logs are kept. The
+tray icon's tooltip shows the version you are running. A failed check is only written to the log and tried again later.
+
+### Uninstall
+
+**Settings > Apps > Installed apps > Clicky > Uninstall**. It removes the program folder (`%LOCALAPPDATA%\ClickyApp`), the
+Start menu shortcut and the **Start with Windows** entry. Your settings (`%APPDATA%\Clicky`) and the models, logs and
+meeting notes (`%LOCALAPPDATA%\Clicky`, or the models folder you chose) stay; delete those folders too to remove
+everything.
+
 ### Build and start
 
 ```powershell
@@ -355,6 +389,7 @@ lines. What you said and what Clicky answered go there only with `logText` on. R
 | `%LOCALAPPDATA%\Clicky\logs` | Daily logs, 7 days. |
 | `%LOCALAPPDATA%\Clicky\turns` | Saved turns, only if `saveTurns` is on. |
 | `%USERPROFILE%\Clicky Jobs` | One folder per background job. |
+| `%LOCALAPPDATA%\ClickyApp` | The installed program and its downloaded updates (Setup's copy only). Uninstall removes it; nothing of yours is kept there. |
 
 ## 10. Troubleshooting
 
@@ -429,6 +464,9 @@ dotnet test Clicky.Windows.Tests        # about 500 tests: parsing, pacing, draw
 - **Pointing and speed bench:** set `CLICKY_BENCH=1` to run the opt-in bench over `windows/bench/cases`. It asks each
   backend and model to find known controls and reports hits and timings to `windows/bench/results/`. Real cases can be
   captured with `saveTurns`.
+- **Releases:** pushing a version tag (`git tag v1.2.3; git push origin v1.2.3`) runs `.github/workflows/release.yml`:
+  tests, publish, Velopack pack and upload to the releases repo, from which installed copies update themselves.
+  `pwsh -File windows\publish.ps1 -Installer` packs the same Setup locally into `releases\velopack\`.
 - **Architecture notes for coding agents:** [AGENTS.md](../AGENTS.md) and [windows/archive/PORTING-PLAN.md](../windows/archive/PORTING-PLAN.md).
 
 Pull requests are welcome. Please keep the safety rules in [section 8](#8-privacy-and-safety) intact.

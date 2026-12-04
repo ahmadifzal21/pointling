@@ -50,6 +50,16 @@ internal static class WindowsStartupRegistration
         runKey.SetValue(RunValueName, BuildRunCommand(registeredExecutablePath), RegistryValueKind.String);
     }
 
+    /// <summary>Uninstall (Velopack's hook): deletes the Run value only when it starts this exe, never one left for another copy.</summary>
+    [ExcludeFromCodeCoverage(Justification = "Writes the real HKCU Run key; tests run the overload below against a private hive.")]
+    public static void RemoveForUninstall() => RemoveForUninstall(Registry.CurrentUser, CurrentExecutablePath);
+
+    /// <param name="userKey">HKCU, or a private hive in tests.</param>
+    internal static void RemoveForUninstall(RegistryKey userKey, string? executablePath)
+    {
+        if (IsEnabled(userKey, executablePath)) SetEnabled(userKey, isEnabled: false, executablePath);
+    }
+
     /// <summary>Quoted, so a path with spaces isn't split into a program and arguments.</summary>
     internal static string BuildRunCommand(string executablePath) => $"\"{executablePath}\"";
 
