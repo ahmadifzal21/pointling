@@ -93,6 +93,7 @@ internal sealed partial class GuideCardWindow : Window
         ShowKeys(content.Step.Keys);
         ShowProgress(content);
         BackButton.IsEnabled = content.CanGoBack;
+        BackButton.Visibility = content.CanGoBack ? Visibility.Visible : Visibility.Collapsed; // Only the very first card can't go back.
         NextButton.Content = content.Step.NextLabel;
         closeLabel = content.Step.CloseLabel;
         SkipButton.Content = closeLabel ?? "Skip chapter";
@@ -200,6 +201,7 @@ internal sealed partial class GuideCardWindow : Window
             ProgressDots.Children.Add(dot);
         }
         ProgressText.Text = content.ProgressLabel;
+        ProgressRow.Visibility = content.StepCount > 1 ? Visibility.Visible : Visibility.Collapsed; // "Step 1 of 1" says nothing.
     }
 
     /// <summary>A step done for real: a check mark ticks in beside the progress and the new step's dot pulses, then both settle.</summary>

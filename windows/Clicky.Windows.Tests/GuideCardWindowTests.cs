@@ -32,6 +32,8 @@ public sealed class GuideCardWindowTests
         Assert.Equal(["Ctrl", "Alt"], card.KeyCaps.Select(keyCap => ((TextBlock)keyCap.Child).Text));
         Assert.Equal(Visibility.Visible, card.KeysPanel.Visibility);
         Assert.False(card.BackButton.IsEnabled);
+        Assert.Equal(Visibility.Collapsed, card.BackButton.Visibility); // Only the very first card can't go back, so it shows no Back.
+        Assert.Equal(Visibility.Visible, card.ProgressRow.Visibility);
         Assert.Equal(("Next", "Skip chapter", Visibility.Visible), (card.NextButton.Content, card.SkipButton.Content, card.SkipButton.Visibility));
         Assert.Equal(Visibility.Collapsed, card.HintText.Visibility);
         Assert.Equal("Step 2 of 3. Hold to talk. Hold Ctrl + Alt, ask, then let go.", AutomationProperties.GetName(card.StepTextRegion));
@@ -39,6 +41,10 @@ public sealed class GuideCardWindowTests
         Assert.Equal("Guide.Next", AutomationProperties.GetAutomationId(card.NextButton));
         Assert.True(card.CardSize.Height > 100);
         Assert.Equal(new Thickness(24), card.ShadowMargin);
+
+        card.ShowStep(Content(HoldStep, stepNumber: 1, stepCount: 1, canGoBack: true), celebrate: false);
+        Assert.Equal(Visibility.Visible, card.BackButton.Visibility);
+        Assert.Equal(Visibility.Collapsed, card.ProgressRow.Visibility); // "Step 1 of 1" says nothing.
         card.Close();
     });
 
