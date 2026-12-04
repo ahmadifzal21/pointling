@@ -77,10 +77,13 @@ jobs:
             if ($hash -ne $file.Sha256) { Remove-Item $path; throw "$($file.Name) has SHA-256 $hash, expected $($file.Sha256)." }
           }
 
-      - name: Test (coverage gate, 100% line and branch)
+      # The 100% coverage gate runs on the owner's PC before every merge (AGENTS.md). A runner has no real desktop:
+      # Windows Graphics Capture and big-monitor window placement can't run there, so those tests (Category=RealDesktop)
+      # are skipped and coverage isn't enforced here. Every other test must pass before anything ships.
+      - name: Test (every test that can run without a real desktop)
         run: |
-          dotnet test windows/Clicky.Windows.Tests -p:CollectCoverage=true --blame-hang --blame-hang-timeout 3m -- xUnit.ParallelizeTestCollections=false
-          if ($LASTEXITCODE -ne 0) { throw 'Tests or the coverage gate failed.' }
+          dotnet test windows/Clicky.Windows.Tests --filter "Category!=RealDesktop" --blame-hang --blame-hang-timeout 3m -- xUnit.ParallelizeTestCollections=false
+          if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
 
       - name: Publish
         if: github.event_name == 'push'
