@@ -85,7 +85,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         meeting.Panel.Show();
         meeting.Timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
             (_, _) => meeting.Panel?.SetElapsed(DateTime.Now - meeting.StartedAt), dispatcher);
-        _ = Task.Run(() => StartPartsAsync(meeting));
+        meeting.Starting = Task.Run(() => StartPartsAsync(meeting));
     }
 
     private async Task StartPartsAsync(MeetingRun meeting)
@@ -269,9 +269,11 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     /// <summary>Stops hearing the meeting: the capture closes, the last pieces are cut and the services send their last words.</summary>
     private async Task StopListeningAsync(MeetingRun meeting)
     {
-        meeting.IsStopping = true;
+        meeting.IsStopping = true; // Start-up gives up at its next check.
         meeting.Duration = DateTime.Now - meeting.StartedAt;
         meeting.Timer?.Stop();
+        // Start-up may still be loading the models or opening the capture: it ends first, so everything it made is let go here.
+        await meeting.Starting.ConfigureAwait(false);
         configurationStore.ConfigurationChanged -= meeting.FollowDeviceSettings;
         meeting.Capture?.Dispose();
         foreach (MeetingChannelSegmenter segmenter in meeting.Segmenters.Values) segmenter.Flush();
@@ -578,6 +580,8 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         public volatile bool IsStopping;
         /// <summary>Stop &amp; save: stops once, and saves again after a failed save.</summary>
         public MeetingStop Stop { get; set; } = null!;
+        /// <summary>Loading the models and opening the capture; never fails (a failure is shown on the panel).</summary>
+        public Task Starting { get; set; } = Task.CompletedTask;
         /// <summary>From the start to the first Stop press.</summary>
         public TimeSpan Duration { get; set; }
         /// <summary>The notes are saved (or Clicky quit) and the models, processes and fingerprints let go.</summary>
