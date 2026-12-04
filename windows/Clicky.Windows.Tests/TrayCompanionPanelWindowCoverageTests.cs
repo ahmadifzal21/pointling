@@ -326,6 +326,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
     });
 
     [Fact]
+    [Trait("Category", "RealDesktop")] // Needs a monitor taller than the panel: a CI runner's 1024x768 screen has 720 px for a 728 px panel.
     public void RealMonitor_PlacesThePanelInsideTheWorkArea_AndAgainWhenItGrows() => RunWithPanel(rig =>
     {
         rig.Panel.FindMonitor = rig.RealFindMonitor;
