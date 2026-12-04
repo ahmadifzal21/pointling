@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using Clicky.Windows.Configuration;
@@ -34,15 +35,18 @@ internal delegate Task<(string Output, int ExitCode)> CliCommandRunner(
 /// PATH the way the chat backends find it. Output it doesn't recognise is <see cref="CliSignIn.Unknown"/>, never a guess.
 /// </summary>
 internal sealed class CliSignInProbe(Func<ClickyConfiguration> getConfiguration, CliCommandRunner? runCommand = null,
-    Func<string, string?>? getEnvironmentVariable = null)
+    Func<string, string?>? getEnvironmentVariable = null, Func<string>? getSystemDirectory = null)
 {
     public static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan PollLimit = TimeSpan.FromMinutes(15);
 
     private static readonly Regex VersionNumber = new(@"\d+\.\d+(\.\d+)?", RegexOptions.CultureInvariant);
+    /// <summary>PowerShell ends a single-quoted string at any of these (curly quotes too); doubling one keeps it literal.</summary>
+    private static readonly Regex SingleQuoteMarks = new("['‘’‚‛]", RegexOptions.CultureInvariant);
     private readonly CliCommandRunner runCommand = runCommand ?? RunProcessAsync;
     private readonly Func<string, string?> getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
+    private readonly Func<string> getSystemDirectory = getSystemDirectory ?? (() => Environment.SystemDirectory);
 
     /// <summary>Waits between polls; tests replace it (with <see cref="TimeProvider"/>) so 15 minutes pass at once.</summary>
     internal Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
@@ -93,20 +97,24 @@ internal sealed class CliSignInProbe(Func<ClickyConfiguration> getConfiguration,
 
     /// <summary>
     /// The CLI's own sign-in in a console window of its own (a GUI app's console child gets a new one): <c>claude auth login</c>
-    /// or <c>codex login</c>. The window closes when the command ends.
+    /// or <c>codex login</c>, run by PowerShell with <c>-NoExit</c> so the window stays open and a failed login's error can be
+    /// read. The CLI path goes in a single-quoted PowerShell string (quotes doubled), so spaces and <c>$</c> are taken literally.
     /// </summary>
     internal ProcessStartInfo BuildSignInStartInfo(CliTool tool)
     {
-        var startInfo = new ProcessStartInfo(CliChatProcess.ResolveExecutablePath(GetExecutablePath(tool), getEnvironmentVariable("PATH")))
+        string cliPath = CliChatProcess.ResolveExecutablePath(GetExecutablePath(tool), getEnvironmentVariable("PATH"));
+        string loginCommand = tool == CliTool.ClaudeCode ? "auth login" : "login";
+        var startInfo = new ProcessStartInfo(Path.Combine(getSystemDirectory(), "WindowsPowerShell", "v1.0", "powershell.exe"))
         {
             UseShellExecute = false,
             CreateNoWindow = false,
         };
-        foreach (string argument in tool == CliTool.ClaudeCode ? ["auth", "login"] : (string[])["login"]) startInfo.ArgumentList.Add(argument);
+        foreach (string argument in (string[])["-NoExit", "-NoLogo", "-Command", $"& '{SingleQuoteMarks.Replace(cliPath, "$0$0")}' {loginCommand}"])
+            startInfo.ArgumentList.Add(argument);
         return startInfo;
     }
 
-    /// <summary>Opens the sign-in terminal; false when the CLI couldn't be started (not installed).</summary>
+    /// <summary>Opens the sign-in terminal; false when PowerShell couldn't be started. A missing CLI shows its error in the window.</summary>
     [ExcludeFromCodeCoverage(Justification = "Opens a real console window; its start info is built and tested in BuildSignInStartInfo.")]
     public bool LaunchSignIn(CliTool tool)
     {

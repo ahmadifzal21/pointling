@@ -168,6 +168,9 @@ public sealed class GuideProgressAndEventsTests : IDisposable
         Assert.Equal(new GuideSignal.TurnFailed("no"), Map(2, CompanionTurnEventKind.Failed, "no"));
         Assert.Equal(new GuideSignal.TurnEnded(Answered: false), Map(2, CompanionTurnEventKind.TurnEnded));
         Assert.Null(Map(2, CompanionTurnEventKind.CaptureDone));
+        // A typed question's turn starts at "question"; a voice turn's at "release".
+        Assert.Equal(new GuideSignal.TypedTurnStarted(), Map(3, CompanionTurnEventKind.TurnStarted, "question"));
+        Assert.Null(Map(4, CompanionTurnEventKind.TurnStarted, "release"));
     }
 
     [Fact]

@@ -67,6 +67,17 @@ internal sealed class GuidePresenter
         runner.Handle(signal);
     }
 
+    /// <summary>
+    /// Finds the target again now (an action just opened the window it is in) and rings it; the buddy flies there only if the
+    /// step's target wasn't found before.
+    /// </summary>
+    public void MarkTargetAgain()
+    {
+        if (!runner.IsOpen) return;
+        MarkTarget(flyThere: spot is null && areAnimationsOn());
+        PlaceCard();
+    }
+
     private void ShowCurrentStep()
     {
         GuideStep step = runner.CurrentStep!;

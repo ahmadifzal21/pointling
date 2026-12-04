@@ -242,23 +242,26 @@ public sealed class CliSignInProbeTests
     [Fact]
     public void SignIn_RunsEachCliOwnLoginInAVisibleWindow()
     {
-        CliSignInProbe probe = new(() => new ClickyConfiguration { CodexCli = { ExecutablePath = @"C:\tools\codex.cmd" } }, getEnvironmentVariable: _ => "");
+        CliSignInProbe probe = new(() => new ClickyConfiguration { CodexCli = { ExecutablePath = "C:\\Program Files\\it's $here\u2019\\codex.cmd" } },
+            getEnvironmentVariable: _ => "", getSystemDirectory: () => @"C:\Windows\System32");
 
+        // PowerShell with -NoExit keeps the window open after the login ends, so a failed login's error stays readable.
         var claudeStartInfo = probe.BuildSignInStartInfo(CliTool.ClaudeCode);
-        Assert.Equal("claude", claudeStartInfo.FileName); // Not on the (empty) PATH: left as the bare name.
-        Assert.Equal(["auth", "login"], claudeStartInfo.ArgumentList);
+        Assert.Equal(@"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", claudeStartInfo.FileName);
+        // Not on the (empty) PATH: left as the bare name, for PowerShell to find.
+        Assert.Equal(["-NoExit", "-NoLogo", "-Command", "& 'claude' auth login"], claudeStartInfo.ArgumentList);
         Assert.False(claudeStartInfo.CreateNoWindow);
         Assert.False(claudeStartInfo.UseShellExecute);
 
+        // A path with spaces, quotes (PowerShell also ends a string at a curly one) and a $ stays one literal path: each quote doubled.
         var codexStartInfo = probe.BuildSignInStartInfo(CliTool.Codex);
-        Assert.Equal(@"C:\tools\codex.cmd", codexStartInfo.FileName);
-        Assert.Equal(["login"], codexStartInfo.ArgumentList);
+        Assert.Equal(["-NoExit", "-NoLogo", "-Command", "& 'C:\\Program Files\\it''s $here\u2019\u2019\\codex.cmd' login"], codexStartInfo.ArgumentList);
     }
 
     [Fact]
     public void TheDefaultsReadTheRealEnvironment()
     {
         CliSignInProbe probe = new(() => new ClickyConfiguration());
-        Assert.NotNull(probe.BuildSignInStartInfo(CliTool.ClaudeCode).FileName);
+        Assert.StartsWith(Environment.SystemDirectory, probe.BuildSignInStartInfo(CliTool.ClaudeCode).FileName);
     }
 }
