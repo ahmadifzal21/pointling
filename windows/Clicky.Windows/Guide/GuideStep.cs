@@ -1,3 +1,6 @@
+using Clicky.Windows.AI;
+using Clicky.Windows.Configuration;
+
 namespace Clicky.Windows.Guide;
 
 /// <summary>The guide's chapters, in the order "Show me around" walks them.</summary>
@@ -51,6 +54,21 @@ internal sealed record GuideTarget(GuideTargetKind Kind, string? AutomationId = 
 /// <summary>A button on the card beside Next that runs something in the app (open Notepad, open Settings); the app registers what each id does.</summary>
 internal sealed record GuideAction(string Label, string Id);
 
+/// <summary>One of a step's choices: a full-width button on the card (AutomationId <c>Guide.Choice.&lt;Id&gt;</c>).</summary>
+internal sealed record GuideChoice(string Id, string Label);
+
+/// <summary>What a choice shows right now: a second line under its label (null: none) and whether it can be picked.</summary>
+internal sealed record GuideChoiceState(string? Detail = null, bool IsEnabled = true);
+
+/// <summary>
+/// What the guide knows right now, for steps that show (or label their choices) by it: the live configuration, the latest CLI
+/// report (null until probed), and the choices clicked since the guide started (step id to choice id).
+/// </summary>
+internal sealed record GuideContext(ClickyConfiguration Configuration, CliSignInReport? Cli)
+{
+    public IReadOnlyDictionary<string, string> Choices { get; init; } = new Dictionary<string, string>();
+}
+
 /// <summary>The card actions' ids; <see cref="ClickyGuide.RegisterAction"/> gives each one its handler.</summary>
 internal static class GuideActionIds
 {
@@ -60,6 +78,7 @@ internal static class GuideActionIds
     public const string SignInClaude = "signInClaude";
     public const string SignInCodex = "signInCodex";
     public const string OpenCodexDocs = "openCodexDocs";
+    public const string OpenApiSettings = "openApiSettings";
 }
 
 /// <summary>
@@ -90,6 +109,21 @@ internal sealed record GuideStep(string Id, string Title, string Body)
 
     /// <summary>A button beside Next that runs an app action (it doesn't finish the step); null shows none.</summary>
     public GuideAction? Action { get; init; }
+
+    /// <summary>
+    /// Buttons stacked under the body. A click saves <see cref="Choose"/>'s change to the configuration, then publishes
+    /// <see cref="GuideSignal.ChoiceMade"/> (which <see cref="IsDone"/> may wait for).
+    /// </summary>
+    public IReadOnlyList<GuideChoice> Choices { get; init; } = [];
+
+    /// <summary>Each choice's second line and whether it can be picked, read again whenever a signal arrives.</summary>
+    public Func<string, GuideContext, GuideChoiceState> ChoiceState { get; init; } = (_, _) => new GuideChoiceState();
+
+    /// <summary>What picking a choice (by id) writes to the configuration; the app saves it through the store.</summary>
+    public Action<string, ClickyConfiguration> Choose { get; init; } = (_, _) => { };
+
+    /// <summary>Skip the step unless this holds; read each time the runner looks, so an earlier choice re-plans the steps after it.</summary>
+    public Func<GuideContext, bool> ShowWhen { get; init; } = _ => true;
 
     public string NextLabel { get; init; } = "Next";
 

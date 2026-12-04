@@ -179,8 +179,10 @@ public sealed class SettingsWindowTests
             Button test = rig.Control<Button>(Id + ".Test");
             TextBlock message = rig.Control<TextBlock>(Id + ".Message");
 
-            rig.Click(test);
-            Assert.Equal("There is no key to test.", message.Text);
+            rig.Click(rig.Control<Button>("Setting.dictation.api.apiKey.Test"));
+            Assert.Equal("There is no key to test.", rig.Control<TextBlock>("Setting.dictation.api.apiKey.Message").Text);
+            rig.Click(test); // The answering API's key is optional: a local server is tested without one.
+            Assert.Equal("Key works", message.Text);
 
             rig.Control<PasswordBox>(Id).Password = "typed-key";
             rig.Click(test);
@@ -202,7 +204,7 @@ public sealed class SettingsWindowTests
             rig.Click(test);
             Assert.Contains("encrypted by another Windows account", message.Text);
 
-            Assert.Equal([("apiEndpoint.apiKey", "typed-key"), ("apiEndpoint.apiKey", "saved-key"), ("apiEndpoint.apiKey", "throw")], checks);
+            Assert.Equal([("apiEndpoint.apiKey", ""), ("apiEndpoint.apiKey", "typed-key"), ("apiEndpoint.apiKey", "saved-key"), ("apiEndpoint.apiKey", "throw")], checks);
         }, apiKeyTester: Tester);
     }
 

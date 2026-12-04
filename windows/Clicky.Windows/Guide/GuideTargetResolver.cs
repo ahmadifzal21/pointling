@@ -45,6 +45,19 @@ internal sealed class GuideTargetResolver
         _ => null
     };
 
+    /// <summary>Scrolls one of Clicky's own elements into view (a Settings row below the fold) and lays it out, so its ring lands on it.</summary>
+    public void BringIntoView(GuideTarget target)
+    {
+        if (target.Kind != GuideTargetKind.OwnElement) return;
+        foreach (Window window in openWindows())
+        {
+            if (!window.IsVisible || FindElement(window, target) is not { } element) continue;
+            element.BringIntoView();
+            element.UpdateLayout();
+            return;
+        }
+    }
+
     /// <summary>The main monitor, else the first: where a card with no target goes.</summary>
     public DisplayMonitor? PrimaryMonitor => monitors().FirstOrDefault(monitor => monitor.IsPrimary) ?? monitors().FirstOrDefault();
 

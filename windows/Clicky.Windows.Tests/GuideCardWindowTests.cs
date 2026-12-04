@@ -113,6 +113,46 @@ public sealed class GuideCardWindowTests
     });
 
     [Fact]
+    public void AStepsChoices_AreFullWidthRows_WithTheirStateAndAGreyedOne_AndFitBesideTheButtons() => StaTestThread.Run(() =>
+    {
+        GuideCardWindow card = new(Animated);
+        List<string> chosen = [];
+        card.ChoiceRequested += chosen.Add;
+        GuideStep pick = new("5.8", "Pick a backup (optional)", "If your main AI fails, Clicky asks this one instead.")
+        {
+            Choices = [new("claude", "Claude Code"), new("codex", "Codex"), new("api", "API key"), new("none", "No backup")],
+            Action = new GuideAction("Open Settings", GuideActionIds.OpenApiSettings)
+        };
+        card.ShowStep(Content(pick, hint: "A hint.") with { ChoiceStates = [new("Main", IsEnabled: false), new("Not installed"), new()] }, celebrate: false);
+
+        Assert.Equal(["Guide.Choice.claude", "Guide.Choice.codex", "Guide.Choice.api", "Guide.Choice.none"], card.ChoiceButtons.Select(AutomationProperties.GetAutomationId));
+        Assert.Equal(["Claude Code, Main", "Codex, Not installed", "API key", "No backup"], card.ChoiceButtons.Select(AutomationProperties.GetName));
+        Assert.Equal([false, true, true, true], card.ChoiceButtons.Select(button => button.IsEnabled)); // A missing state is a plain choice.
+        Assert.Equal(Visibility.Visible, card.ChoicesPanel.Visibility);
+        card.MoveTo(-30000, -30000, null);
+        card.UpdateLayout();
+        foreach (Button button in card.ChoiceButtons.Concat([card.BackButton, card.SkipButton, card.ActionButton, card.NextButton]))
+            Assert.True(button.RenderSize.Width + button.Margin.Left + button.Margin.Right >= button.DesiredSize.Width - 0.5, $"{AutomationProperties.GetName(button)} is squeezed.");
+        Assert.All(card.ChoiceButtons, button => Assert.True(button.ActualWidth >= 290, "A choice spans the card."));
+        Assert.True(card.ChoiceButtons[^1].TranslatePoint(new Point(), card.NextButton).Y < 0, "The choices sit above the buttons.");
+
+        card.ChoiceButtons[1].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.Equal(["codex"], chosen);
+        card.SetChoiceStates([new("Main", IsEnabled: false), new("Ready"), new("Set up"), new()]);
+        Assert.Equal("Codex, Ready", AutomationProperties.GetName(card.ChoiceButtons[1]));
+
+        card.ShowStep(Content(HoldStep), celebrate: false);
+        Assert.Equal(Visibility.Collapsed, card.ChoicesPanel.Visibility);
+        Assert.Empty(card.ChoiceButtons);
+        card.Close();
+
+        GuideCardWindow unwired = new(Animated);
+        unwired.ShowStep(Content(pick), celebrate: false);
+        unwired.ChoiceButtons[0].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); // Nobody listening: nothing happens.
+        unwired.Close();
+    });
+
+    [Fact]
     public void AHint_ShowsAndGoes_AndTheKeyCapsLightWhileTheShortcutIsHeld() => StaTestThread.Run(() =>
     {
         GuideCardWindow card = new(Animated);

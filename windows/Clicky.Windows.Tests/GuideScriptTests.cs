@@ -22,7 +22,9 @@ public sealed class GuideScriptTests
                 Assert.True(WordCount(step.Body) <= 26, $"{step.Id}'s body has more than 26 words: {step.Body}");
             }
             Assert.Equal(steps.Count, steps.Select(step => step.Id).Distinct().Count());
-            Assert.True(steps.Count <= 7, $"{chapter} has more than seven steps.");
+            // Choose your AI lists the setup steps for both the main AI and the backup; at most six of them show at once.
+            GuideContext worstCase = new(DefaultConfiguration, null) { Choices = new Dictionary<string, string> { [SignInChapter.BackupStepId] = SignInChapter.CodexChoice } };
+            Assert.True(steps.Count(step => step.ShowWhen(worstCase)) <= 7, $"{chapter} shows more than seven steps.");
             Assert.NotEmpty(GuideChapters.Name(chapter));
         }
     }

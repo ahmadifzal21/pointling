@@ -34,6 +34,7 @@
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                 <Setter Property="FontSize" Value="13" />
                 <Setter Property="Padding" Value="14,7" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="Foreground" Value="{StaticResource DS.TextPrimary}" />
                 <Setter Property="Background" Value="{StaticResource DS.Surface4}" />
                 <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
@@ -49,7 +50,7 @@
                                 <Border Background="{TemplateBinding Background}" CornerRadius="{StaticResource DS.CornerRadius.Medium}" />
                                 <Border x:Name="HoverWash" Background="{StaticResource DS.HoverOverlay}" CornerRadius="{StaticResource DS.CornerRadius.Medium}" Opacity="0" />
                                 <Border x:Name="FocusRing" BorderBrush="{StaticResource DS.AccentText}" BorderThickness="2" CornerRadius="{StaticResource DS.CornerRadius.Medium}" Opacity="0" />
-                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" />
                             </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
@@ -93,6 +94,13 @@
                 <Setter Property="Background" Value="{StaticResource DS.Accent}" />
                 <Setter Property="Foreground" Value="White" />
                 <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+            <!-- A step's choice: a full-width row, its label over a quieter line for its state. -->
+            <Style x:Key="Guide.ChoiceButton" TargetType="Button" BasedOn="{StaticResource Guide.Button}">
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="Padding" Value="12,8" />
+                <Setter Property="Margin" Value="0,0,0,6" />
             </Style>
             <Style x:Key="Guide.LinkButton" TargetType="Button" BasedOn="{StaticResource Guide.Button}">
                 <Setter Property="Background" Value="Transparent" />
@@ -140,6 +148,7 @@
                                TextWrapping="Wrap" Foreground="{StaticResource DS.TextSecondary}" AutomationProperties.AutomationId="Guide.Body" />
                 </StackPanel>
                 <WrapPanel x:Name="KeysPanel" Margin="0,14,0,0" AutomationProperties.AutomationId="Guide.Keys" />
+                <StackPanel x:Name="ChoicesPanel" Margin="0,14,0,-6" AutomationProperties.AutomationId="Guide.Choices" />
                 <TextBlock x:Name="HintText" Margin="0,12,0,0" FontSize="12" LineHeight="17" LineStackingStrategy="BlockLineHeight"
                            TextWrapping="Wrap" Foreground="{StaticResource DS.AccentText}" Visibility="Collapsed"
                            AutomationProperties.AutomationId="Guide.Hint" AutomationProperties.LiveSetting="Polite" />

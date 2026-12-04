@@ -12,20 +12,24 @@ namespace Clicky.Windows.Guide;
 internal sealed class ClickyGuide
 {
     private readonly string progressFilePath;
+    private readonly ClickyConfigurationStore configurationStore;
     private readonly Dictionary<string, Action> actions = [];
 
     public ClickyGuide(ClickyConfigurationStore configurationStore, GuideTargetResolver resolver, GuideOverlay overlay,
         Func<GuideCardWindow> createCard, Func<bool> areAnimationsOn, Dispatcher dispatcher, Func<DateTimeOffset> clock, GuideEventLog? eventLog)
     {
+        this.configurationStore = configurationStore;
         progressFilePath = GuideProgress.PathNextTo(configurationStore.ConfigurationFilePath);
         Progress = GuideProgress.Load(progressFilePath);
         Runner = new GuideRunner(chapter => GuideChapters.Steps(chapter, configurationStore.CurrentConfiguration),
-            target => resolver.Resolve(target) is not null, () => WelcomeChapter.AllSet(configurationStore.CurrentConfiguration), clock);
+            target => resolver.Resolve(target) is not null, () => WelcomeChapter.AllSet(configurationStore.CurrentConfiguration), clock,
+            () => new GuideContext(configurationStore.CurrentConfiguration, Signals.LatestCliReport));
         Progress.Track(Runner, progressFilePath);
         eventLog?.Attach(Runner);
         Presenter = new GuidePresenter(Runner, resolver, overlay, createCard, areAnimationsOn, dispatcher);
         Signals.Published += Presenter.HandleSignal;
         Presenter.ActionRequested += RunAction;
+        Presenter.ChoiceRequested += MakeChoice;
         Signals.WatchConfiguration(configurationStore);
     }
 
@@ -50,6 +54,14 @@ internal sealed class ClickyGuide
     internal void RunAction(string id)
     {
         if (actions.TryGetValue(id, out Action? run)) run();
+    }
+
+    /// <summary>A choice on the showing step: its change is saved first (ConfigChanged follows, the tray and panel update), then the step hears of it.</summary>
+    internal void MakeChoice(string choiceId)
+    {
+        if (Runner.CurrentStep is not { } step) return; // A click on the card as it fades out after closing.
+        configurationStore.UpdateAndSave(configuration => step.Choose(choiceId, configuration));
+        Signals.Publish(new GuideSignal.ChoiceMade(step.Id, choiceId));
     }
 
     public void PublishTrayClick(System.Drawing.Point clickPoint) => Signals.Publish(new GuideSignal.TrayClicked(clickPoint.X, clickPoint.Y));

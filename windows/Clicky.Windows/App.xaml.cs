@@ -234,9 +234,9 @@ public partial class App : Application
 
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
         Action<string?> openSettings = [ExcludeFromCodeCoverage] (pageName) => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester, pageName);
-        // The guide's Talk, Keys and Sign in chapters: their card buttons, and the probing and timing their steps wait on.
+        // The guide's Talk, Keys and Choose your AI chapters: their card buttons, and the probing and timing their steps wait on.
         AI.CliSignInProbe cliSignInProbe = new([ExcludeFromCodeCoverage] () => configurationStore.CurrentConfiguration);
-        _ = new Guide.GuideStepWatcher(guide.Runner, guide.Signals, cliSignInProbe, [ExcludeFromCodeCoverage] () => configurationStore.CurrentConfiguration);
+        _ = new Guide.GuideStepWatcher(guide.Runner, guide.Signals, cliSignInProbe);
         Guide.GuideSetupActions.Register(guide.RegisterAction, guide.Signals, Dispatcher, openSettings,
             guide.Presenter.MarkTargetAgain, [ExcludeFromCodeCoverage] (text) => Clipboard.SetText(text), cliSignInProbe.LaunchSignIn);
         Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,

@@ -20,7 +20,7 @@ public sealed class GuideProgressAndEventsTests : IDisposable
         GuideChapterId.Welcome => [new GuideStep("w1", "Welcome", "body") { IsDone = signal => signal is GuideSignal.ReplyReady }],
         GuideChapterId.Talk => [new GuideStep("t1", "Talk", "body") { IsDone = signal => signal is GuideSignal.ReplyReady }],
         _ => []
-    }, _ => true, () => null, () => new DateTimeOffset(2026, 12, 4, 9, 0, 0, TimeSpan.Zero));
+    }, _ => true, () => null, () => new DateTimeOffset(2026, 12, 4, 9, 0, 0, TimeSpan.Zero), () => new GuideContext(new ClickyConfiguration(), null));
 
     [Fact]
     public void Progress_LivesBesideTheConfig_AndAMissingUnreadableOrEmptyFileIsAFreshStart()

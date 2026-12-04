@@ -68,7 +68,8 @@ internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettin
             bool useMaxCompletionTokens = wantsMaxCompletionTokens.ContainsKey(requestUri.AbsoluteUri);
             while (true)
             {
-                using HttpRequestMessage httpRequest = BuildRequest(companionChatRequest, requestSettings, requestUri, isAnthropicFormat, useMaxCompletionTokens);
+                using HttpRequestMessage httpRequest = BuildRequest(companionChatRequest, requestSettings, requestUri, isAnthropicFormat, useMaxCompletionTokens,
+                    requestSettings.GetMaxTokens());
                 using HttpResponseMessage httpResponse = await httpClient
                     .SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, timeoutSource.Token).ConfigureAwait(false);
                 if (!httpResponse.IsSuccessStatusCode)
@@ -109,12 +110,13 @@ internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettin
             : await OpenAiChatProtocol.ReadResponseTextAsync(eventStreamReader, cancellationToken, onTextDelta).ConfigureAwait(false);
     }
 
-    private static HttpRequestMessage BuildRequest(CompanionChatRequest companionChatRequest, ApiEndpointSettings requestSettings, Uri requestUri,
-        bool isAnthropicFormat, bool useMaxCompletionTokens)
+    /// <summary>The streamed request for a turn; Settings' key Test sends one too, with a one-token cap.</summary>
+    internal static HttpRequestMessage BuildRequest(CompanionChatRequest companionChatRequest, ApiEndpointSettings requestSettings, Uri requestUri,
+        bool isAnthropicFormat, bool useMaxCompletionTokens, int maxTokens)
     {
         string body = isAnthropicFormat
-            ? AnthropicMessagesProtocol.BuildRequestJson(companionChatRequest, requestSettings.Model, requestSettings.GetMaxTokens())
-            : OpenAiChatProtocol.BuildRequestJson(companionChatRequest, requestSettings.Model, useMaxCompletionTokens, requestSettings.GetMaxTokens());
+            ? AnthropicMessagesProtocol.BuildRequestJson(companionChatRequest, requestSettings.Model, maxTokens)
+            : OpenAiChatProtocol.BuildRequestJson(companionChatRequest, requestSettings.Model, useMaxCompletionTokens, maxTokens);
         HttpRequestMessage httpRequest = new(HttpMethod.Post, requestUri) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         string apiKey = UserSecret.RevealKey(requestSettings.ApiKey, "apiEndpoint.apiKey");
         if (isAnthropicFormat)

@@ -26,7 +26,7 @@ internal static class GuideChapters
         GuideChapterId.Dictate => "Dictate anywhere",
         GuideChapterId.Meetings => "Meeting notes",
         GuideChapterId.Keys => "Service keys",
-        _ => "Sign in"
+        _ => "Choose your AI"
     };
 
     /// <summary>The talk shortcut Clicky really listens for, one key cap per key (e.g. "Ctrl", "Alt").</summary>

@@ -9,8 +9,8 @@ using Clicky.Windows.Tray;
 namespace Clicky.Windows.Guide;
 
 /// <summary>
-/// What the Talk, Keys and Sign in chapters' card buttons do: open Settings at a page (then, once it is laid out, publish
-/// <see cref="GuideSignal.SettingsOpened"/> and ring the step's row), copy the Claude Code install command, start a CLI's
+/// What the Talk, Keys and Choose your AI chapters' card buttons do: open Settings at a page (then, once it is laid out, publish
+/// <see cref="GuideSignal.SettingsOpened"/> and scroll to and ring the step's row), copy the Claude Code install command, start a CLI's
 /// sign-in console, open the Codex docs.
 /// </summary>
 internal static class GuideSetupActions
@@ -23,6 +23,7 @@ internal static class GuideSetupActions
         register(TalkChapter.ChangeShortcutActionId, () => OpenSettings(SettingsCatalog.GeneralPage));
         register(GuideActionIds.OpenKeySettings, () => OpenSettings(SettingsCatalog.ApiKeysPage));
         register(KeysChapter.OpenMeetingSettingsActionId, () => OpenSettings(SettingsCatalog.MeetingsPage));
+        register(GuideActionIds.OpenApiSettings, () => OpenSettings(SettingsCatalog.AnsweringPage));
         register(GuideActionIds.CopyInstallCommand, () =>
             signals.Publish(new GuideSignal.ButtonClicked(TryCopy(copyText) ? SignInChapter.CopiedButtonName : SignInChapter.CopyFailedButtonName)));
         register(GuideActionIds.SignInClaude, () => launchSignIn(CliTool.ClaudeCode));

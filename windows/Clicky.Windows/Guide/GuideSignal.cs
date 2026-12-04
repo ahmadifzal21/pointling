@@ -40,4 +40,7 @@ internal abstract partial record GuideSignal
 
     /// <summary>A button the guide watches was clicked, by its accessible name.</summary>
     public sealed record ButtonClicked(string Name) : GuideSignal;
+
+    /// <summary>A step's choice button was clicked (its change already saved).</summary>
+    public sealed record ChoiceMade(string StepId, string ChoiceId) : GuideSignal;
 }
