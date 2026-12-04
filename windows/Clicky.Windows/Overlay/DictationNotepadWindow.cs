@@ -142,6 +142,7 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
     {
         if (isClosing) return;
         isClosing = true;
+        IsHitTestVisible = false; // A fading notepad takes no clicks, and the guide stops pointing into it.
         ReleaseEscape();
         DoubleAnimation fade = new(card.Opacity, 0, TimeSpan.FromMilliseconds(220));
         fade.Completed += (_, _) => Close();

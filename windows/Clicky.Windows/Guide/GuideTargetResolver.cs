@@ -82,7 +82,7 @@ internal sealed class GuideTargetResolver
     {
         foreach (Window window in openWindows())
         {
-            if (!window.IsVisible || FindElement(window, target) is not { } element) continue;
+            if (!window.IsVisible || !window.IsHitTestVisible || FindElement(window, target) is not { } element) continue; // Not hit-testable: closing.
             Point topLeft = element.PointToScreen(new Point(0, 0));
             Point bottomRight = element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight));
             PixelRect bounds = new((int)topLeft.X, (int)topLeft.Y, (int)Math.Ceiling(bottomRight.X), (int)Math.Ceiling(bottomRight.Y));

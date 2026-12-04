@@ -38,6 +38,8 @@ public sealed class DictationNotepadWindowTests
             notepad.Show();
             GuideTargetResolver resolver = new(() => [notepad], () => [new DisplayMonitor("ALL", new PixelRect(-40000, -40000, 40000, 40000), new PixelRect(-40000, -40000, 40000, 40000), 96, 96, true)]);
             Assert.NotNull(resolver.Resolve(DictateChapter.Steps(new ClickyConfiguration())[2].Target));
+            notepad.FadeOutAndClose();
+            Assert.Null(resolver.Resolve(DictateChapter.Steps(new ClickyConfiguration())[2].Target)); // Fading out: the step hides at once.
             notepad.Close();
             Assert.Null(resolver.Resolve(DictateChapter.Steps(new ClickyConfiguration())[2].Target)); // Closed: the step hides.
         }

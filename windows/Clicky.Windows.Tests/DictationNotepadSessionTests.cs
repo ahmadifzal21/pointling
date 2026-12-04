@@ -44,6 +44,7 @@ public sealed class DictationNotepadSessionTests
         public DictationNotepadSession Session { get; }
         public TextInsertionResult InsertResult { get; set; } = TextInsertionResult.Inserted;
         public List<TextInsertionResult> Finished { get; } = [];
+        public List<bool> ViewOpenAtFinish { get; } = [];
 
         public Harness(string finalTranscript, Func<string, string> correct)
         {
@@ -60,6 +61,7 @@ public sealed class DictationNotepadSessionTests
                 () => Corrector, _ => View, () => new IntPtr(42),
                 (window, text) => { Inserted.Add((window, text)); return Task.FromResult(InsertResult); }, () => "Press the shortcut to type it in.");
             Session.Finished += Finished.Add;
+            Session.Finished += _ => ViewOpenAtFinish.Add(View.IsOpen);
         }
 
         public void Start() => StaTestThread.WaitFor(Session.StartAsync());
@@ -101,6 +103,7 @@ public sealed class DictationNotepadSessionTests
         // The transcript has no sentence end after "meet", so the "." the model added at the pause goes (and "On" with it).
         Assert.Equal((new IntPtr(42), "Hi sarah we meet on Tuesday."), Assert.Single(harness.Inserted));
         Assert.Equal(TextInsertionResult.Inserted, Assert.Single(harness.Finished));
+        Assert.False(Assert.Single(harness.ViewOpenAtFinish)); // Already closing, so the guide's next step can't point into it.
         Assert.False(harness.View.IsOpen);
         Assert.False(harness.Session.IsListening);
     });

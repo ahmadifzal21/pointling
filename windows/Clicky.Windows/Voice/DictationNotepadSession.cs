@@ -176,13 +176,10 @@ internal sealed class DictationNotepadSession
         TextInsertionResult result = await insertText(getForegroundWindow(), note);
         Console.WriteLine($"Dictation notepad: {note.Length} characters, {result}; transcript {transcriptMs} ms and typed in {sinceStop.ElapsedMilliseconds} ms after the stop."
             + (ClickyLogFile.LogText ? $" Note: \"{note}\"" : ""));
+        bool isCurrent = thisGeneration == generation;
+        if (isCurrent && result == TextInsertionResult.Inserted) CloseView(); // Closing first: the guide's next step mustn't point into a fading notepad.
         Finished?.Invoke(result);
-        if (thisGeneration != generation) return;
-        if (result == TextInsertionResult.Inserted)
-        {
-            CloseView();
-            return;
-        }
+        if (!isCurrent || result == TextInsertionResult.Inserted) return;
         // The note stays visible with the reason; the X closes it, and so does the next dictation.
         notepad.SetStatus(FailureText(result));
     }
