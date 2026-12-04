@@ -47,7 +47,7 @@ internal static class SignInChapter
                         _ => null
                     }
                 },
-            new("5.3", "Sign in", isCodex
+            new("5.3", isCodex ? "Sign in to Codex" : "Sign in to Claude Code", isCodex
                 ? "Press Sign in. A browser opens to sign in with ChatGPT; finish there, then come back."
                 : "Press Sign in. A browser opens. If it doesn't, press c in the terminal to copy the link.")
             {
