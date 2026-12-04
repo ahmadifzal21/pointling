@@ -16,7 +16,7 @@ public sealed class LiveWoofTests(ITestOutputHelper output)
     public async Task WoofJuno_IsSetUp_AndSaysALine()
     {
         if (Environment.GetEnvironmentVariable("CLICKY_LIVE_WOOF") is not { Length: > 0 } woofFolder) return;
-        WoofSetup setup = new(woofFolder, new HttpClient(), WoofSetup.FindInstalledPythons, WoofSetup.RunProcessAsync);
+        WoofSetup setup = new(woofFolder, new HttpClient());
         Stopwatch stopwatch = Stopwatch.StartNew();
         string python = await setup.EnsureReadyAsync(output.WriteLine, CancellationToken.None).WaitAsync(TimeSpan.FromMinutes(15));
         output.WriteLine($"setup {stopwatch.ElapsedMilliseconds} ms, python {python}");

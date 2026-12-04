@@ -25,7 +25,7 @@ internal sealed class WoofSpeaker : ITextToSpeechSpeaker
     private readonly IReadOnlyList<string> prerenderedLines;
     private readonly CancellationTokenSource disposal = new();
     private TextToSpeechEngineKind engine = TextToSpeechEngineKind.Kokoro;
-    private Task? starting;
+    private volatile bool isStarting;
     private IWoofVoice? woof;
     private Dictionary<string, float[]> prerendered = [];
     private CancellationTokenSource? currentSpeechCancellation;
@@ -33,7 +33,7 @@ internal sealed class WoofSpeaker : ITextToSpeechSpeaker
 
     [ExcludeFromCodeCoverage(Justification = "Wires the real setup, helper and sound output; the speaker is tested with fakes.")]
     public WoofSpeaker(ITextToSpeechSpeaker kokoro, IReadOnlyList<string> prerenderedLines)
-        : this(kokoro, StartRealWoofAsync, () => new WaveOutEvent(), KokoroAudioOutput.GetDefaultOutputDeviceId, prerenderedLines)
+        : this(kokoro, StartRealWoofAsync, [ExcludeFromCodeCoverage] () => new WaveOutEvent(), KokoroAudioOutput.GetDefaultOutputDeviceId, prerenderedLines)
     {
     }
 
@@ -66,8 +66,9 @@ internal sealed class WoofSpeaker : ITextToSpeechSpeaker
         bool isWoofPicked = voiceSettings.VoiceEngine == TextToSpeechEngineKind.WoofJuno;
         engine = isWoofPicked && voiceSettings.WoofLicenseAccepted ? TextToSpeechEngineKind.WoofJuno : TextToSpeechEngineKind.Kokoro;
         if (isWoofPicked && !voiceSettings.WoofLicenseAccepted) LicenseNeeded?.Invoke(); // Never used, even if loaded, without it.
-        if (engine != TextToSpeechEngineKind.WoofJuno || woof is not null || starting is { IsCompleted: false }) return;
-        starting = StartWoofAsync();
+        if (engine != TextToSpeechEngineKind.WoofJuno || woof is not null || isStarting) return;
+        isStarting = true;
+        _ = StartWoofAsync();
     }
 
     private async Task StartWoofAsync()
@@ -91,6 +92,10 @@ internal sealed class WoofSpeaker : ITextToSpeechSpeaker
             if (disposal.IsCancellationRequested) return; // Clicky is closing.
             Console.WriteLine($"Woof Juno setup failed: {exception}");
             StatusChanged?.Invoke($"Couldn't set up Woof Juno ({exception.Message}); Kokoro speaks for now. Saving settings tries again.");
+        }
+        finally
+        {
+            isStarting = false;
         }
     }
 
@@ -257,8 +262,7 @@ internal sealed class WoofSpeaker : ITextToSpeechSpeaker
     [ExcludeFromCodeCoverage(Justification = "Sets up and starts the real Python helper.")]
     private static async Task<IWoofVoice> StartRealWoofAsync(Action<string> report, CancellationToken cancellationToken)
     {
-        WoofSetup setup = new(Path.Combine(ModelFileDownload.ModelsFolderPath, "woof"), ModelFileDownload.SharedModelDownloadHttpClient,
-            WoofSetup.FindInstalledPythons, WoofSetup.RunProcessAsync);
+        WoofSetup setup = new(Path.Combine(ModelFileDownload.ModelsFolderPath, "woof"), ModelFileDownload.SharedModelDownloadHttpClient);
         string python = await setup.EnsureReadyAsync(report, cancellationToken);
         report("Setting up Woof Juno: loading the voice…");
         return await WoofVoice.StartAsync(python, Path.Combine(AppContext.BaseDirectory, "Voice", "woof_helper.py"), setup.FolderPath,

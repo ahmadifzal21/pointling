@@ -16,9 +16,15 @@ internal sealed record PythonInstall(Version Version, string ExecutablePath);
 /// </summary>
 internal sealed class WoofSetup(string woofFolder, HttpClient httpClient, Func<IReadOnlyList<PythonInstall>> findInstalledPythons,
     Func<string, IReadOnlyList<string>, CancellationToken, Task<(int ExitCode, string Output)>> runProcessAsync,
-    IReadOnlyList<(string Path, long Size, string Sha256)>? files = null, string filesBaseUrl = WoofSetup.WoofBaseUrl,
-    (string Url, string Sha256)? pythonInstaller = null)
+    IReadOnlyList<(string Path, long Size, string Sha256)> files, string filesBaseUrl, (string Url, string Sha256) pythonInstaller)
 {
+    /// <summary>The real setup: pinned Woof files, python.org's installer, the registry and real processes.</summary>
+    [ExcludeFromCodeCoverage(Justification = "Wires the real registry, processes and pinned downloads; the setup is tested with fakes.")]
+    public WoofSetup(string woofFolder, HttpClient httpClient)
+        : this(woofFolder, httpClient, FindInstalledPythons, RunProcessAsync, WoofFiles, WoofBaseUrl, (PythonInstallerUrl, PythonInstallerSha256))
+    {
+    }
+
     /// <summary>Hugging Face moved the repo from ConwayResearch to LoyalAI; these are the files the Dec 2026 benchmark used.</summary>
     internal const string WoofRevision = "be702960539777fc3f698e54335276a8391b00f9";
     internal const string WoofBaseUrl = "https://huggingface.co/LoyalAI/Underdog-Woof/resolve/" + WoofRevision + "/";
@@ -52,7 +58,7 @@ internal sealed class WoofSetup(string woofFolder, HttpClient httpClient, Func<I
 
     public async Task<string> EnsureReadyAsync(Action<string> report, CancellationToken cancellationToken)
     {
-        foreach ((string path, long size, string sha256) in files ?? WoofFiles)
+        foreach ((string path, long size, string sha256) in files)
         {
             string filePath = Path.Combine(woofFolder, path.Replace('/', Path.DirectorySeparatorChar));
             if (File.Exists(filePath) && new FileInfo(filePath).Length == size) continue;
@@ -85,8 +91,7 @@ internal sealed class WoofSetup(string woofFolder, HttpClient httpClient, Func<I
     private async Task<PythonInstall> InstallPythonAsync(Action<string> report, CancellationToken cancellationToken)
     {
         string installerPath = Path.Combine(woofFolder, "python-installer.exe");
-        (string installerUrl, string installerSha256) = pythonInstaller ?? (PythonInstallerUrl, PythonInstallerSha256);
-        await DownloadCheckedAsync(installerUrl, installerPath, installerSha256, "the Python installer", report, cancellationToken);
+        await DownloadCheckedAsync(pythonInstaller.Url, installerPath, pythonInstaller.Sha256, "the Python installer", report, cancellationToken);
         report("Setting up Woof Juno: this PC has no Python, installing Python 3.14 for you…");
         try
         {

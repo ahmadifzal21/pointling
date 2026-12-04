@@ -282,7 +282,7 @@ public sealed class WoofSpeakerTests
         public TaskCompletionSource<IWoofVoice>? StartGate;
         public Exception? StartFailure;
 
-        public Rig()
+        public Rig(bool isListening = true)
         {
             Speaker = new WoofSpeaker(Kokoro, async (report, _) =>
             {
@@ -291,6 +291,7 @@ public sealed class WoofSpeakerTests
                 if (StartFailure is { } failure) throw failure;
                 return StartGate is null ? Woof : await StartGate.Task;
             }, () => new KokoroLocalSpeakerTests.FakeWavePlayer(), () => "speakers", ["One moment."]);
+            if (!isListening) return;
             Speaker.StatusChanged += Statuses.Add;
             Speaker.LicenseNeeded += () => LicenseAsks++;
             Speaker.SoundStarted += () => SoundStarts++;
@@ -428,6 +429,56 @@ public sealed class WoofSpeakerTests
         await rig.PrepareWoofAsync();
         Assert.Equal(2, rig.StartCount);
         Assert.True(rig.Speaker.IsWoofReady);
+    }
+
+    private sealed class SignallingKokoro : ITextToSpeechSpeaker
+    {
+        public event Action<string>? StatusChanged;
+        public event Action? SoundStarted;
+        public void Signal()
+        {
+            StatusChanged?.Invoke("Voice model ready.");
+            SoundStarted?.Invoke();
+        }
+        public bool IsSpeaking => false;
+        public void Prepare(VoiceSettings voiceSettings) { }
+        public Task SpeakAsync(string text, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task SpeakLinesAsync(ChannelReader<SpokenLine> spokenLines, CancellationToken cancellationToken) => Task.CompletedTask;
+        public void StopSpeaking() { }
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void KokorosStatusAndSoundStart_PassThrough_EvenWithNobodyListening()
+    {
+        SignallingKokoro kokoro = new();
+        WoofSpeaker speaker = new(kokoro, (_, _) => Task.FromResult<IWoofVoice>(new FakeWoof()),
+            () => new KokoroLocalSpeakerTests.FakeWavePlayer(), () => "speakers", []);
+        kokoro.Signal(); // Nobody listening yet: nothing to pass on.
+        List<string> statuses = [];
+        int soundStarts = 0;
+        speaker.StatusChanged += statuses.Add;
+        speaker.SoundStarted += () => soundStarts++;
+        kokoro.Signal();
+        Assert.Equal(["Voice model ready."], statuses);
+        Assert.Equal(1, soundStarts);
+    }
+
+    [Fact]
+    public async Task WithNobodyListening_WoofStillSetsUp_Speaks_AndAFailedSetupIsQuiet()
+    {
+        Rig rig = new(isListening: false);
+        await rig.PrepareWoofAsync();
+        Assert.True(rig.Speaker.IsWoofReady);
+        await rig.Speaker.SpeakAsync("Hello.", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(["One moment.", "Hello."], rig.Woof.Lines);
+        rig.Speaker.Prepare(new VoiceSettings { VoiceEngine = TextToSpeechEngineKind.WoofJuno }); // Licence withdrawn, nobody to ask.
+        Assert.False(rig.Speaker.IsWoofReady);
+
+        Rig failing = new(isListening: false) { StartFailure = new InvalidOperationException("offline") };
+        failing.Speaker.Prepare(new VoiceSettings { VoiceEngine = TextToSpeechEngineKind.WoofJuno, WoofLicenseAccepted = true });
+        for (int wait = 0; failing.StartCount == 0 && wait < 500; wait++) await Task.Delay(10);
+        Assert.False(failing.Speaker.IsWoofReady);
     }
 
     [Fact]
