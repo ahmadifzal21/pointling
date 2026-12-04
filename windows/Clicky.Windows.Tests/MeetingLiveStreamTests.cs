@@ -494,13 +494,15 @@ public sealed class MeetingLiveStreamTests
     }
 
     [Fact]
-    public void Coverage_DropsHeldPieces_TheServiceStayedSilentOnForTooLong()
+    public void Coverage_HandsBackHeldPieces_NoServiceLineReachedInTime_OnceEach()
     {
         MeetingCloudCoverage coverage = new(TimeSpan.FromSeconds(10));
         coverage.CloudUp(TimeSpan.Zero);
-        coverage.PieceReady(Piece(1, 2)); // Noise the service rightly ignored.
-        coverage.PieceReady(Piece(20, 22));
+        MeetingAudioPiece missed = Piece(1, 2);
+        MeetingAudioPiece later = Piece(20, 22);
+        Assert.Empty(coverage.PieceReady(missed));
+        Assert.Equal([missed], coverage.PieceReady(later)); // Connected but silent for 10 s past it: decoded here, not dropped.
 
-        Assert.Equal([Piece(20, 22).Start], coverage.CloudDown().Select(piece => piece.Start));
+        Assert.Equal([later], coverage.CloudDown());
     }
 }
