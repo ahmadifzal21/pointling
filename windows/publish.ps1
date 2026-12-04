@@ -4,24 +4,29 @@ Usage, from anywhere:
   pwsh -File windows/publish.ps1            # windows\publish\<sha>\ and releases\Clicky-Windows-<sha>.zip (+ .sha256)
   pwsh -File windows/publish.ps1 -Smoke     # then launch a copy twice (default speech model, then Whisper) and check it
   pwsh -File windows/publish.ps1 -Giveaway  # self-contained, for a PC without .NET: publish\<sha>-selfcontained\ + zip
+  pwsh -File windows/publish.ps1 -Installer # also releases\Clicky-Setup-<sha>.exe (+ .sha256), from windows\installer\Clicky.iss
 
-The daily app runs from windows\publish\<sha>\Clicky.exe. A folder or zip that already exists for this commit is reused.
+The daily app runs from windows\publish\<sha>\Clicky.exe. A folder, zip or setup that already exists for this commit is reused.
+-Installer needs Inno Setup 6: winget install -e --id JRSoftware.InnoSetup --scope user
 -Smoke needs Clicky quit (it is single-instance) and moves the mouse to quit each run from the tray.
 #>
-param([switch]$Smoke, [switch]$Giveaway)
+param([switch]$Smoke, [switch]$Giveaway, [switch]$Installer)
 $ErrorActionPreference = 'Stop'
+# The installer packages the framework-dependent folder and checks for the .NET 10 runtime it needs.
+if ($Installer -and $Giveaway) { throw '-Installer packages the framework-dependent publish; drop -Giveaway.' }
 
 $windowsDir = $PSScriptRoot
 $repoDir = Split-Path $windowsDir
 # A build from uncommitted code would be labelled with a commit it doesn't match.
-$dirty = git -C $repoDir status --porcelain -- windows/Clicky.Windows CREDITS.md LICENSE LICENSE-APACHE
+$dirty = git -C $repoDir status --porcelain -- windows/Clicky.Windows CREDITS.md LICENSE LICENSE-APACHE windows/installer
 if ($dirty) { throw "Commit or stash these first; the publish is named after the commit:`n$($dirty -join "`n")" }
 $sha = (git -C $repoDir rev-parse --short HEAD).Trim()
 $suffix = if ($Giveaway) { '-selfcontained' } else { '' }
 $publishDir = Join-Path $windowsDir "publish\$sha$suffix"
 $zipPath = Join-Path $repoDir "releases\Clicky-Windows-$sha$suffix.zip"
 # Clicky is a personal product: never write it into an employer's OneDrive.
-foreach ($path in $publishDir, $zipPath) { if ($path -match 'OneDrive') { throw "Refusing to write under OneDrive: $path" } }
+$setupPath = Join-Path $repoDir "releases\Clicky-Setup-$sha.exe"
+foreach ($path in $publishDir, $zipPath, $setupPath) { if ($path -match 'OneDrive') { throw "Refusing to write under OneDrive: $path" } }
 
 if (-not (Test-Path (Join-Path $publishDir 'Clicky.exe'))) {
     $selfContained = if ($Giveaway) { 'true' } else { 'false' }
@@ -36,6 +41,21 @@ if (-not (Test-Path $zipPath)) {
 }
 Write-Output "Published $publishDir"
 Write-Output "Rollback zip $zipPath"
+if ($Installer) {
+    if (-not (Test-Path $setupPath)) {
+        $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+        if (-not $iscc) {
+            $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6", "${env:ProgramFiles(x86)}\Inno Setup 6", "$env:ProgramFiles\Inno Setup 6") |
+                ForEach-Object { Join-Path $_ 'ISCC.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
+        }
+        if (-not $iscc) { throw 'ISCC.exe not found. Install Inno Setup 6: winget install -e --id JRSoftware.InnoSetup --scope user' }
+        & $iscc /Q "/DSha=$sha" "/DPublishDir=$publishDir" "/O$(Split-Path $setupPath)" "/FClicky-Setup-$sha" (Join-Path $windowsDir 'installer\Clicky.iss')
+        if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compile failed.' }
+        $hash = (Get-FileHash $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $(Split-Path $setupPath -Leaf)" | Set-Content -Encoding ascii "$setupPath.sha256"
+    }
+    Write-Output "Installer $setupPath"
+}
 if (-not $Smoke) { return }
 
 $verify = Join-Path $repoDir '.claude\skills\verify-clicky-windows\clicky-verify.ps1'
