@@ -74,7 +74,7 @@ internal sealed class TypedQuestionWindow : Window
         body.Children.Add(new TextBlock
         {
             Text = "Ask Clicky", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8),
-            Foreground = Pick("DS.TextTertiary", SystemColors.WindowTextBrush)
+            Foreground = Pick("DS.TextSecondary", SystemColors.WindowTextBrush)
         });
 
         QuestionBox = new TextBox
@@ -117,7 +117,7 @@ internal sealed class TypedQuestionWindow : Window
         });
 
         // [Shift] + [Enter] to send · [Enter] for a new line, as key caps; read out as the plain sentence.
-        Brush hintText = Pick("DS.TextTertiary", SystemColors.WindowTextBrush);
+        Brush hintText = Pick("DS.TextSecondary", SystemColors.WindowTextBrush);
         WrapPanel hintRow = new() { Margin = new Thickness(0, 8, 0, 0) };
         AutomationProperties.SetName(hintRow, Hint);
         foreach (string part in new[] { "[Shift]", " + ", "[Enter]", " to send · ", "[Enter]", " for a new line" })
