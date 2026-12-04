@@ -173,6 +173,20 @@ public sealed class GuidePresenterTests
     });
 
     [Fact]
+    public void TheCardsActionButton_IsPassedOnByItsId() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        rig.Chapters[GuideChapterId.Welcome] = [new GuideStep("w1", "Pick a box", "Click one.") { Action = new GuideAction("Open Notepad", GuideActionIds.OpenNotepad) }];
+        rig.Runner.Start(GuideChapterId.Welcome, GuideTrigger.FirstRun);
+        rig.Card.ActionButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); // Nobody listening yet.
+        List<string> requested = [];
+        rig.Presenter.ActionRequested += requested.Add;
+        rig.Card.ActionButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Assert.Equal([GuideActionIds.OpenNotepad], requested);
+        rig.Runner.Close();
+    });
+
+    [Fact]
     public void TheNextStep_ReusesTheCard_ShowsHints_AndCelebratesOnlyARealAction() => StaTestThread.Run(() =>
     {
         Rig rig = new();
@@ -281,6 +295,12 @@ public sealed class GuidePresenterTests
             store.UpdateAndSave(configuration => configuration.PushToTalkShortcut = "ctrl+shift");
             Assert.Equal(new GuideSignal.ConfigChanged("pushToTalkShortcut"), signals[^1]);
             guide.Runner.Close();
+
+            List<string> ran = [];
+            guide.RegisterAction(GuideActionIds.OpenNotepad, () => ran.Add("notepad"));
+            guide.RunAction(GuideActionIds.OpenNotepad);
+            guide.RunAction(GuideActionIds.SignInCodex); // Nothing registered: nothing happens.
+            Assert.Equal(["notepad"], ran);
 
             guide.OfferFirstRun(history);
             Assert.False(guide.Runner.IsOpen); // Offered already.

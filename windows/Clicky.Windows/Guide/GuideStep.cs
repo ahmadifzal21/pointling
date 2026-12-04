@@ -48,6 +48,20 @@ internal sealed record GuideTarget(GuideTargetKind Kind, string? AutomationId = 
     public static GuideTarget Named(string name) => new(GuideTargetKind.OwnElement, Name: name);
 }
 
+/// <summary>A button on the card beside Next that runs something in the app (open Notepad, open Settings); the app registers what each id does.</summary>
+internal sealed record GuideAction(string Label, string Id);
+
+/// <summary>The card actions' ids; <see cref="ClickyGuide.RegisterAction"/> gives each one its handler.</summary>
+internal static class GuideActionIds
+{
+    public const string OpenNotepad = "openNotepad";
+    public const string OpenKeySettings = "openKeySettings";
+    public const string CopyInstallCommand = "copyInstallCommand";
+    public const string SignInClaude = "signInClaude";
+    public const string SignInCodex = "signInCodex";
+    public const string OpenCodexDocs = "openCodexDocs";
+}
+
 /// <summary>
 /// One step of a chapter. Title at most 5 words, body at most 26 (GuideScriptTests checks every chapter). The step is done
 /// when <see cref="IsDone"/> accepts a signal; Next is always there too. Every signal that doesn't finish the step may divert
@@ -73,6 +87,9 @@ internal sealed record GuideStep(string Id, string Title, string Body)
 
     /// <summary>A chapter to take a detour through when this signal arrives (null: stay); an empty chapter is never diverted to.</summary>
     public Func<GuideSignal, GuideChapterId?> DivertTo { get; init; } = _ => null;
+
+    /// <summary>A button beside Next that runs an app action (it doesn't finish the step); null shows none.</summary>
+    public GuideAction? Action { get; init; }
 
     public string NextLabel { get; init; } = "Next";
 

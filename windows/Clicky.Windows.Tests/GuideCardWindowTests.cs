@@ -82,6 +82,37 @@ public sealed class GuideCardWindowTests
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
 
     [Fact]
+    public void AStepsAction_ShowsAboveTheButtons_FitsTheCard_AndAsksForItsId() => StaTestThread.Run(() =>
+    {
+        GuideCardWindow card = new(Animated);
+        List<string> actions = [];
+        card.ActionRequested += actions.Add;
+        card.ShowStep(Content(HoldStep), celebrate: false);
+        Assert.Equal(Visibility.Collapsed, card.ActionButton.Visibility);
+        Assert.Equal("Guide.Action", AutomationProperties.GetAutomationId(card.ActionButton));
+
+        card.ShowStep(Content(HoldStep with { Action = new GuideAction("Open Notepad", GuideActionIds.OpenNotepad) }), celebrate: false);
+        Assert.Equal((Visibility.Visible, "Open Notepad"), (card.ActionButton.Visibility, card.ActionButton.Content));
+        card.MoveTo(-30000, -30000, null);
+        card.UpdateLayout();
+        // On its own line above Back, Skip chapter and Next, so none of them is squeezed.
+        foreach (Button button in new[] { card.BackButton, card.SkipButton, card.ActionButton, card.NextButton })
+            Assert.True(button.RenderSize.Width + button.Margin.Left + button.Margin.Right >= button.DesiredSize.Width - 0.5, $"{button.Content} is squeezed.");
+        Assert.True(card.ActionButton.TranslatePoint(new Point(), card.NextButton).Y < 0, "The action sits above the buttons.");
+        Click(card.ActionButton);
+        Assert.Equal([GuideActionIds.OpenNotepad], actions);
+
+        card.ShowStep(Content(HoldStep), celebrate: false);
+        Assert.Equal(Visibility.Collapsed, card.ActionButton.Visibility);
+        card.Close();
+
+        GuideCardWindow unwired = new(Animated);
+        unwired.ShowStep(Content(HoldStep with { Action = new GuideAction("Copy", GuideActionIds.CopyInstallCommand) }), celebrate: false);
+        Click(unwired.ActionButton); // Nobody listening: nothing happens.
+        unwired.Close();
+    });
+
+    [Fact]
     public void AHint_ShowsAndGoes_AndTheKeyCapsLightWhileTheShortcutIsHeld() => StaTestThread.Run(() =>
     {
         GuideCardWindow card = new(Animated);

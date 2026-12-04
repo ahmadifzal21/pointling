@@ -12,6 +12,7 @@ namespace Clicky.Windows.Guide;
 internal sealed class ClickyGuide
 {
     private readonly string progressFilePath;
+    private readonly Dictionary<string, Action> actions = [];
 
     public ClickyGuide(ClickyConfigurationStore configurationStore, GuideTargetResolver resolver, GuideOverlay overlay,
         Func<GuideCardWindow> createCard, Func<bool> areAnimationsOn, Dispatcher dispatcher, Func<DateTimeOffset> clock, GuideEventLog? eventLog)
@@ -24,6 +25,7 @@ internal sealed class ClickyGuide
         eventLog?.Attach(Runner);
         Presenter = new GuidePresenter(Runner, resolver, overlay, createCard, areAnimationsOn, dispatcher);
         Signals.Published += Presenter.HandleSignal;
+        Presenter.ActionRequested += RunAction;
         Signals.WatchConfiguration(configurationStore);
     }
 
@@ -40,6 +42,15 @@ internal sealed class ClickyGuide
 
     /// <summary>Tray "Show me around…": the first chapter not finished yet.</summary>
     public void ShowMeAround() => Runner.Start(Progress.ResumeChapter(), GuideTrigger.Tray);
+
+    /// <summary>What a card action (<see cref="GuideActionIds"/>) does; the app registers the real ones.</summary>
+    public void RegisterAction(string id, Action run) => actions[id] = run;
+
+    /// <summary>Runs a card action; an id nothing registered does nothing.</summary>
+    internal void RunAction(string id)
+    {
+        if (actions.TryGetValue(id, out Action? run)) run();
+    }
 
     public void PublishTrayClick(System.Drawing.Point clickPoint) => Signals.Publish(new GuideSignal.TrayClicked(clickPoint.X, clickPoint.Y));
 
