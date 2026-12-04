@@ -59,6 +59,8 @@ public sealed class CompanionPanelTextTests
         Assert.Contains("isn't a valid shortcut", CompanionPanelText.GetShortcutNote("ctrl+hyper"));
         Assert.Contains("AltGr", CompanionPanelText.GetShortcutNote("ctrl+alt"));
         Assert.Contains("AltGr", CompanionPanelText.GetShortcutNote("ctrl+alt+space"));
+        Assert.DoesNotContain("restart", CompanionPanelText.GetShortcutNote("ctrl+alt")); // The shortcut applies live now.
+        Assert.Contains("Settings > General", CompanionPanelText.GetShortcutNote("ctrl+hyper"));
         Assert.Null(CompanionPanelText.GetShortcutNote("ctrl+shift+space"));
         Assert.Null(CompanionPanelText.GetShortcutNote("alt+f1"));
     }
