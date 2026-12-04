@@ -85,8 +85,7 @@ internal sealed class TrayContextMenu : IDisposable
             meetingMenuItem.Click += (_, _) => meetingRequested();
             ContextMenuStrip.Items.Add(meetingMenuItem);
         }
-        // Debug: the whole answer path (capture, routed backend, bubble, pointing) with a typed question instead of voice.
-        ContextMenuStrip.Items.Add("Ask about my screen (typed)", image: null, onClick: (_, _) => askAboutScreenRequested());
+        ContextMenuStrip.Items.Add("Ask about my screen…", image: null, onClick: (_, _) => askAboutScreenRequested());
         // Debug: flies to known spots on every monitor to check pointing at the user's scaling settings.
         ContextMenuStrip.Items.Add("Test pointing", image: null, onClick: (_, _) => testPointingRequested());
         // Debug: speaks a line with the configured voice, to hear the voice and check that push-to-talk interrupts it.

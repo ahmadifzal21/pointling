@@ -93,7 +93,8 @@ The shortcut can be changed (see [Settings](#7-settings)), for example to `ctrl+
 
 ### Ask by typing
 
-Right-click the tray icon and choose **Ask about my screen (typed)**. Typed answers appear as text next to the cursor, each
+Right-click the tray icon and choose **Ask about my screen…**, type your question and press **Shift + Enter** (or Send).
+Enter starts a new line; Esc cancels. Typed answers appear as text next to the cursor, each
 line shown long enough to read, without speech.
 
 ### Point while you ask ("what's this?")
@@ -122,7 +123,7 @@ does this mean?" while circling a word just works.
 - **Background jobs**: the jobs list, **Open jobs folder**, **Stop running jobs**.
 - **Quit Clicky**.
 
-**Right-click** for the menu: the same pickers (Answer, Fallback, and the answering backend's row), Start with Windows, **Instant listening**, **Show conversation**, **Clear conversation history…**, Open config file, Ask about my screen (typed), Test pointing, Speak test line, Save debug
+**Right-click** for the menu: the same pickers (Answer, Fallback, and the answering backend's row), Start with Windows, **Instant listening**, **Show conversation**, **Clear conversation history…**, Open config file, Ask about my screen…, Test pointing, Speak test line, Save debug
 screenshots, Quit Clicky.
 
 ### Looking back at a conversation
