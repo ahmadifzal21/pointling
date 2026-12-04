@@ -117,7 +117,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             string localName = MeetingTranscriptionSettings.LocalModelName(localModel);
             ShowTranscriber(meeting, MeetingTranscriberChoices.Resolve(transcription, provider));
             // Not awaited: quitting waits for start-up on the UI thread.
-            dispatcher.BeginInvoke(() => { if (meeting.Panel is { } panel) panel.ReadsNames = meeting.Configuration.Meeting.ReadNames; });
+            _ = dispatcher.BeginInvoke(() => { if (meeting.Panel is { } panel) panel.ReadsNames = meeting.Configuration.Meeting.ReadNames; });
 
             ShowStatus(meeting, $"Loading the speech model ({localName})…");
             (ISpeechToTextTranscriber engine, Task loaded, Func<bool> isReady) = LocalEngine(localModel, meeting.Configuration.Voice);
@@ -268,7 +268,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         try
         {
             string? notesFilePath = await meeting.Stop.RunAsync().ConfigureAwait(false);
-            dispatcher.BeginInvoke(() =>
+            _ = dispatcher.BeginInvoke(() =>
             {
                 if (notesFilePath is null) meeting.Panel?.Close();
                 else meeting.Panel?.ShowSaved(notesFilePath);
@@ -278,7 +278,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         catch (Exception exception)
         {
             Console.WriteLine($"Meeting notes couldn't be saved: {exception}");
-            dispatcher.BeginInvoke(() => meeting.Panel?.ShowSaveFailed(exception.Message));
+            _ = dispatcher.BeginInvoke(() => meeting.Panel?.ShowSaveFailed(exception.Message));
         }
     }
 

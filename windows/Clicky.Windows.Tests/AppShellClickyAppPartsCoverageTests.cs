@@ -550,6 +550,34 @@ public sealed class AppShellClickyAppPartsCoverageTests
         Assert.False(rig.Parts.MeetingController.IsRunning); // No meeting was running: quitting has nothing to save.
     });
 
+    [Fact]
+    public void WoofLicence_IsAskedOnceAtATime_YesAcceptsIt_NoPutsKokoroBack() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.Store.UpdateAndSave(configuration => configuration.Voice.VoiceEngine = TextToSpeechEngineKind.WoofJuno);
+        rig.Parts.AskWoofLicenseSoon();
+        rig.Parts.AskWoofLicenseSoon(); // Already asking: not asked twice.
+        PumpUntil(() => rig.WoofLicenseAsks == 1 && rig.Store.CurrentConfiguration.Voice.VoiceEngine == TextToSpeechEngineKind.Kokoro);
+        Assert.False(rig.Store.CurrentConfiguration.Voice.WoofLicenseAccepted);
+
+        rig.WoofLicenseAnswer = true;
+        rig.Store.UpdateAndSave(configuration => configuration.Voice.VoiceEngine = TextToSpeechEngineKind.WoofJuno);
+        rig.Parts.AskWoofLicenseSoon();
+        PumpUntil(() => rig.Store.CurrentConfiguration.Voice.WoofLicenseAccepted);
+        Assert.Equal(TextToSpeechEngineKind.WoofJuno, rig.Store.CurrentConfiguration.Voice.VoiceEngine);
+        Assert.Contains("license@conway.tech", ClickyAppParts.WoofLicenseQuestion);
+
+        using PartsRig withoutStore = new(withStore: false);
+        withoutStore.Parts.AskWoofLicenseSoon(); // Nothing to save to: nothing is asked.
+        Assert.Equal(0, withoutStore.WoofLicenseAsks);
+        Assert.False(new ClickyAppParts(System.Windows.Threading.Dispatcher.CurrentDispatcher)
+        {
+            ShowVoiceNote = _ => { }, IsStartWithWindowsRegistered = () => false, SetStartWithWindowsRegistered = _ => { },
+            ConfirmClearConversationHistory = () => false, ShowErrorMessage = _ => { }, SaveDebugScreenshotsAsync = _ => Task.CompletedTask,
+            CreateDictationCorrector = _ => null!, ShowResultCard = (_, _) => { }, GetGestureTime = () => TimeSpan.Zero
+        }.ConfirmWoofLicense()); // Refuses unless the app asks the user.
+    });
+
     /// <summary>Pumps the dispatcher until the condition holds (timers and async continuations run meanwhile), failing after 5 s.</summary>
     private static void PumpUntil(Func<bool> condition)
     {
@@ -585,6 +613,8 @@ public sealed class AppShellClickyAppPartsCoverageTests
         public Exception? RegistryWriteFailure;
         public bool ConfirmAnswer = true;
         public int ConfirmCount;
+        public bool WoofLicenseAnswer;
+        public int WoofLicenseAsks;
         public Func<IReadOnlyList<DisplayMonitor>, Task> SaveScreenshots = _ => Task.CompletedTask;
         public TimeSpan GestureTime;
 
@@ -603,6 +633,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
                     IsRegistered = isEnabled;
                 },
                 ConfirmClearConversationHistory = () => { ConfirmCount++; return ConfirmAnswer; },
+                ConfirmWoofLicense = () => { WoofLicenseAsks++; return WoofLicenseAnswer; },
                 ShowErrorMessage = ErrorMessages.Add,
                 SaveDebugScreenshotsAsync = monitors => { SavedScreenshotMonitors.Add(monitors); return SaveScreenshots(monitors); },
                 CreateDictationCorrector = polishModel =>

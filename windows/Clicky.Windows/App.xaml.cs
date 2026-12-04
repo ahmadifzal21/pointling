@@ -79,6 +79,8 @@ public partial class App : Application
             ConfirmClearConversationHistory = () => MessageBox.Show("This deletes every saved conversation on this PC. You can't undo it.",
                 "Clear conversation history?", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes,
             ShowErrorMessage = errorMessage => MessageBox.Show(errorMessage, "Clicky"),
+            ConfirmWoofLicense = [ExcludeFromCodeCoverage] () => MessageBox.Show(ClickyAppParts.WoofLicenseQuestion, "Woof Juno licence",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes,
             SaveDebugScreenshotsAsync = DebugScreenshotWriter.SaveAndOpenFolderAsync,
             CreateDictationCorrector = DictationCorrectors.Create,
             ShowResultCard = (headline, body) => ResultCardWindow.Show(headline, body),
@@ -109,7 +111,8 @@ public partial class App : Application
         parts.SpeechToTextTranscriber = speechToTextTranscriber;
         speechToTextTranscriber.StatusChanged += parts.ShowVoiceNoteFromAnyThread;
         speechToTextTranscriber.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
-        ITextToSpeechSpeaker textToSpeechSpeaker = new KokoroLocalSpeaker { PrerenderedLines = SpokenFillers.Phrases };
+        WoofSpeaker textToSpeechSpeaker = new(new KokoroLocalSpeaker { PrerenderedLines = SpokenFillers.Phrases }, SpokenFillers.Phrases);
+        textToSpeechSpeaker.LicenseNeeded += parts.AskWoofLicenseSoon;
         parts.TextToSpeechSpeaker = textToSpeechSpeaker;
         textToSpeechSpeaker.StatusChanged += parts.ShowVoiceNoteFromAnyThread;
         textToSpeechSpeaker.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
@@ -481,6 +484,38 @@ internal sealed class ClickyAppParts
         ConversationLog.Clear();
         HistoryPeekWindow?.Reload();
         Console.WriteLine("Conversation history cleared.");
+    }
+
+    /// <summary>Asks whether the user accepts Woof's licence (true accepts). The default refuses.</summary>
+    public Func<bool> ConfirmWoofLicense { get; init; } = () => false;
+
+    internal const string WoofLicenseQuestion =
+        "Woof Juno is Underdog Woof's voice, under the Underdog Non-Commercial License 1.0.\n\n" +
+        "It is free for personal use, research and non-profits. Any use by or for a company, in a business's work, or that " +
+        "earns money needs a commercial licence, which you arrange with Underdog yourself (license@conway.tech).\n\n" +
+        "Setting it up downloads Woof (41 MB) and numpy into Clicky's models folder. If this PC has no Python, Clicky installs " +
+        "Python 3.14 for you (python.org, for your user only).\n\nAccept the licence and set up Woof Juno?";
+
+    private bool isAskingWoofLicense;
+
+    /// <summary>
+    /// Woof Juno was picked without its licence accepted. Asked after the current settings change finishes, once at a time:
+    /// yes records the acceptance (the save prepares the voice again, which sets Woof up), no puts the voice back to Kokoro.
+    /// </summary>
+    public void AskWoofLicenseSoon()
+    {
+        if (isAskingWoofLicense || ClickyConfigurationStore is not { } store) return;
+        isAskingWoofLicense = true;
+        dispatcher.BeginInvoke(() =>
+        {
+            bool accepted = ConfirmWoofLicense();
+            isAskingWoofLicense = false;
+            store.UpdateAndSave(configuration =>
+            {
+                if (accepted) configuration.Voice.WoofLicenseAccepted = true;
+                else configuration.Voice.VoiceEngine = TextToSpeechEngineKind.Kokoro;
+            });
+        });
     }
 
     public void ApplyVoiceSettings(ClickyConfiguration clickyConfiguration)

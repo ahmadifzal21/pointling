@@ -56,7 +56,7 @@ public sealed class TtsShootoutBench
             foreach (Sentence sentence in sentences)
             {
                 long start = Stopwatch.GetTimestamp();
-                int[] tokens = Tokenizer.Tokenize(KokoroLocalSpeaker.PrepareForSpeech(sentence.Text.Trim()), langCode);
+                int[] tokens = Tokenizer.Tokenize(KokoroLocalSpeaker.PrepareForSpeech(sentence.Text.Trim(), voice.Name), langCode);
                 List<int[]> chunks = KokoroLocalSpeaker.SplitFirstLine(tokens, KokoroFirstChunk.Phrase, langCode);
                 List<float> heard = [];
                 int speechSamples = 0;

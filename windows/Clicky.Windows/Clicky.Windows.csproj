@@ -81,6 +81,8 @@
     <!-- The voices above are Apache-2.0 (Kokoro): a copy of the license and the credits travel with every build. -->
     <None Include="..\..\CREDITS.md;..\..\LICENSE-APACHE;..\..\LICENSE" Visible="false"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Clicky's own helper that runs Woof Juno; Woof itself is downloaded only when the user picks it. -->
+    <None Update="Voice\woof_helper.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- Whisper.net looks for its native DLLs only in runtimes\ next to the exe, so publish keeps just the win-x64 CPU and
