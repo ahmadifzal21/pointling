@@ -56,4 +56,33 @@ public sealed class MeetingTranscriberChoicesTests
         Assert.Equal("Switched to this PC (Whisper base.en): the audio no longer leaves it.",
             MeetingTranscriberChoices.SwitchedStatus("local", "Whisper base.en"));
     }
+
+    [Fact]
+    public void AServiceWhoseSettingsCantBeUsed_StartsTheMeetingOnThisPC_AndSaysWhy()
+    {
+        List<string> planned = [];
+        MeetingTranscriberPlan PlanFor(string provider)
+        {
+            planned.Add(provider);
+            return provider == "gemini-compatible"
+                ? throw new InvalidOperationException("Set meeting.transcription.geminiCompatible.model, e.g. gemini-3.5-flash-lite.")
+                : new MeetingTranscriberPlan(provider, _ => "");
+        }
+
+        (MeetingTranscriberPlan plan, string? problem) = MeetingTranscriberChoices.StartingPlan("gemini-compatible", PlanFor);
+
+        Assert.Equal("local", plan.Provider);
+        Assert.Equal(["gemini-compatible", "local"], planned);
+        Assert.Equal("Couldn't use Gemini-compatible (Set meeting.transcription.geminiCompatible.model, e.g. gemini-3.5-flash-lite.), " +
+            "so this PC transcribes the meeting. Check its address and model in Settings.", problem);
+    }
+
+    [Fact]
+    public void AServiceThatCanBeUsed_StartsTheMeeting_WithNoProblem()
+    {
+        (MeetingTranscriberPlan plan, string? problem) = MeetingTranscriberChoices.StartingPlan("deepgram", provider => new MeetingTranscriberPlan(provider, _ => ""));
+
+        Assert.Equal("deepgram", plan.Provider);
+        Assert.Null(problem);
+    }
 }

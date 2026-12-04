@@ -192,7 +192,14 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             MeetingTranscriberRoute route;
             lock (meeting) // A pick in the panel while the models loaded is what this route starts with.
             {
-                route = meeting.Route = new MeetingTranscriberRoute(PlanFor(meeting, meeting.Provider), (source, piece) =>
+                (MeetingTranscriberPlan startingPlan, string? planProblem) =
+                    MeetingTranscriberChoices.StartingPlan(meeting.Provider, provider => PlanFor(meeting, provider));
+                if (planProblem is not null)
+                {
+                    Console.WriteLine($"Meeting: {planProblem}");
+                    meeting.CloudProblem = planProblem; // Shown with the "Listening" status.
+                }
+                route = meeting.Route = new MeetingTranscriberRoute(startingPlan, (source, piece) =>
                 {
                     // Without headphones the mic hears the call too: those pieces are dropped before they're decoded.
                     if (source != MeetingAudioSource.Microphone || !meeting.EchoGate.IsEcho(piece)) session.AddPiece(piece);
