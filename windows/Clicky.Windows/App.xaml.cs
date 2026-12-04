@@ -24,7 +24,7 @@ public partial class App : Application
     /// Named mutex that keeps a second copy of Clicky from starting. Two copies
     /// would install two keyboard hooks and draw two cursors.
     /// </summary>
-    private const string SingleInstanceMutexName = "Clicky.Windows.SingleInstance";
+    private const string SingleInstanceMutexName = "Pointling.SingleInstance";
 
     private Mutex? singleInstanceMutex;
     private TrayContextMenu? trayContextMenu;
@@ -78,7 +78,7 @@ public partial class App : Application
             [ExcludeFromCodeCoverage] (libraryPath) => System.Runtime.InteropServices.NativeLibrary.TryLoad(libraryPath, out _)));
         ClickyConfigurationStore clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreateDefault();
         DisplayMonitorCatalog displayMonitorCatalog = new();
-        Console.WriteLine($"Clicky config loaded from {clickyConfigurationStore.ConfigurationFilePath}");
+        Console.WriteLine($"Pointling config loaded from {clickyConfigurationStore.ConfigurationFilePath}");
         Console.WriteLine(ClickyLogFile.DescribeBuildIdentity(clickyConfigurationStore.CurrentConfiguration));
         // In the background: the CLI takes a second to answer. A version change between launches marks a Codex trial day invalid.
         _ = Task.Run([ExcludeFromCodeCoverage] async () => Console.WriteLine(await AI.CodexCliChatBackend.DescribeVersionAsync(
@@ -89,7 +89,7 @@ public partial class App : Application
             [ExcludeFromCodeCoverage] (_, _) => Console.WriteLine(MachineLoad.DescribeMemory()), Dispatcher);
         SessionEnding += [ExcludeFromCodeCoverage] (_, eventArgs) => Console.WriteLine($"shutdown: session-ending ({eventArgs.ReasonSessionEnding})");
         ModelFileDownload.UseModelsFolder(clickyConfigurationStore.CurrentConfiguration.ModelsFolder);
-        Console.WriteLine($"Clicky models folder: {ModelFileDownload.ModelsFolderPath}");
+        Console.WriteLine($"Pointling models folder: {ModelFileDownload.ModelsFolderPath}");
 
         CompanionPanelWindow companionPanelWindow = new(clickyConfigurationStore);
         System.Diagnostics.Stopwatch gestureClock = System.Diagnostics.Stopwatch.StartNew();
@@ -100,7 +100,7 @@ public partial class App : Application
             SetStartWithWindowsRegistered = WindowsStartupRegistration.SetEnabled,
             ConfirmClearConversationHistory = () => MessageBox.Show("This deletes every saved conversation on this PC. You can't undo it.",
                 "Clear conversation history?", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes,
-            ShowErrorMessage = errorMessage => MessageBox.Show(errorMessage, "Clicky"),
+            ShowErrorMessage = errorMessage => MessageBox.Show(errorMessage, "Pointling"),
             ConfirmWoofLicense = [ExcludeFromCodeCoverage] () => MessageBox.Show(ClickyAppParts.WoofLicenseQuestion, "Woof Juno licence",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes,
             SaveDebugScreenshotsAsync = DebugScreenshotWriter.SaveAndOpenFolderAsync,
@@ -231,7 +231,7 @@ public partial class App : Application
         pushToTalkKeyboardHook.DictationShortcutTransitioned += parts.HandleDictationShortcutTransition;
         if (!pushToTalkKeyboardHook.Start())
         {
-            Console.WriteLine("Clicky couldn't install its push-to-talk keyboard hook.");
+            Console.WriteLine("Pointling couldn't install its push-to-talk keyboard hook.");
         }
 
         clickyConfigurationStore.ConfigurationChanged += parts.ApplyPushToTalkShortcutSetting;
@@ -310,7 +310,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs exitEventArgs)
     {
         isExiting = true;
-        Console.WriteLine($"Clicky exiting with code {exitEventArgs.ApplicationExitCode}");
+        Console.WriteLine($"Pointling exiting with code {exitEventArgs.ApplicationExitCode}");
         clickyAppParts?.AppExitCancellation.Cancel();
         // Tray icon first: Dispose hides it, so no ghost icon is left behind.
         trayIconManager?.Dispose();
@@ -582,7 +582,7 @@ internal sealed class ClickyAppParts
         "Woof Juno is Underdog Woof's voice, under the Underdog Non-Commercial License 1.0.\n\n" +
         "It is free for personal use, research and non-profits. Any use by or for a company, in a business's work, or that " +
         "earns money needs a commercial licence, which you arrange with Underdog yourself (license@conway.tech).\n\n" +
-        "Setting it up downloads Woof (41 MB) and numpy into Clicky's models folder. If this PC has no Python, Clicky installs " +
+        "Setting it up downloads Woof (41 MB) and numpy into Pointling's models folder. If this PC has no Python, Pointling installs " +
         "Python 3.14 for you (python.org, for your user only).\n\nAccept the licence and set up Woof Juno?";
 
     private bool isAskingWoofLicense;
@@ -631,7 +631,7 @@ internal sealed class ClickyAppParts
     {
         if (TextToSpeechSpeaker is null) return;
         System.Diagnostics.Stopwatch speechStopwatch = System.Diagnostics.Stopwatch.StartNew();
-        await TextToSpeechSpeaker.SpeakAsync("Hi, I'm Clicky. Hold control and alt, ask me about anything on your screen, " +
+        await TextToSpeechSpeaker.SpeakAsync("Hi, I'm Pointling. Hold control and alt, ask me about anything on your screen, " +
             "and I'll point you right to it.", CancellationToken.None);
         Console.WriteLine($"Speak test line finished after {speechStopwatch.ElapsedMilliseconds} ms");
     }
@@ -645,7 +645,7 @@ internal sealed class ClickyAppParts
         }
         catch (Exception exception)
         {
-            ShowErrorMessage($"Clicky couldn't save debug screenshots: {exception.Message}");
+            ShowErrorMessage($"Pointling couldn't save debug screenshots: {exception.Message}");
         }
     }
 

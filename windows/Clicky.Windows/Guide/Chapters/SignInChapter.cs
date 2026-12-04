@@ -54,7 +54,7 @@ internal static class SignInChapter
     public static IReadOnlyList<GuideStep> Steps(ClickyConfiguration configuration) =>
     [
         new(MainStepId, "Pick your main AI",
-            "Clicky uses an AI you already pay for: a Claude or ChatGPT plan, or an API key. None yet? Get one first, then come back.")
+            "Pointling uses an AI you already pay for: a Claude or ChatGPT plan, or an API key. None yet? Get one first, then come back.")
         {
             Choices = BackendChoices,
             ChoiceState = (choice, context) => choice switch
@@ -70,7 +70,7 @@ internal static class SignInChapter
         },
         .. SetupSteps(MainSetupFirst, context => context.Configuration.JobRouting.Answer),
         new(BackupStepId, "Pick a backup (optional)",
-            "If your main AI fails or hits its limit, Clicky asks this one instead. Optional: skip it now and add one later in Settings.")
+            "If your main AI fails or hits its limit, Pointling asks this one instead. Optional: skip it now and add one later in Settings.")
         {
             Choices = [.. BackendChoices, new(NoBackupChoice, "No backup")],
             ChoiceState = BackupChoiceState,
@@ -105,7 +105,7 @@ internal static class SignInChapter
                     _ => null
                 }
             },
-            new($"5.{first + 1}", "Install Codex", "Follow Codex's install guide, then come back. Clicky notices once it's installed.")
+            new($"5.{first + 1}", "Install Codex", "Follow Codex's install guide, then come back. Pointling notices once it's installed.")
             {
                 Action = new GuideAction("Open Codex docs", GuideActionIds.OpenCodexDocs),
                 ShowWhen = context => NeedsInstall(context, ChatBackendKind.CodexCli),
@@ -118,7 +118,7 @@ internal static class SignInChapter
                 "Press Sign in. A browser opens to sign in with ChatGPT; finish there, then come back.", GuideActionIds.SignInCodex,
                 context => NeedsSignIn(context, ChatBackendKind.CodexCli)),
             new(presetStepId, "Where is your API?",
-                "Clicky fills in the address. Local is llama-server on port 8080; for LM Studio (1234) or Ollama (11434), change the port next.")
+                "Pointling fills in the address. Local is llama-server on port 8080; for LM Studio (1234) or Ollama (11434), change the port next.")
             {
                 Choices = [.. ApiPresets.Select(preset => new GuideChoice(preset.Id, preset.Label))],
                 ChoiceState = (choice, _) => new(choice switch

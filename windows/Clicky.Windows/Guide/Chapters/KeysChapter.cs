@@ -24,7 +24,7 @@ internal static class KeysChapter
         return
         [
             new("4.1", "Add a service key",
-                "Each service needs its own key. ElevenLabs is best for talk-over. Clicky saves keys encrypted for your Windows account and never shows them.")
+                "Each service needs its own key. ElevenLabs is best for talk-over. Pointling saves keys encrypted for your Windows account and never shows them.")
             {
                 Target = GuideTarget.Element("Settings.Page." + SettingsCatalog.ApiKeysPage),
                 Action = openKeySettings,

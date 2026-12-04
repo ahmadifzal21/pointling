@@ -8,13 +8,13 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Clicky.Windows</RootNamespace>
-    <AssemblyName>Clicky</AssemblyName>
+    <AssemblyName>Pointling</AssemblyName>
     <!-- Release CI passes the tag's version (-p:Version=1.2.3); every other build is a dev build. -->
     <Version>0.0.0-dev</Version>
     <!-- Velopack's install/update hooks must run before WPF starts, so App has its own Main (Velopack's WPF sample). -->
     <StartupObject>Clicky.Windows.App</StartupObject>
     <!-- Clicky only ships win-x64. Every build names it (Foundry Local 2.2.1 did this for us; 2.5 no longer does) so
-         foundry_local.dll and onnxruntime.dll land beside Clicky.exe, where FoundryLocalRuntime and the ORT preload load
+         foundry_local.dll and onnxruntime.dll land beside Pointling.exe, where FoundryLocalRuntime and the ORT preload load
          them, in a plain `dotnet build` as in publish. The output path stays bin\<config>\<tfm>\. -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
@@ -28,8 +28,8 @@
     <!-- PerMonitorV2 DPI awareness lives in the manifest so every Win32 API
          we call reports physical pixels. See PORTING-PLAN.md "Coordinates". -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <!-- The blue cursor icon for Clicky.exe itself: Velopack's Start Menu shortcut uses the exe's icon (installer/make-icon.ps1 draws it). -->
-    <ApplicationIcon>..\installer\Clicky.ico</ApplicationIcon>
+    <!-- The blue cursor icon for Pointling.exe itself: Velopack's Start Menu shortcut uses the exe's icon (installer/make-icon.ps1 draws it). -->
+    <ApplicationIcon>..\installer\Pointling.ico</ApplicationIcon>
     <!-- WFAC010 (WFO0003 from .NET 9) is a WinForms-only analyzer suggesting Application.SetHighDpiMode. This is a
          WPF app, where the manifest is the correct place to declare DPI awareness. -->
     <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>
@@ -37,7 +37,7 @@
 
   <!-- Publish is a framework-dependent folder (windows/publish.ps1): it runs on the newest installed .NET patch, so runtime
        security fixes arrive without a republish. Not single-file: Whisper.net, foundry_local.dll and the ONNX Runtime
-       preload all need their native DLLs beside Clicky.exe. `publish.ps1 -Giveaway` publishes self-contained for other PCs. -->
+       preload all need their native DLLs beside Pointling.exe. `publish.ps1 -Giveaway` publishes self-contained for other PCs. -->
   <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
     <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
   </PropertyGroup>
@@ -93,8 +93,9 @@
   <ItemGroup>
     <None Include="$(PkgKokoroSharp)\content\voices\*.npy" Link="voices\%(Filename)%(Extension)" Visible="false"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <!-- The voices above are Apache-2.0 (Kokoro): a copy of the license and the credits travel with every build. -->
-    <None Include="..\..\CREDITS.md;..\..\LICENSE-APACHE;..\..\LICENSE" Visible="false"
+    <!-- The voices above are Apache-2.0 (Kokoro): a copy of the license and the credits travel with every build, with
+         Pointling's own licence files (LICENSE says which covers what). -->
+    <None Include="..\..\CREDITS.md;..\..\LICENSE-APACHE;..\..\LICENSE;..\..\LICENSE-MIT;..\..\LICENSE-POLYFORM-NONCOMMERCIAL.md;..\..\NOTICE" Visible="false"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- Clicky's own helper that runs Woof Juno; Woof itself is downloaded only when the user picks it. -->
     <None Update="Voice\woof_helper.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

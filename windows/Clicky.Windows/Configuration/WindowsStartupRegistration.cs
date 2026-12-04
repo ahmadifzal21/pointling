@@ -12,7 +12,7 @@ namespace Clicky.Windows.Configuration;
 internal static class WindowsStartupRegistration
 {
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    internal const string RunValueName = "Clicky";
+    internal const string RunValueName = "Pointling";
 
     private static string? CurrentExecutablePath => GetRegistrableExecutablePath(Environment.ProcessPath);
 
@@ -46,7 +46,7 @@ internal static class WindowsStartupRegistration
         }
 
         string registeredExecutablePath = executablePath
-            ?? throw new InvalidOperationException("Clicky isn't running from its own .exe, so there is nothing to start with Windows.");
+            ?? throw new InvalidOperationException("Pointling isn't running from its own .exe, so there is nothing to start with Windows.");
         runKey.SetValue(RunValueName, BuildRunCommand(registeredExecutablePath), RegistryValueKind.String);
     }
 

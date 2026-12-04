@@ -105,7 +105,7 @@ public sealed class MeetingPanelDevicesTests
 
             panel.SetCallHeardOn(new MeetingCallHeardOn(MeetingOutputKind.Speakers, "Speakers (Realtek(R) Audio)"));
             Assert.Equal("Speakers: echo canceller on", panel.HeardOnText);
-            Assert.StartsWith("The call plays on \"Speakers (Realtek(R) Audio)\". Your microphone may hear it there: Clicky takes the call's sound out", (string)heardOn.ToolTip);
+            Assert.StartsWith("The call plays on \"Speakers (Realtek(R) Audio)\". Your microphone may hear it there: Pointling takes the call's sound out", (string)heardOn.ToolTip);
 
             panel.SetCallHeardOn(new MeetingCallHeardOn(MeetingOutputKind.Unknown, "Speakers (JBL Flip 5)"));
             Assert.Equal("Headphones or speakers? Echo canceller on", panel.HeardOnText);

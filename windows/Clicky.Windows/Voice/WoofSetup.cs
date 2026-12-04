@@ -101,7 +101,7 @@ internal sealed class WoofSetup(string woofFolder, HttpClient httpClient, Func<I
         {
             File.Delete(installerPath);
         }
-        return PickPython(findInstalledPythons()) ?? throw new InvalidOperationException("Python was installed but Clicky can't find it.");
+        return PickPython(findInstalledPythons()) ?? throw new InvalidOperationException("Python was installed but Pointling can't find it.");
     }
 
     private async Task DownloadCheckedAsync(string url, string filePath, string sha256, string description, Action<string> report,

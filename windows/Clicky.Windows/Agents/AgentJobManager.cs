@@ -240,7 +240,7 @@ internal sealed partial class AgentJobManager(Func<AgentSettings> getSettings, F
         if (!string.IsNullOrWhiteSpace(model)) { startInfo.ArgumentList.Add("--model"); startInfo.ArgumentList.Add(model); }
         if (resumeSessionId is not null) { startInfo.ArgumentList.Add("--resume"); startInfo.ArgumentList.Add(resumeSessionId); }
         startInfo.ArgumentList.Add("--append-system-prompt");
-        startInfo.ArgumentList.Add($"You are a background helper started by Clicky, a desktop companion. Work only inside {job.Folder}. " +
+        startInfo.ArgumentList.Add($"You are a background helper started by Pointling, a desktop companion. Work only inside {job.Folder}. " +
             "When you finish, reply with a short summary of what you made and where. If you need a decision from the user, end with one clear question.");
         return startInfo;
     }

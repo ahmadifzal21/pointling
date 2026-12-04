@@ -22,7 +22,7 @@ internal static class GuideChapters
     public static string Name(GuideChapterId chapter) => chapter switch
     {
         GuideChapterId.Welcome => "Welcome",
-        GuideChapterId.Talk => "Talk to Clicky",
+        GuideChapterId.Talk => "Talk to Pointling",
         GuideChapterId.Dictate => "Dictate anywhere",
         GuideChapterId.Meetings => "Meeting notes",
         GuideChapterId.Keys => "Service keys",

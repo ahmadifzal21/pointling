@@ -7,8 +7,8 @@ internal static class WelcomeChapter
 {
     public static IReadOnlyList<GuideStep> Steps(ClickyConfiguration configuration) =>
     [
-        new("0.1", "Clicky is in your tray",
-            "Click the blue arrow to start. Hidden under ^? Drag it onto the taskbar. Windows may briefly show the mic icon while Clicky warms up.")
+        new("0.1", "Pointling is in your tray",
+            "Click the blue arrow to start. Hidden under ^? Drag it onto the taskbar. Windows may briefly show the mic icon while Pointling warms up.")
         {
             Target = GuideTarget.TrayIcon,
             Bubble = "Here I am",
@@ -23,7 +23,7 @@ internal static class WelcomeChapter
     {
         IReadOnlyList<string> talkKeys = GuideChapters.TalkKeys(configuration);
         return new("0.done", "You're all set",
-            $"Hold {string.Join(" + ", talkKeys)} whenever you need Clicky. To see this guide again, right-click Clicky and choose Show me around.")
+            $"Hold {string.Join(" + ", talkKeys)} whenever you need Pointling. To see this guide again, right-click Pointling and choose Show me around.")
         {
             Keys = talkKeys,
             NextLabel = "Done"

@@ -1,6 +1,6 @@
 # Credits
 
-Clicky for Windows runs these models and libraries on your PC. Thank you to everyone who made them and released them
+Pointling runs these models and libraries on your PC. Thank you to everyone who made them and released them
 under open licenses.
 
 ## Voices (text to speech)
@@ -9,7 +9,7 @@ under open licenses.
 |---|---|---|---|
 | **Kokoro-82M v1.0** by [hexgrad](https://huggingface.co/hexgrad) | [hexgrad/Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (ONNX file from [Lyrcaxis/KokoroSharpBinaries](https://github.com/Lyrcaxis/KokoroSharpBinaries), MIT) | Apache-2.0 | `af_heart` and the other bundled voices |
 | **Kokoro-82M v1.1-zh** by [hexgrad](https://huggingface.co/hexgrad) | [hexgrad/Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) | Apache-2.0 | `af_sol`, `af_maple`, `bf_vale` |
-| Kokoro v1.1-zh ONNX export and voice files, by [onnx-community](https://huggingface.co/onnx-community) | [onnx-community/Kokoro-82M-v1.1-zh-ONNX](https://huggingface.co/onnx-community/Kokoro-82M-v1.1-zh-ONNX) | Apache-2.0 | the v1.1 model Clicky downloads |
+| Kokoro v1.1-zh ONNX export and voice files, by [onnx-community](https://huggingface.co/onnx-community) | [onnx-community/Kokoro-82M-v1.1-zh-ONNX](https://huggingface.co/onnx-community/Kokoro-82M-v1.1-zh-ONNX) | Apache-2.0 | the v1.1 model Pointling downloads |
 
 Kokoro is built on [StyleTTS 2](https://github.com/yl4579/StyleTTS2) by [@yl4579](https://huggingface.co/yl4579). The
 v1.1-zh Chinese data was granted by [LongMaoData](https://www.longmaosoft.com/).
@@ -21,18 +21,18 @@ Kokoro's model card credits this Creative Commons audio in its v1.0 training dat
 
 ### Woof Juno (optional voice)
 
-**Voice by Underdog Woof.** If you pick "Woof Juno" under Settings > Voice, Clicky downloads
+**Voice by Underdog Woof.** If you pick "Woof Juno" under Settings > Voice, Pointling downloads
 [Underdog Woof](https://huggingface.co/LoyalAI/Underdog-Woof) (Copyright 2026 Conway) and runs it with its own text
 normalizer. It is under the **Underdog Non-Commercial License 1.0**, not an open-source licence: free for personal and
 non-commercial use with credit, while any use by or for a company, or that earns money, needs a commercial licence from
-Underdog (license@conway.tech) that you arrange yourself. Clicky asks you to accept those terms before it sets Woof up,
+Underdog (license@conway.tech) that you arrange yourself. Pointling asks you to accept those terms before it sets Woof up,
 and never downloads it otherwise. Woof's NOTICE credits:
 
 - [Mimi](https://huggingface.co/kyutai/mimi) by Kyutai, CC BY 4.0 (Woof's audio decoder is adapted from it)
 - [LibriTTS-R](https://www.openslr.org/141/) by Yuma Koizumi et al., CC BY 4.0 (training data)
 - [Emilia-YODAS](https://huggingface.co/datasets/amphion/Emilia-Dataset) by the Amphion team, CC BY 4.0 (training data)
 
-Woof needs Python and [numpy](https://numpy.org/) (BSD-3-Clause). Clicky makes a private Python environment for it and,
+Woof needs Python and [numpy](https://numpy.org/) (BSD-3-Clause). Pointling makes a private Python environment for it and,
 only if your PC has no Python, installs [Python](https://www.python.org/) 3.14 (PSF License) for your user.
 
 ## Speech recognition and routing
@@ -65,6 +65,6 @@ Licensed by NVIDIA Corporation under the NVIDIA Open Model License.
 | [PdfPig](https://github.com/UglyToad/PdfPig) (reads meeting PDFs) | Apache-2.0 |
 | [Open XML SDK](https://github.com/dotnet/Open-XML-SDK) (reads meeting DOCX and PPTX files) | MIT |
 
-Clicky downloads the models above from their own repositories on first use; only Kokoro v1.0's voice files ship inside
-Clicky's build (from the KokoroSharp package). The Apache License 2.0 that covers them is in [LICENSE-APACHE](LICENSE-APACHE),
-and every build carries this file, LICENSE-APACHE and Clicky's own LICENSE next to Clicky.exe.
+Pointling downloads the models above from their own repositories on first use; only Kokoro v1.0's voice files ship inside
+Pointling's build (from the KokoroSharp package). The Apache License 2.0 that covers them is in [LICENSE-APACHE](LICENSE-APACHE),
+and every build carries this file, LICENSE-APACHE and Pointling's own LICENSE next to Pointling.exe.

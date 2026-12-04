@@ -62,7 +62,7 @@ public sealed class GuideScriptTests
         Assert.False(hold.IsDone(new GuideSignal.ReplyReady()));
         Assert.Equal("Keep holding while you talk.", hold.StuckHint(new GuideSignal.GestureAction(PushToTalkGestureAction.StopAndDiscard, EndsHandsFree: false)));
         Assert.Null(hold.StuckHint(new GuideSignal.GestureAction(PushToTalkGestureAction.StartListening, EndsHandsFree: false)));
-        Assert.Equal("Clicky couldn't answer: boom", hold.StuckHint(new GuideSignal.TurnFailed("Clicky couldn't answer: boom")));
+        Assert.Equal("Pointling couldn't answer: boom", hold.StuckHint(new GuideSignal.TurnFailed("Pointling couldn't answer: boom")));
         Assert.Null(hold.StuckHint(new GuideSignal.ReplyReady()));
     }
 
@@ -75,11 +75,11 @@ public sealed class GuideScriptTests
         Assert.False(watch.IsDone(new GuideSignal.TurnEnded(Answered: false)));
         Assert.False(watch.IsDone(new GuideSignal.ReplyReady()));
 
-        const string notLoggedIn = "Clicky couldn't answer: Codex is not logged in or its login has expired.";
-        const string notFound = "Clicky couldn't answer: Claude Code was not found at 'claude'.";
+        const string notLoggedIn = "Pointling couldn't answer: Codex is not logged in or its login has expired.";
+        const string notFound = "Pointling couldn't answer: Claude Code was not found at 'claude'.";
         Assert.Equal(GuideChapterId.SignIn, watch.DivertTo(new GuideSignal.TurnFailed(notLoggedIn)));
         Assert.Equal(GuideChapterId.SignIn, watch.DivertTo(new GuideSignal.TurnFailed(notFound)));
-        Assert.Null(watch.DivertTo(new GuideSignal.TurnFailed("Clicky couldn't answer: timed out")));
+        Assert.Null(watch.DivertTo(new GuideSignal.TurnFailed("Pointling couldn't answer: timed out")));
         Assert.Null(watch.DivertTo(new GuideSignal.ReplyReady()));
         Assert.Equal(notLoggedIn, watch.StuckHint(new GuideSignal.TurnFailed(notLoggedIn)));
         Assert.Null(watch.StuckHint(new GuideSignal.ReplyReady()));

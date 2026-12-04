@@ -141,7 +141,7 @@ internal static class VoiceTestAudio
         {
             string modelFilePath = Path.Combine(ModelFileDownload.ModelsFolderPath, "ggml-base.en.bin");
             Assert.True(File.Exists(modelFilePath),
-                $"{modelFilePath} is missing. Run Clicky once (or the LiveWhisper test) to download it, then rerun.");
+                $"{modelFilePath} is missing. Run Pointling once (or the LiveWhisper test) to download it, then rerun.");
             return modelFilePath;
         }
     }

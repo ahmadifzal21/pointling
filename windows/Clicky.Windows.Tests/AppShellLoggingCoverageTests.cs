@@ -80,7 +80,7 @@ public sealed class AppShellLoggingCoverageTests : IDisposable
         ClickyLogFile.Start();
 
         Console.Write("after");
-        Assert.Contains($"Clicky couldn't open its log file in {fileWhereTheFolderShouldBe}", capturedConsole.ToString());
+        Assert.Contains($"Pointling couldn't open its log file in {fileWhereTheFolderShouldBe}", capturedConsole.ToString());
         Assert.EndsWith(Environment.NewLine + "after", capturedConsole.ToString()); // Not timestamped: no tee was put in.
         Assert.Single(Directory.GetFileSystemEntries(temporaryFolderPath));
     }

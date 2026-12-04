@@ -210,7 +210,7 @@ public sealed class VoiceDictationNotepadCoverageTests
         harness.Start();
         Assert.False(harness.Session.IsListening);
         Assert.True(harness.View.IsOpen);
-        Assert.StartsWith("Clicky can't find a microphone.", harness.View.Statuses[^1]);
+        Assert.StartsWith("Pointling can't find a microphone.", harness.View.Statuses[^1]);
 
         harness.View.ClickClose();
         StaTestThread.DrainDispatcher();

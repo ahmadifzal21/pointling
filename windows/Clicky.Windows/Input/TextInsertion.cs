@@ -379,7 +379,7 @@ internal static class TextInsertion
         public void SetClipboardFormats(IReadOnlyList<ClipboardFormatData> formats)
         {
             // EmptyClipboard needs an owner window: opened with none, Windows refuses every SetClipboardData after it.
-            clipboardOwnerWindow ??= new HwndSource(new HwndSourceParameters("Clicky clipboard restore")
+            clipboardOwnerWindow ??= new HwndSource(new HwndSourceParameters("Pointling clipboard restore")
             {
                 Width = 0,
                 Height = 0,

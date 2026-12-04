@@ -56,7 +56,7 @@ public sealed class DictationNotepadWindowTests
         int cancelCount = 0;
         notepad.CancelRequested += () => cancelCount++;
         notepad.Open();
-        Assert.True(notepad.IsEscapeRegistered, "Esc is held elsewhere (is a Clicky panel open?)");
+        Assert.True(notepad.IsEscapeRegistered, "Esc is held elsewhere (is a Pointling panel open?)");
 
         SendEscape();
         PumpUntil(() => cancelCount > 0, TimeSpan.FromSeconds(3));

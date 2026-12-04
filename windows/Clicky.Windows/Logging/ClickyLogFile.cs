@@ -51,7 +51,7 @@ internal static class ClickyLogFile
         }
         catch (Exception exception)
         {
-            Console.WriteLine($"Clicky couldn't open its log file in {LogsFolderPath}: {exception.Message}");
+            Console.WriteLine($"Pointling couldn't open its log file in {LogsFolderPath}: {exception.Message}");
         }
     }
 
@@ -152,7 +152,7 @@ internal static class ClickyLogFile
             }
             catch (Exception exception)
             {
-                consoleWriter.WriteLine($"Clicky couldn't start the log file for {now:yyyy-MM-dd}; still writing to the last one: {exception.Message}");
+                consoleWriter.WriteLine($"Pointling couldn't start the log file for {now:yyyy-MM-dd}; still writing to the last one: {exception.Message}");
             }
         }
 

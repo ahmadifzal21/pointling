@@ -124,7 +124,7 @@ internal sealed class ApiDictationTranscriber : ISpeechToTextTranscriber
             401 or 403 => $" Check {settingPrefix}.apiKey.",
             404 => $" Check {settingPrefix}.baseUrl (it usually ends in /v1).",
             400 or 422 => $" Check {settingPrefix}.model and {settingPrefix}.language.",
-            >= 300 and < 400 => $" The API redirected; Clicky doesn't follow redirects, so put the final URL in {settingPrefix}.baseUrl.",
+            >= 300 and < 400 => $" The API redirected; Pointling doesn't follow redirects, so put the final URL in {settingPrefix}.baseUrl.",
             _ => ""
         };
         return $"The {apiName} returned HTTP {statusCode}.{hint}{(details.Length > 0 ? " " + details : "")}";

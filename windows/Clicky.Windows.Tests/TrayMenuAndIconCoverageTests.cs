@@ -48,11 +48,21 @@ public sealed class TrayMenuAndIconCoverageTests
     public void ActionItems_CallTheirActions_AndQuitSaysWhereItCameFrom() => RunWithMenu(rig =>
     {
         using ConsoleCapture console = new();
-        foreach (string itemText in new[] { "Ask about my screen…", "Test pointing", "Speak test line", "Save debug screenshots", "Quit Clicky" })
+        foreach (string itemText in new[] { "Ask about my screen…", "Test pointing", "Speak test line", "Save debug screenshots", "Quit Pointling" })
             Item(rig.Menu, itemText).PerformClick();
 
         Assert.Equal(["ask", "pointing", "speak", "screenshots", "quit"], rig.RequestedActions);
         Assert.Contains("shutdown: tray", console.Text);
+    });
+
+    [Fact]
+    public void AboutPointling_ShowsTheUnofficialPortLinesReadOnly() => RunWithMenu(rig =>
+    {
+        System.Windows.Forms.ToolStripMenuItem aboutItem = Item(rig.Menu, "About Pointling");
+
+        Assert.Equal(TrayContextMenu.AboutLines, aboutItem.DropDownItems.Cast<System.Windows.Forms.ToolStripItem>().Select(item => item.Text));
+        Assert.All(aboutItem.DropDownItems.Cast<System.Windows.Forms.ToolStripItem>(), item => Assert.False(item.Enabled));
+        Assert.Contains("not made by, affiliated with or endorsed by Farza, Humansongs, Inc. or HeyClicky", TrayContextMenu.AboutLines[1]);
     });
 
     [Fact]
@@ -95,7 +105,7 @@ public sealed class TrayMenuAndIconCoverageTests
             List<System.Drawing.Point> leftClickPoints = [];
             trayIconManager.TrayIconLeftClicked += leftClickPoints.Add;
 
-            Assert.Equal("Clicky", trayIconManager.notifyIcon.Text);
+            Assert.Equal("Pointling", trayIconManager.notifyIcon.Text);
             Assert.Same(contextMenu, trayIconManager.notifyIcon.ContextMenuStrip);
             Assert.False(trayIconManager.notifyIcon.Visible);
 
@@ -109,9 +119,9 @@ public sealed class TrayMenuAndIconCoverageTests
             Assert.False(trayIconManager.notifyIcon.Visible);
 
             // An installed copy names its version; the update notification needs no visible icon to be asked for.
-            using TrayIconManager installedTrayIcon = new(contextMenu, "Clicky 1.2.3");
-            Assert.Equal("Clicky 1.2.3", installedTrayIcon.notifyIcon.Text);
-            installedTrayIcon.ShowNotification("Clicky 1.2.3 is ready", "It installs the next time Clicky starts.");
+            using TrayIconManager installedTrayIcon = new(contextMenu, "Pointling 1.2.3");
+            Assert.Equal("Pointling 1.2.3", installedTrayIcon.notifyIcon.Text);
+            installedTrayIcon.ShowNotification("Pointling 1.2.3 is ready", "It installs the next time Pointling starts.");
         }
         finally
         {

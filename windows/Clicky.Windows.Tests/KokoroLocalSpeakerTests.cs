@@ -508,7 +508,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         kokoroLocalSpeaker.Prepare(new VoiceSettings { KokoroVoice = "af_sol" }); // A v1.1 voice while v1.0 is loaded.
 
         Assert.Equal(["af_heart"], requestedForVoices);
-        lock (statuses) Assert.Contains(statuses, status => status.StartsWith("Restart Clicky to use the Kokoro voice \"af_sol\""));
+        lock (statuses) Assert.Contains(statuses, status => status.StartsWith("Restart Pointling to use the Kokoro voice \"af_sol\""));
         Assert.True(KokoroV11Zh.IsV11Voice("AF_SOL") && !KokoroV11Zh.IsV11Voice("af_heart"));
     }
 

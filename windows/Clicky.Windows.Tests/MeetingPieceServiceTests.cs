@@ -217,7 +217,7 @@ public sealed class MeetingPieceServiceTests
             await ApiKeyCheck.CheckAsync("meeting.transcription.deepgram.apiKey", " k ", configuration, CancellationToken.None, new HttpClient(works)));
         Assert.Equal("Token k", works.Requests[0].Request.Headers.Authorization!.ToString());
 
-        Assert.Equal((false, "Clicky can't test voice.apiKey."), await ApiKeyCheck.CheckAsync("voice.apiKey", "k", configuration, CancellationToken.None));
+        Assert.Equal((false, "Pointling can't test voice.apiKey."), await ApiKeyCheck.CheckAsync("voice.apiKey", "k", configuration, CancellationToken.None));
         configuration.Meeting.Transcription.Deepgram.BaseUrl = "http://far.example.com";
         Assert.False((await ApiKeyCheck.CheckAsync("meeting.transcription.deepgram.apiKey", "k", configuration, CancellationToken.None)).Works);
 
@@ -297,8 +297,8 @@ public sealed class MeetingPieceServiceTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.BadRequest, """{"error":{"message":"image input is not supported - hint: you may need to provide the mmproj"}}""", "m", "m can't read images; Clicky needs one that can.")]
-    [InlineData(HttpStatusCode.BadRequest, """{"error":{"message":"Vision is unavailable"}}""", "", "This model can't read images; Clicky needs one that can.")]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":{"message":"image input is not supported - hint: you may need to provide the mmproj"}}""", "m", "m can't read images; Pointling needs one that can.")]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":{"message":"Vision is unavailable"}}""", "", "This model can't read images; Pointling needs one that can.")]
     [InlineData(HttpStatusCode.NotFound, """{"error":{"message":"The model `m` does not exist or you do not have access to it."}}""", "m", "chat.example.com has no model m, or your key can't use it.")]
     [InlineData(HttpStatusCode.BadRequest, """{"error":{"type":"invalid_request_error","message":"model: Field required"}}""", "", "chat.example.com needs a model: fill in API model.")]
     [InlineData(HttpStatusCode.BadRequest, """{"error":{"message":"model is busy"}}""", "m", "chat.example.com answered HTTP 400: model is busy")]

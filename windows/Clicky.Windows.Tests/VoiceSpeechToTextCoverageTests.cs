@@ -117,10 +117,10 @@ public sealed class VoiceSpeechToTextCoverageTests
     [Theory]
     [InlineData(422, "", "The dictation API returned HTTP 422. Check dictation.api.model and dictation.api.language.")]
     [InlineData(400, """{"error":{"message":"bad language"}}""", "The dictation API returned HTTP 400. Check dictation.api.model and dictation.api.language. bad language")]
-    [InlineData(307, "", "The dictation API returned HTTP 307. The API redirected; Clicky doesn't follow redirects, so put the final URL in dictation.api.baseUrl.")]
+    [InlineData(307, "", "The dictation API returned HTTP 307. The API redirected; Pointling doesn't follow redirects, so put the final URL in dictation.api.baseUrl.")]
     [InlineData(500, "overloaded", "The dictation API returned HTTP 500. overloaded")]
     [InlineData(299, "", "The dictation API returned HTTP 299.")]
-    [InlineData(399, "", "The dictation API returned HTTP 399. The API redirected; Clicky doesn't follow redirects, so put the final URL in dictation.api.baseUrl.")]
+    [InlineData(399, "", "The dictation API returned HTTP 399. The API redirected; Pointling doesn't follow redirects, so put the final URL in dictation.api.baseUrl.")]
     public void Api_HttpErrors_NameTheSettingToCheck(int statusCode, string responseBody, string expected) =>
         Assert.Equal(expected, ApiDictationTranscriber.DescribeHttpError(statusCode, responseBody));
 

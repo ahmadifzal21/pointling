@@ -199,7 +199,7 @@ public sealed class GuidePresenterTests
         Assert.Equal(["remove TargetRing"], rig.OverlayCalls); // t1 has no target.
         Assert.Same(card, rig.Card);
         Assert.False(card.SuccessTick.HasAnimatedProperties);
-        Assert.Equal(("Talk to Clicky", "Hold to talk"), (card.ChapterText.Text, card.TitleText.Text));
+        Assert.Equal(("Talk to Pointling", "Hold to talk"), (card.ChapterText.Text, card.TitleText.Text));
 
         rig.Presenter.HandleSignal(new GuideSignal.TurnFailed("Didn't hear that."));
         Assert.Equal("Didn't hear that.", card.HintText.Text);

@@ -39,7 +39,7 @@ internal static class UiaControlSnapper
                 Trace.WriteLine($"Target snap skipped: {exception.Message}");
                 result.TrySetResult(null);
             }
-        }) { IsBackground = true, Name = "Clicky target snap" };
+        }) { IsBackground = true, Name = "Pointling target snap" };
         automationThread.SetApartmentState(ApartmentState.MTA);
         Stopwatch stopwatch = Stopwatch.StartNew();
         automationThread.Start();

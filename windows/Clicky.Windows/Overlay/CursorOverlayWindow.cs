@@ -32,7 +32,7 @@ internal sealed class CursorOverlayWindow : Window
         this.displayMonitor = displayMonitor;
         this.requestMonitorRefresh = requestMonitorRefresh;
         this.nativeWindowCalls = nativeWindowCalls;
-        Title = $"Clicky cursor overlay - {displayMonitor.DeviceName}";
+        Title = $"Pointling cursor overlay - {displayMonitor.DeviceName}";
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -113,23 +113,23 @@ internal sealed class CursorOverlayWindow : Window
         int previousWindowStyle = nativeWindowCalls.SetWindowLong(overlayWindowHandle, GWL_EXSTYLE,
             extendedWindowStyle | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
         if (previousWindowStyle == 0 && Marshal.GetLastWin32Error() != 0)
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not make the Clicky overlay click-through.");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not make the Pointling overlay click-through.");
 
         // Establish exclusion before showing the HWND so screenshots never capture an unprotected overlay.
         if (!nativeWindowCalls.SetWindowDisplayAffinity(overlayWindowHandle, WDA_EXCLUDEFROMCAPTURE))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not exclude the Clicky overlay from screen capture.");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not exclude the Pointling overlay from screen capture.");
 
         PixelRect monitorBounds = displayMonitor.Bounds;
         if (!nativeWindowCalls.SetWindowPos(overlayWindowHandle, HWND_TOPMOST, monitorBounds.Left, monitorBounds.Top,
                 monitorBounds.Width, monitorBounds.Height, SWP_NOACTIVATE | SWP_FRAMECHANGED))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not position the Clicky overlay on its monitor.");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not position the Pointling overlay on its monitor.");
     }
 
     /// <summary>Restores compositor ordering after another app foregrounds its topmost/fullscreen window.</summary>
     public void RaiseWithoutActivating()
     {
         if (!SetWindowPos(overlayWindowHandle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not restore the Clicky overlay's topmost position.");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not restore the Pointling overlay's topmost position.");
     }
 
     private IntPtr HandleWindowMessage(IntPtr windowHandle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)

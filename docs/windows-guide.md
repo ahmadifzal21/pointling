@@ -1,25 +1,27 @@
-# Clicky for Windows: the complete guide
+# Pointling: the complete guide
 
-Clicky is an AI companion that sits next to your cursor. You hold a key and ask about what's on your screen; Clicky looks
+Pointling is an AI companion that sits next to your cursor. You hold a key and ask about what's on your screen; Pointling looks
 at your monitors, answers out loud, flies its blue cursor to what it's talking about, draws on the screen as it explains,
 and can walk you through a task one step at a time.
 
-This Windows app is built on **Farza's original Clicky for Mac** ([github.com/farzaa/clicky](https://github.com/farzaa/clicky),
-MIT). The idea, the blue-cursor companion, the voice prompt it started from and the pointing format all come from his work.
-This project ports it to Windows and adds walkthroughs, drawing, tools and local speech. It's an independent community
-project, not affiliated with Farza's team or their official app, [HeyClicky](https://www.heyclicky.com/).
+Pointling is an unofficial Windows port of [Clicky](https://github.com/farzaa/clicky), the open-source macOS app created
+by Farza. It is not made by, affiliated with or endorsed by Farza, Humansongs, Inc. or HeyClicky.
+
+The idea, the blue-cursor companion, the voice prompt it started from and the pointing format all come from Farza's work
+(MIT). This project ports it to Windows and adds walkthroughs, drawing, tools and local speech. Earlier builds of this
+port were called "Clicky"; some folder names on your PC still are (see [Files Pointling keeps](#9-files-pointling-keeps)).
 
 **Contents**
 
 1. [Requirements](#1-requirements)
 2. [Install and first run](#2-install-and-first-run)
-3. [Using Clicky](#3-using-clicky)
-4. [What Clicky can show you](#4-what-clicky-can-show-you)
+3. [Using Pointling](#3-using-pointling)
+4. [What Pointling can show you](#4-what-pointling-can-show-you)
 5. [Guided walkthroughs](#5-guided-walkthroughs)
 6. [Tools: memory, clipboard, cards, links, web, background jobs](#6-tools)
 7. [Settings](#7-settings)
 8. [Privacy and safety](#8-privacy-and-safety)
-9. [Files Clicky keeps](#9-files-clicky-keeps)
+9. [Files Pointling keeps](#9-files-pointling-keeps)
 10. [Troubleshooting](#10-troubleshooting)
 11. [How it works inside](#11-how-it-works-inside)
 12. [Building, testing and contributing](#12-building-testing-and-contributing)
@@ -30,9 +32,9 @@ project, not affiliated with Farza's team or their official app, [HeyClicky](htt
 
 - **Windows 10 version 2004 (build 19041) or later, or Windows 11**, 64-bit (x64).
 - **A microphone.**
-- **One AI backend** (Clicky has no AI of its own and stores no API keys for it):
+- **One AI backend** (Pointling has no AI of its own and stores no API keys for it):
   - **Claude Code CLI** (recommended): install [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and run
-    `claude` once to log in. Clicky uses that login.
+    `claude` once to log in. Pointling uses that login.
   - **Codex CLI**: install Codex and log in. It works the same way but is slower to start answering.
   - **An API endpoint** (**API**): any vision model behind an API, in the **OpenAI** format (`/chat/completions`: llama.cpp's
     `llama-server`, LM Studio, Ollama, OpenRouter, OpenAI…) or the **Claude** format (Anthropic's `/messages`: Anthropic's
@@ -48,45 +50,52 @@ A GPU isn't needed. Speech runs on the CPU (Whisper can use a Vulkan GPU if ther
 
 ### Install
 
-1. Open the releases page, [github.com/ahmadifzal21/clicky-windows-releases/releases/latest](https://github.com/ahmadifzal21/clicky-windows-releases/releases/latest),
-   and download **`ClickyApp-win-Setup.exe`** (the other files there are for updates).
+1. Open the releases page, [github.com/ahmadifzal21/pointling-releases/releases/latest](https://github.com/ahmadifzal21/pointling-releases/releases/latest),
+   and download **`PointlingApp-win-Setup.exe`** (the other files there are for updates).
 2. Run it. Windows may show **"Windows protected your PC"** (SmartScreen), because the setup isn't signed with a paid
    code-signing certificate yet. Click **More info**, then **Run anyway**.
-3. Setup installs Clicky for your Windows user only (no admin password), into `%LOCALAPPDATA%\ClickyApp`, adds
-   **Clicky** to the Start menu and to **Settings > Apps > Installed apps**, and starts it. If the .NET 10 Desktop
+3. Setup installs Pointling for your Windows user only (no admin password), into `%LOCALAPPDATA%\PointlingApp`, adds
+   **Pointling** to the Start menu and to **Settings > Apps > Installed apps**, and starts it. If the .NET 10 Desktop
    Runtime isn't on the PC, Setup downloads and installs it first (that one step may ask for permission).
 
 Windows 10 version 2004 or later, or Windows 11, 64-bit, is needed; Setup says so on anything older.
 
 ### Updates
 
-Clicky looks for a new version a minute after it starts and then every 4 hours, and downloads it quietly in the
+Pointling looks for a new version a minute after it starts and then every 4 hours, and downloads it quietly in the
 background. Nothing changes while you use it. When an update is ready:
 
-- the panel (left-click the tray icon) shows **"Clicky 1.2.3 is ready. Restart now?"** with a **Restart** button,
+- the panel (left-click the tray icon) shows **"Pointling 1.2.3 is ready. Restart now?"** with a **Restart** button,
 - the tray menu's first item is **Restart to update to 1.2.3**,
 - and one Windows notification says so.
 
-**Restart** closes Clicky, installs the update and opens it again, in a few seconds. If Clicky is busy (answering,
+**Restart** closes Pointling, installs the update and opens it again, in a few seconds. If Pointling is busy (answering,
 listening, speaking, dictating, taking meeting notes, or running a background job), it says it will restart once it's
 free and waits for that; it never cuts one of those off. If you never press Restart, the update installs the next time
-Clicky starts (after a reboot, or when you quit and open it again). Settings, history, models and logs are kept. The
+Pointling starts (after a reboot, or when you quit and open it again). Settings, history, models and logs are kept. The
 tray icon's tooltip shows the version you are running. A failed check is only written to the log and tried again later.
 
 ### Uninstall
 
-**Settings > Apps > Installed apps > Clicky > Uninstall**. It removes the program folder (`%LOCALAPPDATA%\ClickyApp`), the
+**Settings > Apps > Installed apps > Pointling > Uninstall**. It removes the program folder (`%LOCALAPPDATA%\PointlingApp`), the
 Start menu shortcut and the **Start with Windows** entry. Your settings (`%APPDATA%\Clicky`) and the models, logs and
 meeting notes (`%LOCALAPPDATA%\Clicky`, or the models folder you chose) stay; delete those folders too to remove
 everything.
 
+### Moving from a build called "Clicky"
+
+Earlier builds of this port were called Clicky and installed as **Clicky** (`%LOCALAPPDATA%\ClickyApp`). Pointling is a
+separate install that does not replace it: quit Clicky from its tray menu, uninstall it (**Settings > Apps > Installed
+apps > Clicky > Uninstall**; your data stays), then install Pointling. Pointling keeps using the same settings, history
+and models. Turn **Start with Windows** on again in Pointling's panel, since the old entry belonged to Clicky.
+
 ### Build and start
 
 ```powershell
-git clone https://github.com/ahmadifzal21/clicky-windows.git
-cd clicky-windows\windows
+git clone https://github.com/ahmadifzal21/pointling.git
+cd pointling\windows
 dotnet build Clicky.Windows.sln -c Release
-.\Clicky.Windows\bin\Release\net10.0-windows10.0.22000.0\Clicky.exe
+.\Clicky.Windows\bin\Release\net10.0-windows10.0.22000.0\Pointling.exe
 ```
 
 ### A portable build
@@ -97,20 +106,20 @@ pwsh -File windows\publish.ps1 -Giveaway  # for another PC: includes .NET, so no
 ```
 
 The output is a folder in `windows\publish\` named after the commit, plus a zip of it (with a `.sha256` file) in
-`releases\`. `Clicky.exe` needs the DLLs and the `runtimes\` and `voices\` folders beside it, so copy the whole folder.
+`releases\`. `Pointling.exe` needs the DLLs and the `runtimes\` and `voices\` folders beside it, so copy the whole folder.
 Keep the previous zip until the new build has run for a day: it is the way back.
 
 ### What happens the first time
 
-1. Clicky appears as an icon in the **system tray** (it has no main window). If you don't see it, open the tray's overflow
+1. Pointling appears as an icon in the **system tray** (it has no main window). If you don't see it, open the tray's overflow
    arrow `^`; you can drag the icon onto the taskbar to keep it visible.
 2. It creates its settings file, `%APPDATA%\Clicky\clicky.config.json`, with the defaults.
 3. It downloads the speech models into `%LOCALAPPDATA%\Clicky\models`. Progress shows in the panel (left-click the tray
    icon). Until the voice is ready, replies use the built-in Windows voice.
-4. Windows may ask for microphone access. If Clicky only ever hears silence, check **Settings > Privacy & security >
+4. Windows may ask for microphone access. If Pointling only ever hears silence, check **Settings > Privacy & security >
    Microphone > Let desktop apps access your microphone**.
 5. A small card opens beside the tray icon and offers **Show me around**: a short tour that has you actually do each
-   thing. The chapters are talking (hold the shortcut, watch Clicky point, or type a question), dictating into another
+   thing. The chapters are talking (hold the shortcut, watch Pointling point, or type a question), dictating into another
    app, a practice run of meeting notes, adding a service key, and choosing the AI that answers (Claude Code, Codex or
    an API key) and an optional backup. Every card has
    **Next** and **Back**, **Skip chapter** and **×**. A step you complete for real gets a tick and moves on; nothing
@@ -118,18 +127,18 @@ Keep the previous zip until the new build has run for a day: it is the way back.
    it at the first chapter you haven't finished. It only opens by itself on a first launch (no conversation history
    yet); its progress is in `guide.json` next to the settings file.
 
-Only one Clicky runs at a time; starting it again does nothing.
+Only one Pointling runs at a time; starting it again does nothing.
 
-## 3. Using Clicky
+## 3. Using Pointling
 
 ### Ask with your voice
 
 | Gesture | What happens |
 |---|---|
-| **Hold `Ctrl + Alt`, speak, let go** | Clicky takes a screenshot of every monitor when you press, transcribes while you talk, and answers when you let go. |
+| **Hold `Ctrl + Alt`, speak, let go** | Pointling takes a screenshot of every monitor when you press, transcribes while you talk, and answers when you let go. |
 | **Double-tap `Ctrl + Alt`** | Hands-free: keep talking without holding the keys (up to 60 seconds). Press the shortcut once more to send. |
 | **A quick tap** | Ignored, so brushing the keys doesn't start a turn. |
-| **Press again while Clicky is talking** | Stops the current answer and starts listening to you. |
+| **Press again while Pointling is talking** | Stops the current answer and starts listening to you. |
 
 The shortcut can be changed (see [Settings](#7-settings)), for example to `ctrl+shift+space` or `win+alt+f12`.
 
@@ -142,7 +151,7 @@ line shown long enough to read, without speech.
 ### Point while you ask ("what's this?")
 
 While you hold the talk key, move the mouse over or around what you mean: circle a chart, underline a sentence, scribble
-over a button. Clicky draws a highlighter trail as you move. When you let go, it knows the shape you drew and where, the
+over a button. Pointling draws a highlighter trail as you move. When you let go, it knows the shape you drew and where, the
 trail is painted into the screenshot it sends, and the text under it is read (password boxes are always skipped). So "what
 does this mean?" while circling a word just works.
 
@@ -151,8 +160,8 @@ does this mean?" while circling a word just works.
 **Left-click** the tray icon for the panel:
 
 - **Status**: Ready, listening, thinking, or downloading models.
-- **Show Clicky**: keep the blue cursor on screen all the time, or only while it's answering.
-- **Start with Windows**: open Clicky in the tray when you sign in.
+- **Show Pointling**: keep the blue cursor on screen all the time, or only while it's answering.
+- **Start with Windows**: open Pointling in the tray when you sign in.
 - **AI backends**: which backend answers (**Answer**) and the **Fallback** tried once if the first fails: Claude, Codex,
   API, or None. Below them is a row for the backend that answers, and only for that one: with **Claude**, the Claude model
   (Sonnet, Opus, Haiku); with **Codex**, the Codex model (Luna, Sol, Terra, or Default, which uses your
@@ -163,38 +172,38 @@ does this mean?" while circling a word just works.
   which is faster. The panel says so under the pickers, and each decision is a `Route:` line in the log. Change or turn it off with `jobRouting.complex`.
 - **Open config file**, **Open memory file**.
 - **Background jobs**: the jobs list, **Open jobs folder**, **Stop running jobs**.
-- **Quit Clicky**.
+- **Quit Pointling**.
 
 **Right-click** for the menu: the same pickers (Answer, Fallback, and the answering backend's row), Start with Windows, **Instant listening**, **Show conversation**, **Clear conversation history…**, Open config file, Ask about my screen…, Test pointing, Speak test line, Save debug
-screenshots, Quit Clicky.
+screenshots, Quit Pointling.
 
 ### Looking back at a conversation
 
 Rest the pointer at the **top centre of your main screen**. A thin bar appears and fills over half a second, then the
-conversation drops down: your questions on the right, Clicky's answers on the left, each with a **Copy** button when you
+conversation drops down: your questions on the right, Pointling's answers on the left, each with a **Copy** button when you
 hover it. The arrows in its header step to older and newer conversations. Move the pointer away and it closes half a second
 later.
 
-- A new conversation starts when Clicky starts, or after 30 minutes without a question.
+- A new conversation starts when Pointling starts, or after 30 minutes without a question.
 - It doesn't open while you drag a window (a mouse button is held) or while a fullscreen game, video or presentation is in
   front, and it lets clicks through to the app below while it's closed.
 - Without the mouse: tray menu > **Show conversation** opens it with the keyboard on your latest question and answer.
   **Up** and **Down** move between turns, **Tab** reaches that turn's **Copy** (Enter or Space copies), and **Esc** closes
   it and puts the keyboard back in the app you were using. Narrator reads each turn as "You, 2:14 PM: your question.
-  Clicky: the answer".
-- Like the rest of Clicky, it is left out of screenshots, so the AI never sees it.
+  Pointling: the answer".
+- Like the rest of Pointling, it is left out of screenshots, so the AI never sees it.
 
 ### What goes with each question
 
 Besides your words and the screenshots, every question carries a short line of context: the time, the app in front and its
 window title, whether you spoke or typed, and the walkthrough step. If Chrome or Edge is in front, the page's address, title
 and visible text are read too (it can be turned off, see `readBrowserPage`). Your saved memory and your background jobs'
-status go along as well. That's why Clicky can say "in VS Code, press Ctrl+K then Ctrl+T" rather than guessing which app
+status go along as well. That's why Pointling can say "in VS Code, press Ctrl+K then Ctrl+T" rather than guessing which app
 you mean.
 
-## 4. What Clicky can show you
+## 4. What Pointling can show you
 
-Clicky doesn't just talk. Each answer is a short script of spoken lines, and each line can bring drawings with it. They
+Pointling doesn't just talk. Each answer is a short script of spoken lines, and each line can bring drawings with it. They
 appear while that line is being spoken, so the drawing follows the words like someone sketching as they explain.
 
 | Mark | Looks like | Used for |
@@ -214,18 +223,18 @@ appear while that line is being spoken, so the drawing follows the words like so
 Drawings work on every monitor and at any display scaling. They disappear once the screen changes under them (you click,
 switch apps, or move the window), so they never point at something that's no longer there, and otherwise fade out 30
 seconds after the last one is drawn. That includes a guided step's circle: if you don't click it within 30 seconds, it
-fades and Clicky stops waiting for that step. Clicky's own drawings are
+fades and Pointling stops waiting for that step. Pointling's own drawings are
 excluded from its screenshots, so it never confuses them with your apps.
 
 ## 5. Guided walkthroughs
 
 Ask how to do something that takes several steps ("export this as a PDF", "turn on dark mode", "bookmark this page") and
-Clicky guides you **one step at a time**, the way a friend next to you would:
+Pointling guides you **one step at a time**, the way a friend next to you would:
 
 1. It looks at your screen and tells you only the **next step you can do right now**.
 2. If that step is a click, it puts a **ring on the exact button**. The ring is snapped to the real control on screen, so it
    fits the button even when the AI's guess was a few pixels off.
-3. **You do the step.** Clicky notices:
+3. **You do the step.** Pointling notices:
    - **you clicked the ringed button** (or rested the mouse on it, when the step is "hover over this");
    - **you did something else that changed the screen**, like scrolling, choosing from a dropdown or typing in a box, when
      the step had no button to ring;
@@ -249,12 +258,12 @@ screen to settle.
 
 ## 6. Tools
 
-Clicky can do a few things for you, not only explain. Anything with a lasting effect needs your **own click** whenever text
+Pointling can do a few things for you, not only explain. Anything with a lasting effect needs your **own click** whenever text
 from a web page, a search or your screen could have suggested it (see [Privacy and safety](#8-privacy-and-safety)).
 
 ### Memory
 
-Say "remember that I use the Dvorak layout" or "remember my project is called Atlas". Clicky keeps one fact per line in a
+Say "remember that I use the Dvorak layout" or "remember my project is called Atlas". Pointling keeps one fact per line in a
 plain text file, `memory.md`, next to its settings file, and reads it with every question. "Forget that…" removes a fact.
 Open the file from the panel (**Open memory file**) to read or edit it yourself.
 
@@ -274,27 +283,27 @@ Open the file from the panel (**Open memory file**) to read or edit it yourself.
 
 ### Web search and page reading
 
-- With Claude, Clicky can **search the web** when your question needs fresh facts (prices, versions, news). With Codex it
+- With Claude, Pointling can **search the web** when your question needs fresh facts (prices, versions, news). With Codex it
   uses Codex's own search. Fetching arbitrary web pages is deliberately not allowed.
 - When Chrome or Edge is in front, the **visible text of the page** goes with your question, so "summarize this article" or
   "what does this error mean?" works without copying anything.
 
 ### Background jobs
 
-For bigger tasks ("write a script that renames these photos by date", "draft a reply to this and save it"), Clicky can start
+For bigger tasks ("write a script that renames these photos by date", "draft a reply to this and save it"), Pointling can start
 a **background job**: a separate Claude Code (or Codex) agent that works for minutes while you carry on.
 
 - It **asks first**, and the job starts only when you click **Start** on its card.
 - Each job works inside its own folder, `%USERPROFILE%\Clicky Jobs\<job>`. A Claude job can read, edit and write files
   there and search the web; it can't run commands or read files elsewhere. A Codex job runs in Codex's `workspace-write`
   sandbox: it can run commands, but can only write inside its folder.
-- Clicky tells you when a job needs you or has finished, and shows its result on a card.
+- Pointling tells you when a job needs you or has finished, and shows its result on a card.
 - The panel lists jobs and has **Open jobs folder** and **Stop running jobs**.
 
 ## 7. Settings
 
 Most settings are in the panel. Everything else is in `%APPDATA%\Clicky\clicky.config.json` (tray menu > **Open config
-file**). Edit it with Clicky closed, or restart Clicky afterwards.
+file**). Edit it with Pointling closed, or restart Pointling afterwards.
 
 ```json
 {
@@ -318,11 +327,11 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | `jobRouting.answer` / `.fallback` | Which backend answers questions, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `api-endpoint` (fallback can be `null`). |
 | `jobRouting.complex` | The backend for questions the keyword rule calls complex (default `codex-cli`). `null`, or the same as `answer`, sends every question to `answer`. If it fails, the fallback is tried, or `answer` when the fallback is the same backend. |
 | `pushToTalkShortcut` | The talk key, e.g. `ctrl+alt`, `ctrl+shift+space`, `win+alt+f12`. |
-| `isClickyCursorAlwaysVisible` | Keep the blue cursor on screen ("Show Clicky"). |
-| `startWithWindows` | Start Clicky when you sign in. |
+| `isClickyCursorAlwaysVisible` | Keep the blue cursor on screen ("Show Pointling"). |
+| `startWithWindows` | Start Pointling when you sign in. |
 | `readBrowserPage` | Send the visible text of the Chrome or Edge page with each question. |
 | `saveTurns` | Developer option: save each turn's screenshots, request and reply to `%LOCALAPPDATA%\Clicky\turns` (for the bench). Off by default. |
-| `logText` | Developer option: also write what you said, Clicky's replies, dictated text and remembered facts to the log, for debugging. Off by default: the log then holds timings, lengths and names only. Replaces `dictation.logText`. |
+| `logText` | Developer option: also write what you said, Pointling's replies, dictated text and remembered facts to the log, for debugging. Off by default: the log then holds timings, lengths and names only. Replaces `dictation.logText`. |
 | `claudeCodeCli.model` | `sonnet` (default, fastest), `opus` (about 1 s slower, points better) or `haiku` (no faster here). Any Claude Code model name works. |
 | `codexCli.model` | `gpt-6-luna` (default: the fastest and most accurate Codex model in the bench), `gpt-6.1-sol`, `gpt-6.1-terra`, any other Codex model, or `null` for your `~/.codex/config.toml` choice. |
 | `claudeCodeCli.effort` | How long Claude thinks: `low` (default, fastest), `medium`, `high`. |
@@ -333,15 +342,15 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | `apiEndpoint.baseUrl` / `.model` / `.apiKey` | Where the API backend sends questions, usually ending in `/v1`. It must be `https://` unless the server is on this PC (`127.0.0.1` / `localhost`), so your key and screenshots never cross the network unencrypted; redirects aren't followed. See the provider table below. Leave `model` empty only for servers that use their loaded model. The model must accept images. |
 | `voice.speechToText` | `foundry-local` (default: Foundry Local's streaming speech model, with Whisper as fallback), or `whisper-local`. |
 | `voice.whisperModel` | `base.en` (about 140 MB) or `small.en` (about 470 MB, more accurate). |
-| `voice.kokoroVoice` | Clicky speaks with Kokoro, on your PC. The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
-| `voice.instantListening` | Keep the microphone open while Clicky runs, so every press records at once, including the 0.3 s before it. Off by default: Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality. When off, the microphone stays open for 2 minutes after each question, so follow-ups start at once, and Clicky keeps it open for 10 seconds after it starts, so the first press of the session isn't slower (the microphone icon shows for those 10 seconds). |
+| `voice.kokoroVoice` | Pointling speaks with Kokoro, on your PC. The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
+| `voice.instantListening` | Keep the microphone open while Pointling runs, so every press records at once, including the 0.3 s before it. Off by default: Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality. When off, the microphone stays open for 2 minutes after each question, so follow-ups start at once, and Pointling keeps it open for 10 seconds after it starts, so the first press of the session isn't slower (the microphone icon shows for those 10 seconds). |
 | `agents.backend` / `model` / `jobsFolder` | Which CLI runs background jobs, its model, and where job folders go. |
 | `history.keep` | Save each question and answer (text only, encrypted for your Windows account) so you can look back at earlier conversations. Off keeps only this run's, in memory. |
 | `history.hoverReveal` | Resting the pointer at the top centre of the main screen opens the conversation. Off: only the tray menu opens it. |
 | `history.revealSeconds` | How long the pointer must rest there first (0.3 to 5, default 0.5). |
-| `history.retentionDays` | Saved conversations older than this are deleted when Clicky starts (default 30; 0 keeps them all). |
+| `history.retentionDays` | Saved conversations older than this are deleted when Pointling starts (default 30; 0 keeps them all). |
 | `dictation.speechModel` | What hears the dictation notepad: `nemotron` (default: words appear as you speak), `parakeet` (more accurate and punctuates; about 670 MB downloaded the first time you pick it; words appear at each pause), or `api` (the API below: the audio leaves your PC and the words appear when you stop). The tray's **Dictation model** menu, the companion panel and the buttons at the bottom of the notepad all set it; a change made mid-note applies from the next note. If Parakeet is still loading or the API fails, Nemotron hears the note. |
-| `dictation.api.baseUrl` / `.model` / `.apiKey` | Any OpenAI-compatible transcription API, the kind OpenWhispr and VoiceInk call: OpenAI (`https://api.openai.com/v1`, `gpt-4o-mini-transcribe`), Groq (`https://api.groq.com/openai/v1`, `whisper-large-v3-turbo`), or a server on this PC such as speaches (`http://127.0.0.1:8000/v1`). It must be `https://` unless the server is on this PC; redirects aren't followed. Put the key in as plain text: Clicky encrypts it for your Windows account (`dpapi:...`) the next time it reads the file. Paid APIs charge per minute of audio. |
+| `dictation.api.baseUrl` / `.model` / `.apiKey` | Any OpenAI-compatible transcription API, the kind OpenWhispr and VoiceInk call: OpenAI (`https://api.openai.com/v1`, `gpt-4o-mini-transcribe`), Groq (`https://api.groq.com/openai/v1`, `whisper-large-v3-turbo`), or a server on this PC such as speaches (`http://127.0.0.1:8000/v1`). It must be `https://` unless the server is on this PC; redirects aren't followed. Put the key in as plain text: Pointling encrypts it for your Windows account (`dpapi:...`) the next time it reads the file. Paid APIs charge per minute of audio. |
 | `dictation.api.language` / `.prompt` / `.timeoutSeconds` | The spoken language as an ISO code (`en`; empty lets the API detect it), words to expect such as names, and how long to wait for the API (default 60 s). |
 
 | Provider | `apiFormat` | `baseUrl` | Key | `model` |
@@ -353,7 +362,7 @@ file**). Edit it with Clicky closed, or restart Clicky afterwards.
 | OpenAI (paid) | `openai` | `https://api.openai.com/v1` | required | required; reasoning models get `max_completion_tokens` automatically |
 | Anthropic (paid) | `anthropic` | `https://api.anthropic.com/v1` | required | required, e.g. `claude-sonnet-5-5` |
 
-Azure OpenAI isn't supported: it uses deployment URLs and an `api-key` header. Paid APIs charge their normal price for every question: Clicky's ~5k-token instructions plus one image per screen.
+Azure OpenAI isn't supported: it uses deployment URLs and an `api-key` header. Paid APIs charge their normal price for every question: Pointling's ~5k-token instructions plus one image per screen.
 
 ## 8. Privacy and safety
 
@@ -361,47 +370,50 @@ Azure OpenAI isn't supported: it uses deployment URLs and an `api-key` header. P
 in front, your memory file) go to the AI backend you chose: Anthropic through Claude Code, OpenAI through Codex, or the
 API endpoint you set up (and, for a service like OpenRouter, the model's company). Speech-to-text and text-to-speech always stay on your PC.
 
-**What Clicky can and can't do on its own.**
+**What Pointling can and can't do on its own.**
 
 - It can't run programs, run commands, or open files. The only links it can open are `https`, `http` and `ms-settings`.
 - Web links and background jobs always wait for your click on a card.
-- When text Clicky didn't get from you (a browser page, web search results, or text read from under your highlight)
+- When text Pointling didn't get from you (a browser page, web search results, or text read from under your highlight)
   reached the AI, side effects need your click on a card, both in that answer and for a while after it: copying, starting or
-  messaging jobs. Remembering and forgetting are refused during that time. This stops a web page from talking Clicky into
+  messaging jobs. Remembering and forgetting are refused during that time. This stops a web page from talking Pointling into
   doing things for it.
 - Background jobs are confined to their own folder (Claude jobs have no shell; Codex jobs use Codex's sandbox).
 
-**What stays visible only to you.** Clicky's cursor, drawings and panel are excluded from screenshots and screen sharing.
+**What stays visible only to you.** Pointling's cursor, drawings and panel are excluded from screenshots and screen sharing.
 Text read from under your highlight is never written to the log, and password boxes are never read.
 
 **Logs.** `%LOCALAPPDATA%\Clicky\logs` (one file per day; files more than 7 days old are deleted) holds timings and status
-lines. What you said and what Clicky answered go there only with `logText` on. Read a log before sharing it.
+lines. What you said and what Pointling answered go there only with `logText` on. Read a log before sharing it.
 
-## 9. Files Clicky keeps
+## 9. Files Pointling keeps
+
+The data folders are still named `Clicky`, from before the rename, so your settings, history, models and logs carry over
+unchanged. Only the installed program moved (to `%LOCALAPPDATA%\PointlingApp`).
 
 | Path | What |
 |---|---|
-| `%APPDATA%\Clicky\clicky.config.json` | Settings. A `clicky.config.json` next to `Clicky.exe` takes precedence (handy for a portable copy). |
-| `%APPDATA%\Clicky\memory.md` | What you asked Clicky to remember (next to the config file in use). |
+| `%APPDATA%\Clicky\clicky.config.json` | Settings. A `clicky.config.json` next to `Pointling.exe` takes precedence (handy for a portable copy). |
+| `%APPDATA%\Clicky\memory.md` | What you asked Pointling to remember (next to the config file in use). |
 | `%APPDATA%\Clicky\history` | Your conversations, one file per conversation, encrypted for your Windows account; text only, never screenshots. Kept 30 days. Tray menu > **Clear conversation history…** deletes them all. |
 | `%APPDATA%\Clicky\guide.json` | Whether the first-run tour was offered and which chapters you finished (next to the config file in use). Delete it, with no conversation history, to see the tour again on the next start. |
 | `%LOCALAPPDATA%\Clicky\models` | Speech models (Foundry Local, Whisper, Kokoro). Delete to re-download. |
 | `%LOCALAPPDATA%\Clicky\logs` | Daily logs, 7 days. |
 | `%LOCALAPPDATA%\Clicky\turns` | Saved turns, only if `saveTurns` is on. |
 | `%USERPROFILE%\Clicky Jobs` | One folder per background job. |
-| `%LOCALAPPDATA%\ClickyApp` | The installed program and its downloaded updates (Setup's copy only). Uninstall removes it; nothing of yours is kept there. |
+| `%LOCALAPPDATA%\PointlingApp` | The installed program and its downloaded updates (Setup's copy only). Uninstall removes it; nothing of yours is kept there. |
 
 ## 10. Troubleshooting
 
 | Problem | What to check |
 |---|---|
-| Nothing happens when I hold the keys | Is Clicky in the tray? Is another app using `Ctrl + Alt`? Try another `pushToTalkShortcut`. Apps running as administrator don't pass keys to a normal app; run Clicky as administrator too if you need it there. |
+| Nothing happens when I hold the keys | Is Pointling in the tray? Is another app using `Ctrl + Alt`? Try another `pushToTalkShortcut`. Apps running as administrator don't pass keys to a normal app; run Pointling as administrator too if you need it there. |
 | It hears only silence | Windows microphone privacy setting (see [first run](#what-happens-the-first-time)) and the default input device in Sound settings. |
 | "Claude Code was not found" | Install Claude Code, or set `claudeCodeCli.executablePath` to the full path of `claude.exe` / `claude.cmd`. |
 | "Claude Code is not logged in" | Run `claude` in a terminal and log in, then ask again. |
 | Answers are slow | Use Claude rather than Codex for **Answer** (Codex takes about 6 to 8 s before its first word, Claude about 2). Keep `effort` at `low`. Model choice changes speed by only about 1 s. |
 | The voice sounds robotic | The Kokoro voice is still downloading; the Windows voice fills in until then. |
-| The ring is in the wrong place | Use **Test pointing** in the tray menu to check pointing on each monitor, and **Save debug screenshots** to see what Clicky saw. |
+| The ring is in the wrong place | Use **Test pointing** in the tray menu to check pointing on each monitor, and **Save debug screenshots** to see what Pointling saw. |
 | A walkthrough step didn't move on | It moves on after a click on the ring, or after a click or scroll that visibly changes the screen. Typing alone doesn't count; ask "next?" by voice. |
 
 When reporting a problem, the day's log in `%LOCALAPPDATA%\Clicky\logs` shows each turn's timings and the raw reply.
@@ -442,7 +454,7 @@ Let go ──► question + screenshots + [context] ──► Claude Code / Code
 | `Tray/`, `Configuration/`, `Display/`, `Logging/` | Tray icon and panel, settings, monitor and DPI handling, daily logs. |
 
 **The reply script.** The AI answers with a fenced block of calls such as `say("…")`, `ring(x, y, r)`,
-`click(x1, y1, x2, y2, "label")`, `card(…)`, `remember(…)`, `seen("…")`. Clicky reads it with its own small tokenizer that
+`click(x1, y1, x2, y2, "label")`, `card(…)`, `remember(…)`, `seen("…")`. Pointling reads it with its own small tokenizer that
 only understands strings, numbers and lists. It never runs it as code, and unknown calls are ignored. Coordinates are in
 screenshot pixels and are mapped to each monitor's physical pixels, whatever its scaling. Plain text and the original
 `[POINT:x,y:label]` tags from the Mac app still work.
@@ -473,5 +485,7 @@ Pull requests are welcome. Please keep the safety rules in [section 8](#8-privac
 
 ---
 
-Clicky was created by [Farza](https://github.com/farzaa); the original Mac app lives at
-[github.com/farzaa/clicky](https://github.com/farzaa/clicky). This Windows version is MIT licensed, like the original.
+Pointling is an unofficial Windows port of [Clicky](https://github.com/farzaa/clicky), the open-source macOS app created
+by [Farza](https://github.com/farzaa); the original Mac app lives there. Pointling is source-available for personal and
+non-commercial use (PolyForm Noncommercial 1.0.0); the parts that come from Farza's Clicky stay MIT. See
+[LICENSE](../LICENSE).

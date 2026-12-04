@@ -25,7 +25,7 @@ internal static class ModelFileDownload
         ModelsFolderPath = ResolveModelsFolderPath(configuredModelsFolder);
         if (ModelsFolderPath == DefaultModelsFolderPath && !string.IsNullOrWhiteSpace(configuredModelsFolder))
         {
-            Console.WriteLine($"Clicky config: modelsFolder \"{configuredModelsFolder}\" isn't a full path like D:\\ClickyData\\models; using {DefaultModelsFolderPath}.");
+            Console.WriteLine($"Pointling config: modelsFolder \"{configuredModelsFolder}\" isn't a full path like D:\\ClickyData\\models; using {DefaultModelsFolderPath}.");
         }
     }
 

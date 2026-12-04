@@ -197,7 +197,7 @@ internal sealed class MicrophoneRecorder : IDisposable
         int inputDeviceCount = getInputDeviceCount();
         if (inputDeviceCount == 0)
         {
-            throw new MicrophoneUnavailableException("Clicky can't find a microphone. Plug one in or turn one on in Windows sound settings.");
+            throw new MicrophoneUnavailableException("Pointling can't find a microphone. Plug one in or turn one on in Windows sound settings.");
         }
 
         Stopwatch openStopwatch = Stopwatch.StartNew();
@@ -218,7 +218,7 @@ internal sealed class MicrophoneRecorder : IDisposable
             microphone.WaveIn.Dispose();
             string? privacyMessage = MicrophonePrivacy.GetBlockedMessage();
             throw new MicrophoneUnavailableException(
-                privacyMessage ?? $"Clicky couldn't open the microphone ({mmException.Result}). Another app may be using it exclusively.",
+                privacyMessage ?? $"Pointling couldn't open the microphone ({mmException.Result}). Another app may be using it exclusively.",
                 mmException);
         }
 

@@ -8,7 +8,7 @@ namespace Clicky.Windows.Tests;
 public class AnthropicMessagesProtocolTests
 {
     private static readonly CompanionChatRequest SampleRequest = new(
-        "You are Clicky.",
+        "You are Pointling.",
         [new([0xFF, 0xD8, 0x01], "screen 1 of 1 — cursor is on this screen")],
         [new("what is this?", "a settings window")],
         "where is save?");
@@ -31,7 +31,7 @@ public class AnthropicMessagesProtocolTests
         Assert.Equal("claude-test", root.GetProperty("model").GetString());
         Assert.Equal(1024, root.GetProperty("max_tokens").GetInt32());
         Assert.True(root.GetProperty("stream").GetBoolean());
-        Assert.Equal("You are Clicky.", root.GetProperty("system").GetString());
+        Assert.Equal("You are Pointling.", root.GetProperty("system").GetString());
         using JsonDocument shortReply = JsonDocument.Parse(AnthropicMessagesProtocol.BuildRequestJson(SampleRequest, "claude-test", maxTokens: 300));
         Assert.Equal(300, shortReply.RootElement.GetProperty("max_tokens").GetInt32()); // apiEndpoint.maxTokens
 

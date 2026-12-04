@@ -24,7 +24,7 @@ internal static class DictateChapter
                 Action = new GuideAction("Open Notepad", GuideActionIds.OpenNotepad),
                 IsDone = signal => signal is GuideSignal.OtherAppFocused
             },
-            new("2.2", "Speak, Clicky types", $"Press {string.Join(" + ", dictationKeys)}, talk, press it again. Your words land where you were.")
+            new("2.2", "Speak, Pointling types", $"Press {string.Join(" + ", dictationKeys)}, talk, press it again. Your words land where you were.")
             {
                 Keys = dictationKeys,
                 IsDone = signal => signal is GuideSignal.DictationFinished { Result: TextInsertionResult.Inserted },

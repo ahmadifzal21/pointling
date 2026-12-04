@@ -19,7 +19,7 @@ internal sealed class ResultCardWindow : Window
 
     private ResultCardWindow(string title, string body, string? actionLabel, Action? action, Func<string, bool> copyText)
     {
-        Title = "Clicky result";
+        Title = "Pointling result";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;

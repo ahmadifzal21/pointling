@@ -18,7 +18,7 @@ public sealed class GuideCardWindowTests
     private static readonly GuideStep HoldStep = new("1.1", "Hold to talk", "Hold Ctrl + Alt, ask, then let go.") { Keys = ["Ctrl", "Alt"] };
 
     private static GuideCardContent Content(GuideStep step, int stepNumber = 2, int stepCount = 3, bool canGoBack = true, string? hint = null) =>
-        new("Talk to Clicky", step, hint, stepNumber, stepCount, canGoBack);
+        new("Talk to Pointling", step, hint, stepNumber, stepCount, canGoBack);
 
     [Fact]
     public void AStep_FillsTheCard_AndNamesItsLiveRegion() => StaTestThread.Run(() =>
@@ -26,7 +26,7 @@ public sealed class GuideCardWindowTests
         GuideCardWindow card = new(Animated);
         card.ShowStep(Content(HoldStep, canGoBack: false), celebrate: false);
 
-        Assert.Equal(("Talk to Clicky", "Hold to talk", "Hold Ctrl + Alt, ask, then let go."), (card.ChapterText.Text, card.TitleText.Text, card.BodyText.Text));
+        Assert.Equal(("Talk to Pointling", "Hold to talk", "Hold Ctrl + Alt, ask, then let go."), (card.ChapterText.Text, card.TitleText.Text, card.BodyText.Text));
         Assert.Equal("Step 2 of 3", card.ProgressText.Text);
         Assert.Equal(3, card.ProgressDots.Children.Count);
         Assert.Equal(["Ctrl", "Alt"], card.KeyCaps.Select(keyCap => ((TextBlock)keyCap.Child).Text));
@@ -60,7 +60,7 @@ public sealed class GuideCardWindowTests
         card.ShowStep(Content(HoldStep), celebrate: false);
         foreach (Button button in new[] { card.BackButton, card.NextButton, card.SkipButton, card.CloseButton }) Click(button);
 
-        card.ShowStep(Content(new GuideStep("0.1", "Clicky is in your tray", "Click it.") { NextLabel = "Show me around", CloseLabel = "Later" }, 1, 1), celebrate: false);
+        card.ShowStep(Content(new GuideStep("0.1", "Pointling is in your tray", "Click it.") { NextLabel = "Show me around", CloseLabel = "Later" }, 1, 1), celebrate: false);
         Assert.Equal(("Show me around", "Later", Visibility.Visible), (card.NextButton.Content, card.SkipButton.Content, card.SkipButton.Visibility));
         Assert.Equal(Visibility.Collapsed, card.KeysPanel.Visibility);
         Click(card.SkipButton);
@@ -118,7 +118,7 @@ public sealed class GuideCardWindowTests
         GuideCardWindow card = new(Animated);
         List<string> chosen = [];
         card.ChoiceRequested += chosen.Add;
-        GuideStep pick = new("5.8", "Pick a backup (optional)", "If your main AI fails, Clicky asks this one instead.")
+        GuideStep pick = new("5.8", "Pick a backup (optional)", "If your main AI fails, Pointling asks this one instead.")
         {
             Choices = [new("claude", "Claude Code"), new("codex", "Codex"), new("api", "API key"), new("none", "No backup")],
             Action = new GuideAction("Open Settings", GuideActionIds.OpenApiSettings)

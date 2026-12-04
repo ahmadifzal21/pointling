@@ -93,7 +93,7 @@ internal sealed class GlobalMouseHook : IDisposable, Companion.IMouseEventSource
     private void StartHookThread()
     {
         using ManualResetEventSlim hookInstallAttempted = new();
-        hookThread = new Thread(() => RunHookMessageLoop(hookInstallAttempted)) { IsBackground = true, Name = "Clicky mouse hook" };
+        hookThread = new Thread(() => RunHookMessageLoop(hookInstallAttempted)) { IsBackground = true, Name = "Pointling mouse hook" };
         hookThread.Start();
         hookInstallAttempted.Wait();
     }

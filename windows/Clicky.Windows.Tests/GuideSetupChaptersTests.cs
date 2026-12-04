@@ -403,11 +403,11 @@ public sealed class GuideSetupChaptersTests
         Assert.Equal(new GuideAction("Open Settings", GuideActionIds.OpenApiSettings), key.Action);
         Assert.Contains("paste your key and the model, then press Test", key.Body);
         Assert.True(key.IsDone(new GuideSignal.KeyChecked("apiEndpoint.apiKey", true, "Works: m answered (api.openai.com).")));
-        Assert.False(key.IsDone(new GuideSignal.KeyChecked("apiEndpoint.apiKey", false, "m can't read images; Clicky needs one that can.")));
+        Assert.False(key.IsDone(new GuideSignal.KeyChecked("apiEndpoint.apiKey", false, "m can't read images; Pointling needs one that can.")));
         Assert.False(key.IsDone(new GuideSignal.KeyChecked("dictation.api.apiKey", true, "The key works.")));
         Assert.False(key.IsDone(new GuideSignal.ReplyReady()));
-        Assert.Equal("m can't read images; Clicky needs one that can.",
-            key.StuckHint(new GuideSignal.KeyChecked("apiEndpoint.apiKey", false, "m can't read images; Clicky needs one that can.")));
+        Assert.Equal("m can't read images; Pointling needs one that can.",
+            key.StuckHint(new GuideSignal.KeyChecked("apiEndpoint.apiKey", false, "m can't read images; Pointling needs one that can.")));
         Assert.Null(key.StuckHint(new GuideSignal.KeyChecked("dictation.api.apiKey", false, "No.")));
         Assert.Null(key.StuckHint(new GuideSignal.ReplyReady()));
     }

@@ -591,7 +591,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         if (isLoadedModelV11 is { } loadedV11 && loadedV11 != isV11Voice)
         {
             selectedKokoroVoice = null;
-            ReportStatus($"Restart Clicky to use the Kokoro voice \"{kokoroVoiceName}\" (it needs the other voice model); using the Windows voice.");
+            ReportStatus($"Restart Pointling to use the Kokoro voice \"{kokoroVoiceName}\" (it needs the other voice model); using the Windows voice.");
             return;
         }
         if (isV11Voice)

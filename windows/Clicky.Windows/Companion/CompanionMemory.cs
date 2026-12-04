@@ -90,7 +90,7 @@ internal sealed class CompanionMemory(string memoryFilePath)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(memoryFilePath)!);
                 File.WriteAllLines(memoryFilePath,
-                    ["# What Clicky remembers about you. One fact per line; edit or delete freely.", .. facts.Select(fact => "- " + fact)]);
+                    ["# What Pointling remembers about you. One fact per line; edit or delete freely.", .. facts.Select(fact => "- " + fact)]);
             }
             catch (IOException exception)
             {

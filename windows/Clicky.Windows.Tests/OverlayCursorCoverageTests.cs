@@ -23,7 +23,7 @@ public sealed class OverlayCursorCoverageTests
     [Theory]
     [InlineData("style", "click-through")]
     [InlineData("affinity", "screen capture")]
-    [InlineData("position", "position the Clicky overlay")]
+    [InlineData("position", "position the Pointling overlay")]
     public void AWin32CallThatFails_StopsTheOverlayShowing_AndSaysWhich(string failingCall, string reason) => OverlayTestThread.Run(() =>
     {
         CursorOverlayWindow cursorOverlayWindow = new(OverlayTestThread.OffScreenMonitor(-20000), () => { }, OverlayTestThread.FailingCalls(failingCall));
@@ -115,7 +115,7 @@ public sealed class OverlayCursorCoverageTests
         rig.Manager.Dispose();
 
         Assert.Equal([rig.Hook], rig.RemovedHooks);
-        Assert.Single(rig.TraceCapture.Messages, message => message.Contains("Could not remove the Clicky foreground event hook"));
+        Assert.Single(rig.TraceCapture.Messages, message => message.Contains("Could not remove the Pointling foreground event hook"));
     });
 
     [Fact]
@@ -150,7 +150,7 @@ public sealed class OverlayCursorCoverageTests
         rig.ForegroundChanged!(IntPtr.Zero, 3, IntPtr.Zero, 0, 0, 0, 0);
         StaTestThread.DrainDispatcher();
 
-        Assert.Contains(rig.TraceCapture.Messages, message => message.Contains("Could not restore the Clicky overlay's topmost position"));
+        Assert.Contains(rig.TraceCapture.Messages, message => message.Contains("Could not restore the Pointling overlay's topmost position"));
         Assert.True(OverlayTestThread.IsTopmost(secondWindow));
     });
 
@@ -186,7 +186,7 @@ public sealed class OverlayCursorCoverageTests
         rig.Manager.WarmUp();
         StaTestThread.DrainDispatcher();
 
-        Assert.Equal(2, rig.TraceCapture.Messages.Count(message => message.Contains("Could not warm up a Clicky overlay")));
+        Assert.Equal(2, rig.TraceCapture.Messages.Count(message => message.Contains("Could not warm up a Pointling overlay")));
         Assert.False(rig.Manager.IsOverlayVisible);
     });
 
@@ -198,7 +198,7 @@ public sealed class OverlayCursorCoverageTests
 
         rig.Manager.ShowTransiently();
 
-        Assert.Equal(2, rig.TraceCapture.Messages.Count(message => message.Contains("Could not show a Clicky overlay")));
+        Assert.Equal(2, rig.TraceCapture.Messages.Count(message => message.Contains("Could not show a Pointling overlay")));
         Assert.True(rig.Manager.IsOverlayVisible); // The buddy's state still follows the press; only the windows are missing.
     });
 
@@ -320,7 +320,7 @@ public sealed class OverlayCursorCoverageTests
     {
         using ManagerRig rig = new() { FailToCreate = true };
         rig.Start(isCursorAlwaysVisible: false);
-        Assert.Contains(rig.TraceCapture.Messages, message => message.Contains("Could not rebuild Clicky overlays"));
+        Assert.Contains(rig.TraceCapture.Messages, message => message.Contains("Could not rebuild Pointling overlays"));
         Assert.Empty(rig.CreatedWindows);
         rig.Manager.ShowTransiently(); // Visible, with nothing to show yet.
 
@@ -502,7 +502,7 @@ public sealed class OverlayCursorCoverageTests
         });
 
         tour.Run();
-        Assert.Contains(traceCapture.Messages, message => message.Contains("Clicky pointing test stopped: the overlay went away"));
+        Assert.Contains(traceCapture.Messages, message => message.Contains("Pointling pointing test stopped: the overlay went away"));
         tour.Run();
         Assert.Equal(2, waits);
     });

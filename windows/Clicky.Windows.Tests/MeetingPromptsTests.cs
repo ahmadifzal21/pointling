@@ -13,7 +13,7 @@ public class MeetingPromptsTests
     {
         string prompt = MeetingPrompts.LiveAnswerSystemPrompt("  === deck.pdf ===\n[page 2]\nTeam plan: 12 per seat  ");
 
-        Assert.StartsWith("You are Clicky's meeting copilot.", prompt);
+        Assert.StartsWith("You are Pointling's meeting copilot.", prompt);
         Assert.EndsWith("<meeting_documents>\n=== deck.pdf ===\n[page 2]\nTeam plan: 12 per seat\n</meeting_documents>", prompt);
         Assert.DoesNotContain('\r', prompt);
         Assert.Contains("at most 12 words", prompt);

@@ -366,7 +366,7 @@ public sealed class VoiceKokoroCoverageTests : IDisposable
 
         Assert.True(soundStarted);
         Assert.True(model.SynthesizeCallCount >= 2, "warm-up and the line");
-        lock (statuses) Assert.StartsWith("Restart Clicky to use the Kokoro voice \"af_heart\"", statuses[^1]);
+        lock (statuses) Assert.StartsWith("Restart Pointling to use the Kokoro voice \"af_heart\"", statuses[^1]);
         speaker.Dispose();
     }
 

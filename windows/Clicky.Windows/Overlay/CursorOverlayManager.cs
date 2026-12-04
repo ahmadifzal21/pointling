@@ -60,7 +60,7 @@ internal sealed class CursorOverlayManager : IDisposable
         foregroundChangedCallback = HandleForegroundChanged;
         foregroundEventHook = watchForegroundChanges(foregroundChangedCallback);
         if (foregroundEventHook == IntPtr.Zero)
-            Trace.TraceWarning("Could not watch foreground changes; Clicky overlays may be covered by another topmost window.");
+            Trace.TraceWarning("Could not watch foreground changes; Pointling overlays may be covered by another topmost window.");
         displayMonitorCatalog.MonitorsChanged += RebuildOverlayWindows;
         RebuildOverlayWindows();
         if (isCursorAlwaysVisible)
@@ -130,7 +130,7 @@ internal sealed class CursorOverlayManager : IDisposable
             }
             catch (Win32Exception exception)
             {
-                Trace.TraceWarning($"Could not warm up a Clicky overlay: {exception.Message}");
+                Trace.TraceWarning($"Could not warm up a Pointling overlay: {exception.Message}");
             }
         }
 
@@ -163,7 +163,7 @@ internal sealed class CursorOverlayManager : IDisposable
             }
             catch (Win32Exception exception)
             {
-                Trace.TraceWarning($"Could not show a Clicky overlay: {exception.Message}");
+                Trace.TraceWarning($"Could not show a Pointling overlay: {exception.Message}");
             }
         }
         if (IsOverlayVisible) return;
@@ -299,7 +299,7 @@ internal sealed class CursorOverlayManager : IDisposable
             cursorOverlayWindow => cursorOverlayWindow.DisplayMonitor.Contains(mark.Anchor.X, mark.Anchor.Y));
         if (targetOverlayWindow is null)
         {
-            Trace.TraceWarning($"Clicky can't draw a {mark.Kind} at ({mark.Anchor.X}, {mark.Anchor.Y}): it is on no monitor.");
+            Trace.TraceWarning($"Pointling can't draw a {mark.Kind} at ({mark.Anchor.X}, {mark.Anchor.Y}): it is on no monitor.");
             return;
         }
         targetOverlayWindow.Draw(mark);
@@ -350,7 +350,7 @@ internal sealed class CursorOverlayManager : IDisposable
             cursorOverlayWindow => cursorOverlayWindow.DisplayMonitor.Contains(physicalTargetX, physicalTargetY));
         if (targetOverlayWindow is null)
         {
-            Trace.TraceWarning($"Clicky can't point at ({physicalTargetX}, {physicalTargetY}): it is on no monitor.");
+            Trace.TraceWarning($"Pointling can't point at ({physicalTargetX}, {physicalTargetY}): it is on no monitor.");
             return;
         }
         foreach (CursorOverlayWindow cursorOverlayWindow in cursorOverlayWindows)
@@ -446,7 +446,7 @@ internal sealed class CursorOverlayManager : IDisposable
         catch (Win32Exception exception)
         {
             foreach (CursorOverlayWindow replacementWindow in replacementWindows) replacementWindow.Close();
-            Trace.TraceWarning($"Could not rebuild Clicky overlays; keeping the previous windows: {exception.Message}");
+            Trace.TraceWarning($"Could not rebuild Pointling overlays; keeping the previous windows: {exception.Message}");
             return;
         }
 
@@ -503,7 +503,7 @@ internal sealed class CursorOverlayManager : IDisposable
         if (foregroundEventHook != IntPtr.Zero)
         {
             if (!stopWatchingForegroundChanges(foregroundEventHook))
-                Trace.TraceWarning("Could not remove the Clicky foreground event hook.");
+                Trace.TraceWarning("Could not remove the Pointling foreground event hook.");
             foregroundEventHook = IntPtr.Zero;
         }
         foreach (CursorOverlayWindow cursorOverlayWindow in cursorOverlayWindows) cursorOverlayWindow.Close();
