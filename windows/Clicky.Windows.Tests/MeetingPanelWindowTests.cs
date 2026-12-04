@@ -419,13 +419,15 @@ public sealed class MeetingPanelWindowTests
 
         rig.Panel.ShowSaveFailed("disk full");
         Assert.True(stop.IsEnabled);
-        Assert.Equal("Couldn't save the notes: disk full", rig.Panel.Status);
+        Assert.Equal("Couldn't save the notes: disk full. Press Stop & save to try again.", rig.Panel.Status);
+        Click(stop);
+        Assert.Equal(["stop", "stop"], rig.Calls);
 
         rig.Panel.ShowSaved(@"D:\meetings\notes.md");
         Assert.Equal("Open notes", stop.Content);
         Click(stop);
         Assert.Equal([@"D:\meetings\notes.md"], rig.Opened);
-        Assert.Equal(["stop"], rig.Calls); // Opening the notes doesn't stop anything again.
+        Assert.Equal(["stop", "stop"], rig.Calls); // Opening the notes doesn't stop anything again.
         Assert.False(rig.Panel.IsVisible);
     });
 

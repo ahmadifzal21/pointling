@@ -40,6 +40,23 @@ internal static class MeetingTranscriberChoices
         { } cloudName => $"Connecting to {cloudName}…"
     };
 
+    /// <summary>
+    /// What a meeting starts with. A per-piece service Clicky won't send to (no model, plain http to another PC) leaves the
+    /// meeting to this PC, with the reason for the panel, as a streaming service that fails does.
+    /// </summary>
+    public static (MeetingTranscriberPlan Plan, string? Problem) StartingPlan(string provider, Func<string, MeetingTranscriberPlan> planFor)
+    {
+        try
+        {
+            return (planFor(provider), null);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return (planFor(MeetingTranscriptionSettings.LocalProvider), $"Couldn't use {MeetingTranscriptionSettings.DisplayName(provider)} " +
+                $"({exception.Message}), so this PC transcribes the meeting. Check its address and model in Settings.");
+        }
+    }
+
     /// <summary>The panel's status after a switch mid-meeting: the audio now goes somewhere else, so the consent note changes too.</summary>
     public static string SwitchedStatus(string provider, string localName) => CloudName(provider) is { } cloudName
         ? $"Switched to {cloudName}: the audio now goes there, so copy the consent note again and paste it in the meeting chat."
