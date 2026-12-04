@@ -76,6 +76,9 @@ internal sealed class CursorOverlayManager : IDisposable
     /// <summary>The buddy reached what <see cref="PointAt"/> sent it to (the flight takes 0.6–1.4 s).</summary>
     public event Action? PointerLanded;
 
+    /// <summary>Another app's window came to the front (the hook skips Clicky's own windows); the guide's "pick a text box" waits for it.</summary>
+    public event Action? OtherAppCameForward;
+
     public bool IsOverlayVisible { get; private set; }
 
     /// <summary>Whether any overlay window is shown right now (even invisibly, during <see cref="WarmUp"/>).</summary>
@@ -471,6 +474,7 @@ internal sealed class CursorOverlayManager : IDisposable
     {
         // Out-of-context callbacks arrive on the registering thread; defer until the new foreground is settled.
         if (isDisposed) return;
+        OtherAppCameForward?.Invoke();
         dispatcher.BeginInvoke(() =>
         {
             // Hidden overlays may not have an HWND yet, and there is nothing to keep on top.

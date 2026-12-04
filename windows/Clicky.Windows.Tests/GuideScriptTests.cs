@@ -22,7 +22,7 @@ public sealed class GuideScriptTests
                 Assert.True(WordCount(step.Body) <= 26, $"{step.Id}'s body has more than 26 words: {step.Body}");
             }
             Assert.Equal(steps.Count, steps.Select(step => step.Id).Distinct().Count());
-            Assert.True(steps.Count <= 5, $"{chapter} has more than five steps.");
+            Assert.True(steps.Count <= 7, $"{chapter} has more than seven steps.");
             Assert.NotEmpty(GuideChapters.Name(chapter));
         }
     }

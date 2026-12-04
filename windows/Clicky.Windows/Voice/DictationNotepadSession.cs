@@ -184,15 +184,18 @@ internal sealed class DictationNotepadSession
             return;
         }
         // The note stays visible with the reason; the X closes it, and so does the next dictation.
-        notepad.SetStatus(result switch
-        {
-            TextInsertionResult.FocusMoved => "Another window came to the front, so nothing was typed. The note is on the clipboard: paste it with Ctrl+V.",
-            TextInsertionResult.WindowIsElevated => "That window runs as administrator, and Windows blocks typing into it. The note is on the clipboard.",
-            TextInsertionResult.PasswordField => "Not typed into a password field. The note is on the clipboard.",
-            TextInsertionResult.ModifiersHeld => "A key was still held down, so nothing was typed. Release the keys, then paste with Ctrl+V.",
-            _ => "Couldn't type the note in. Close this and try again.",
-        });
+        notepad.SetStatus(FailureText(result));
     }
+
+    /// <summary>Why a note wasn't typed in, as the notepad (and the guide) says it.</summary>
+    public static string FailureText(TextInsertionResult result) => result switch
+    {
+        TextInsertionResult.FocusMoved => "Another window came to the front, so nothing was typed. The note is on the clipboard: paste it with Ctrl+V.",
+        TextInsertionResult.WindowIsElevated => "That window runs as administrator, and Windows blocks typing into it. The note is on the clipboard.",
+        TextInsertionResult.PasswordField => "Not typed into a password field. The note is on the clipboard.",
+        TextInsertionResult.ModifiersHeld => "A key was still held down, so nothing was typed. Release the keys, then paste with Ctrl+V.",
+        _ => "Couldn't type the note in. Close this and try again.",
+    };
 
     /// <summary>Stops without typing anything.</summary>
     public async Task CancelAsync()

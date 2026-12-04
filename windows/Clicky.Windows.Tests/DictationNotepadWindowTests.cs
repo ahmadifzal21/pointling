@@ -4,6 +4,10 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Clicky.Windows.Configuration;
+using Clicky.Windows.Display;
+using Clicky.Windows.Guide;
+using Clicky.Windows.Guide.Chapters;
 using Clicky.Windows.Overlay;
 
 namespace Clicky.Windows.Tests;
@@ -19,6 +23,28 @@ public sealed class DictationNotepadWindowTests
         TextBlock note = FindNoteText(notepad);
         Assert.Equal("Hi Sarah,\nThe budget looks good. can you send me", NoteString(note));
         notepad.Close();
+    });
+
+    [Fact]
+    /// <summary>The guide's step 2.3 finds the model picker by its name; here, beside the Esc test, so two notepads never hold Esc at once.</summary>
+    public void TheGuide_FindsTheModelPickerByItsName() => StaTestThread.Run(() =>
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "clicky-guide-notepad-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            using ClickyConfigurationStore store = ClickyConfigurationStore.LoadOrCreate(Path.Combine(folder, ClickyConfigurationStore.ConfigurationFileName));
+            DictationNotepadWindow notepad = new(IntPtr.Zero, store) { Opacity = 0, Left = -20000, Top = -20000 };
+            notepad.Show();
+            GuideTargetResolver resolver = new(() => [notepad], () => [new DisplayMonitor("ALL", new PixelRect(-40000, -40000, 40000, 40000), new PixelRect(-40000, -40000, 40000, 40000), 96, 96, true)]);
+            Assert.NotNull(resolver.Resolve(DictateChapter.Steps(new ClickyConfiguration())[2].Target));
+            notepad.Close();
+            Assert.Null(resolver.Resolve(DictateChapter.Steps(new ClickyConfiguration())[2].Target)); // Closed: the step hides.
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     });
 
     [Fact]

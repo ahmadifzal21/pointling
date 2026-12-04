@@ -7,7 +7,7 @@ namespace Clicky.Windows.Guide;
 
 /// <summary>
 /// The guide as the app uses it: runner, presenter, signal hub and saved progress put together, the first-run launcher, and
-/// the tray's "Show me around…". App.OnStartup builds one and feeds it the tray click and meeting start/stop.
+/// the tray's "Show me around…". App.OnStartup builds one and feeds it the tray click, other apps coming forward and dictation results (meeting start/stop comes through GuideMeetingPanel.Follow).
 /// </summary>
 internal sealed class ClickyGuide
 {
@@ -54,5 +54,7 @@ internal sealed class ClickyGuide
 
     public void PublishTrayClick(System.Drawing.Point clickPoint) => Signals.Publish(new GuideSignal.TrayClicked(clickPoint.X, clickPoint.Y));
 
-    public void PublishMeetingRunning(bool isRunning) => Signals.Publish(new GuideSignal.MeetingRunning(isRunning));
+    public void PublishOtherAppFocused() => Signals.Publish(new GuideSignal.OtherAppFocused());
+
+    public void PublishDictationFinished(Input.TextInsertionResult result) => Signals.Publish(new GuideSignal.DictationFinished(result));
 }

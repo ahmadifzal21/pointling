@@ -225,6 +225,11 @@ public partial class App : Application
                 [ExcludeFromCodeCoverage] () => DateTimeOffset.Now));
         parts.GuideSignals = guide.Signals;
         _ = guide.Signals.FollowTurnsAsync(typedScreenQuestionRunner.TurnEventLog.Follow(0, parts.AppExitCancellation.Token));
+        // Dictate anywhere: another app coming forward, the note landing (or why not), and the card's "Open Notepad".
+        overlayManager.OtherAppCameForward += guide.PublishOtherAppFocused;
+        parts.DictationNotepadSession.Finished += guide.PublishDictationFinished;
+        guide.RegisterAction(Guide.GuideActionIds.OpenNotepad,
+            [ExcludeFromCodeCoverage] () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("notepad.exe") { UseShellExecute = true }));
 
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
         Action<string?> openSettings = [ExcludeFromCodeCoverage] (pageName) => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester, pageName);
@@ -240,7 +245,7 @@ public partial class App : Application
             meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester),
             guideRequested: guide.ShowMeAround);
         meetingController.RunningChanged += trayContextMenu.SetMeetingRunning;
-        meetingController.RunningChanged += guide.PublishMeetingRunning;
+        meetingController.RunningChanged += Guide.GuideMeetingPanel.Follow([ExcludeFromCodeCoverage] () => meetingController.Panel, guide.Signals.Publish, Dispatcher);
         trayIconManager = new TrayIconManager(trayContextMenu.ContextMenuStrip);
         trayIconManager.TrayIconLeftClicked += companionPanelWindow.TogglePanel;
         trayIconManager.TrayIconLeftClicked += guide.PublishTrayClick;

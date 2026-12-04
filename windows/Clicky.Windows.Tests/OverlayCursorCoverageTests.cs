@@ -127,11 +127,14 @@ public sealed class OverlayCursorCoverageTests
         List<IntPtr> windowHandles = rig.CreatedWindows.Select(window => new WindowInteropHelper(window).Handle).ToList();
         foreach (IntPtr windowHandle in windowHandles) OverlayTestThread.DemoteFromTopmost(windowHandle);
         Assert.All(windowHandles, windowHandle => Assert.False(OverlayTestThread.IsTopmost(windowHandle)));
+        int otherAppsForward = 0;
+        rig.Manager.OtherAppCameForward += () => otherAppsForward++;
 
         rig.ForegroundChanged!(IntPtr.Zero, 3, IntPtr.Zero, 0, 0, 0, 0);
         StaTestThread.DrainDispatcher();
 
         Assert.All(windowHandles, windowHandle => Assert.True(OverlayTestThread.IsTopmost(windowHandle)));
+        Assert.Equal(1, otherAppsForward); // The guide hears it too.
     });
 
     [Fact]
