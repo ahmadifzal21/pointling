@@ -33,8 +33,11 @@ public partial class App : Application
     private bool isExiting; // Set when OnExit starts; the dispatcher's HasShutdownStarted only turns true after OnExit.
 
     /// <summary>
-    /// Our own Main (Velopack's WPF sample; the csproj makes App.xaml a Page so WPF doesn't generate one): Velopack's start-up
-    /// comes first, before WPF, because Setup, updates and uninstall run Clicky.exe with hook arguments and expect it to exit.
+    /// Our own Main (Velopack's WPF sample; the csproj makes App.xaml a Page so WPF doesn't generate one). Velopack's start-up
+    /// comes first, before WPF: Setup, updates and uninstall run Clicky.exe with --veloapp-* arguments, and Run handles them
+    /// and exits (uninstall first removes the Start with Windows value). A downloaded update is applied here, restarting into
+    /// it, unless another Clicky is running: Velopack's updater stops every process in the install folder, which could cut
+    /// off that copy's meeting or dictation. Opening the single-instance mutex only looks; OnStartup takes it.
     /// </summary>
     [STAThread]
     [ExcludeFromCodeCoverage(Justification = "The process entry point: runs Velopack's real start-up and the real WPF Application.")]
@@ -42,7 +45,10 @@ public partial class App : Application
     {
         bool isAnotherClickyRunning = Mutex.TryOpenExisting(SingleInstanceMutexName, out Mutex? runningClickyMutex);
         runningClickyMutex?.Dispose();
-        Updates.VelopackUpdateChannel.RunAtStartup(isAnotherClickyRunning);
+        Velopack.VelopackApp.Build()
+            .SetAutoApplyOnStartup(!isAnotherClickyRunning)
+            .OnBeforeUninstallFastCallback([ExcludeFromCodeCoverage] (_) => WindowsStartupRegistration.RemoveForUninstall())
+            .Run();
         App app = new();
         app.InitializeComponent();
         app.Run();

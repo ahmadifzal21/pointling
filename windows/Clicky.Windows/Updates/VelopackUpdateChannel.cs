@@ -1,13 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
-using Clicky.Windows.Configuration;
 using Velopack;
 using Velopack.Sources;
 
 namespace Clicky.Windows.Updates;
 
 /// <summary>
-/// The real <see cref="IUpdateChannel"/>: Velopack's UpdateManager on the public releases repo (the code repo is private), and
-/// the start-up call every Velopack app makes first. Only calls into Velopack live here; the decisions are in <see cref="ClickyUpdater"/>.
+/// The real <see cref="IUpdateChannel"/>: Velopack's UpdateManager on the public releases repo (the code repo is private). Only
+/// calls into Velopack live here; the decisions are in <see cref="ClickyUpdater"/>, Velopack's start-up in <see cref="App.Main"/>.
 /// </summary>
 internal sealed class VelopackUpdateChannel : IUpdateChannel
 {
@@ -56,17 +55,4 @@ internal sealed class VelopackUpdateChannel : IUpdateChannel
         // released), and the updater waits for that, applies the update and starts Clicky again.
         updateManager.WaitExitThenApplyUpdates(downloadedRelease, silent: false, restart: true);
     }
-
-    /// <summary>
-    /// Velopack's start-up, the first thing <see cref="App.Main"/> does. Setup, updates and uninstall run Clicky.exe with
-    /// --veloapp-* and Run handles them and exits; uninstall first removes the Start with Windows value. A downloaded update
-    /// is applied here (Clicky restarts into it) unless another Clicky is running: Velopack's updater stops every process in
-    /// the install folder, which could cut off that copy's meeting or dictation.
-    /// </summary>
-    [ExcludeFromCodeCoverage(Justification = "Runs Velopack's real start-up hooks, which may apply an update and end the process.")]
-    public static void RunAtStartup(bool isAnotherClickyRunning) =>
-        VelopackApp.Build()
-            .SetAutoApplyOnStartup(!isAnotherClickyRunning)
-            .OnBeforeUninstallFastCallback([ExcludeFromCodeCoverage] (_) => WindowsStartupRegistration.RemoveForUninstall())
-            .Run();
 }
