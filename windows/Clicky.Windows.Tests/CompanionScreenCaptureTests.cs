@@ -55,6 +55,7 @@ public sealed class CompanionScreenCaptureTests
 
     /// <summary>Real capture of this machine's monitors: one JPEG each, Mac-sized, labelled and cursor screen first.</summary>
     [Fact]
+    [Trait("Category", "RealDesktop")] // Asserts Windows Graphics Capture, which a CI runner without a desktop GPU falls back from.
     public void CaptureAllScreensAsJpeg_CapturesEveryMonitorOfThisMachine()
     {
         IReadOnlyList<CompanionScreenCapture> capturedScreens = [];

@@ -101,6 +101,7 @@ public sealed class CursorOverlayWindowTests
         });
     }
 
+    [Trait("Category", "RealDesktop")] // Windows clamps a window to the real screens: a CI runner's one 1024x768 screen shrinks it.
     [Theory]
     [InlineData(-2560, -200, 2560, 1440, 144, 144)]
     [InlineData(1920, -1080, 1920, 1080, 120, 144)]
