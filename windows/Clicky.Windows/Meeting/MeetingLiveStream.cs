@@ -72,6 +72,11 @@ internal abstract class MeetingStreamProtocol
     public abstract MeetingSocketMessage FinishMessage { get; }
 
     public abstract MeetingStreamEvent Parse(string message);
+
+    /// <summary>A new connection opened: forget what the last one said (services number speakers afresh each time).</summary>
+    public virtual void NewConnection()
+    {
+    }
 }
 
 /// <summary>
@@ -215,6 +220,7 @@ internal sealed class MeetingLiveStream
 
             Stopwatch connectedFor = Stopwatch.StartNew();
             connectionNumber++;
+            protocol.NewConnection();
             MeetingStreamClock clock = new();
             TimeSpan connectedAt;
             lock (stopping) connectedAt = latestAudioEnd;

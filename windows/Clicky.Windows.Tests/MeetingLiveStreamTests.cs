@@ -225,6 +225,40 @@ public sealed class MeetingLiveStreamTests
     }
 
     [Fact]
+    public async Task AReconnect_StartsTheServicesSpeakerBookkeepingAfresh()
+    {
+        ElevenLabsStreamProtocol protocol = new();
+        protocol.BuildUri(MeetingServiceSettings.ElevenLabsDefaults(), "en", speakerLabels: true);
+        ScriptedSocket first = new();
+        ScriptedSocket second = new();
+        first.ConnectGate.SetResult();
+        second.ConnectGate.SetResult();
+        Rig rig = new(protocol, script: [first, second]);
+        rig.Stream.Start();
+        await WaitForAsync(() => rig.Count(rig.Connections) == 1);
+        first.Incoming.Writer.TryWrite(ElevenLabsCommitted(1, 2, "One."));
+        first.Incoming.Writer.TryWrite(ElevenLabsDiarized(1, 2, "One.", "speaker_0"));
+        first.Incoming.Writer.TryWrite("""{"message_type":"speakers_merged","from_speaker_id":"speaker_1","to_speaker_id":"speaker_0"}""");
+        first.Incoming.Writer.TryWrite(ElevenLabsCommitted(3, 4, "Two.")); // Its speaker version never comes: the drop hands it to local.
+        first.Incoming.Writer.TryWrite(null);
+        await WaitForAsync(() => rig.Count(rig.Connections) == 2);
+        second.Incoming.Writer.TryWrite(ElevenLabsCommitted(1, 2, "Three."));
+        second.Incoming.Writer.TryWrite(ElevenLabsDiarized(1, 2, "Three.", "speaker_1")); // A new person: the old merge doesn't apply.
+        second.Incoming.Writer.TryWrite(null);
+        await WaitForAsync(() => rig.Count(rig.Drops) == 2);
+        await rig.Stream.FinishAsync(TimeSpan.FromMilliseconds(100)); // The third connection waits for ever: finishing cuts it off.
+
+        Assert.Equal(["One.", "Three."], rig.Lines.Select(line => line.Text));
+        Assert.Equal(["1:speaker_0", "2:speaker_1"], rig.ServiceSpeakers);
+    }
+
+    private static string ElevenLabsCommitted(double start, double end, string text) =>
+        $$"""{"message_type":"committed_transcript_with_timestamps","text":"{{text}}","words":[{"text":"{{text}}","start":{{start}},"end":{{end}},"type":"word"}]}""";
+
+    private static string ElevenLabsDiarized(double start, double end, string text, string speaker) =>
+        $$"""{"message_type":"diarized_transcript","words":[{"text":"{{text}}","start":{{start}},"end":{{end}},"type":"word","speaker_id":"{{speaker}}"}]}""";
+
+    [Fact]
     public async Task AConnectionThatFailsSoonAfterOpening_KeepsBackingOff_InsteadOfReconnectingEverySecond()
     {
         ScriptedSocket[] script = [.. Enumerable.Range(0, 4).Select(_ => new ScriptedSocket())];
