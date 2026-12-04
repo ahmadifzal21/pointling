@@ -150,6 +150,7 @@ public partial class CompanionPanelWindow : Window
                 Padding = new Thickness(2),
                 Child = segmentsGrid
             };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(segmentsTrack, "Panel.Picker." + pickerRow.Title); // The guide rings "Answer".
             System.Windows.Controls.Grid.SetColumn(segmentsTrack, 1);
             pickerRowGrid.Children.Add(segmentsTrack);
 

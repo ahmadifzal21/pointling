@@ -28,13 +28,14 @@ internal sealed class TrayContextMenu : IDisposable
     internal string? MeetingMenuText => meetingMenuItem.Text;
 
     /// <param name="settingsRequested">Opens the Settings window at a page (null: the first); null leaves the Settings items out.</param>
+    /// <param name="guideRequested">Opens the "Show me around" guide; null leaves the item out.</param>
     /// <param name="meetingServiceKeyRequested">
     /// Asks for the key of a meeting service picked without one (the provider is passed); null switches to it anyway.
     /// </param>
     public TrayContextMenu(ClickyConfigurationStore clickyConfigurationStore, Action askAboutScreenRequested, Action testPointingRequested,
         Action speakTestLineRequested, Action saveDebugScreenshotsRequested, Action quitRequested,
         Action showConversationRequested, Action clearConversationHistoryRequested, Action? meetingRequested = null,
-        Action<string?>? settingsRequested = null, Action<string>? meetingServiceKeyRequested = null)
+        Action<string?>? settingsRequested = null, Action<string>? meetingServiceKeyRequested = null, Action? guideRequested = null)
     {
         this.clickyConfigurationStore = clickyConfigurationStore;
         this.meetingServiceKeyRequested = meetingServiceKeyRequested;
@@ -80,13 +81,13 @@ internal sealed class TrayContextMenu : IDisposable
         ContextMenuStrip.Items.Add("Open config file", image: null,
             onClick: (_, _) => BackendRoutingPickerRows.OpenConfigurationFileInEditor(clickyConfigurationStore.ConfigurationFilePath));
         if (settingsRequested is not null) ContextMenuStrip.Items.Add("Settings…", image: null, onClick: (_, _) => settingsRequested(null));
+        if (guideRequested is not null) ContextMenuStrip.Items.Add("Show me around…", image: null, onClick: (_, _) => guideRequested());
         if (meetingRequested is not null)
         {
             meetingMenuItem.Click += (_, _) => meetingRequested();
             ContextMenuStrip.Items.Add(meetingMenuItem);
         }
-        // Debug: the whole answer path (capture, routed backend, bubble, pointing) with a typed question instead of voice.
-        ContextMenuStrip.Items.Add("Ask about my screen (typed)", image: null, onClick: (_, _) => askAboutScreenRequested());
+        ContextMenuStrip.Items.Add("Ask about my screen…", image: null, onClick: (_, _) => askAboutScreenRequested());
         // Debug: flies to known spots on every monitor to check pointing at the user's scaling settings.
         ContextMenuStrip.Items.Add("Test pointing", image: null, onClick: (_, _) => testPointingRequested());
         // Debug: speaks a line with the configured voice, to hear the voice and check that push-to-talk interrupts it.

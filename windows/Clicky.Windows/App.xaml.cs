@@ -93,11 +93,11 @@ public partial class App : Application
         companionPanelWindow.QuitRequested += Shutdown;
         // The key tester is set where the meeting services are built; while it is null, Settings and the key dialog hide Test.
         // "Test key" in Settings and the key dialog: one cheap authenticated read against the service the key is for.
-        Settings.ApiKeyTester? apiKeyTester = [ExcludeFromCodeCoverage] async (slot, plainKey, configuration, cancellationToken) =>
+        Settings.ApiKeyTester? apiKeyTester = parts.ReportKeyChecks([ExcludeFromCodeCoverage] async (slot, plainKey, configuration, cancellationToken) =>
         {
             (bool works, string message) = await ApiKeyCheck.CheckAsync(slot.SettingName, plainKey, configuration, cancellationToken);
             return new Settings.ApiKeyCheckResult(works, message);
-        };
+        });
         companionPanelWindow.SettingsRequested += [ExcludeFromCodeCoverage] () => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester);
         CursorOverlayManager cursorOverlayManager = new(displayMonitorCatalog,
             clickyConfigurationStore.CurrentConfiguration.IsClickyCursorAlwaysVisible);
@@ -110,6 +110,7 @@ public partial class App : Application
         ISpeechToTextTranscriber speechToTextTranscriber = SpeechToTextTranscriberFactory.Create(clickyConfigurationStore.CurrentConfiguration.Voice);
         parts.SpeechToTextTranscriber = speechToTextTranscriber;
         speechToTextTranscriber.StatusChanged += parts.ShowVoiceNoteFromAnyThread;
+        speechToTextTranscriber.StatusChanged += parts.PublishSpeechModelStatus;
         speechToTextTranscriber.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
         WoofSpeaker textToSpeechSpeaker = new(new KokoroLocalSpeaker { PrerenderedLines = SpokenFillers.Phrases }, SpokenFillers.Phrases);
         textToSpeechSpeaker.LicenseNeeded += parts.AskWoofLicenseSoon;
@@ -214,8 +215,30 @@ public partial class App : Application
         clickyConfigurationStore.ConfigurationChanged += parts.ApplyPushToTalkShortcutSetting;
         clickyConfigurationStore.ConfigurationChanged += parts.ApplyDictationSettings;
 
+        // The guide ("Show me around"): steps finished by doing the real thing, on the buddy's overlay and a card of its own.
+        Guide.ClickyGuide guide = new(clickyConfigurationStore,
+            new Guide.GuideTargetResolver([ExcludeFromCodeCoverage] () => this.Windows.OfType<Window>(), [ExcludeFromCodeCoverage] () => displayMonitorCatalog.Monitors),
+            new Guide.GuideOverlay(overlayManager.ShowTransiently, overlayManager.PointAt, overlayManager.Draw, overlayManager.RemoveMarks,
+                overlayManager.ClearDrawing, overlayManager.ScheduleTransientHide),
+            [ExcludeFromCodeCoverage] () => new Guide.GuideCardWindow(Guide.GuideCardLook.FromSystem()), [ExcludeFromCodeCoverage] () => SystemParameters.ClientAreaAnimation,
+            Dispatcher, [ExcludeFromCodeCoverage] () => DateTimeOffset.Now,
+            Guide.GuideEventLog.CreateIfEnabled(Environment.GetEnvironmentVariable(Guide.GuideEventLog.EnvironmentVariableName), Guide.GuideEventLog.DefaultFilePath,
+                [ExcludeFromCodeCoverage] () => DateTimeOffset.Now));
+        parts.GuideSignals = guide.Signals;
+        _ = guide.Signals.FollowTurnsAsync(typedScreenQuestionRunner.TurnEventLog.Follow(0, parts.AppExitCancellation.Token));
+        // Dictate anywhere: another app coming forward, the note landing (or why not), and the card's "Open Notepad".
+        overlayManager.OtherAppCameForward += guide.PublishOtherAppFocused;
+        parts.DictationNotepadSession.Finished += guide.PublishDictationFinished;
+        guide.RegisterAction(Guide.GuideActionIds.OpenNotepad,
+            [ExcludeFromCodeCoverage] () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("notepad.exe") { UseShellExecute = true }));
+
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
         Action<string?> openSettings = [ExcludeFromCodeCoverage] (pageName) => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester, pageName);
+        // The guide's Talk, Keys and Sign in chapters: their card buttons, and the probing and timing their steps wait on.
+        AI.CliSignInProbe cliSignInProbe = new([ExcludeFromCodeCoverage] () => configurationStore.CurrentConfiguration);
+        _ = new Guide.GuideStepWatcher(guide.Runner, guide.Signals, cliSignInProbe, [ExcludeFromCodeCoverage] () => configurationStore.CurrentConfiguration);
+        Guide.GuideSetupActions.Register(guide.RegisterAction, guide.Signals, Dispatcher, openSettings,
+            guide.Presenter.MarkTargetAgain, [ExcludeFromCodeCoverage] (text) => Clipboard.SetText(text), cliSignInProbe.LaunchSignIn);
         Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,
             openSettings);
         parts.MeetingController = meetingController;
@@ -225,15 +248,19 @@ public partial class App : Application
             showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory,
             meetingRequested: meetingController.Toggle,
             settingsRequested: openSettings,
-            meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester));
+            meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester),
+            guideRequested: guide.ShowMeAround);
         meetingController.RunningChanged += trayContextMenu.SetMeetingRunning;
+        meetingController.RunningChanged += Guide.GuideMeetingPanel.Follow([ExcludeFromCodeCoverage] () => meetingController.Panel, guide.Signals.Publish, Dispatcher);
         trayIconManager = new TrayIconManager(trayContextMenu.ContextMenuStrip);
         trayIconManager.TrayIconLeftClicked += companionPanelWindow.TogglePanel;
+        trayIconManager.TrayIconLeftClicked += guide.PublishTrayClick;
         Console.WriteLine($"tray ready +{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:F0} ms from process start");
         clickyConfigurationStore.WatchForHandEdits(Dispatcher);
         // Once startup has settled: pay the first press's one-time costs now (E12 T12.4).
         Dispatcher.BeginInvoke(async () => await StartupWarmUp.RunAsync(cursorOverlayManager, displayMonitorCatalog, microphoneRecorder),
             DispatcherPriority.ApplicationIdle);
+        Dispatcher.BeginInvoke([ExcludeFromCodeCoverage] () => guide.OfferFirstRun(history), DispatcherPriority.ApplicationIdle); // First launch only.
     }
 
     [ExcludeFromCodeCoverage(Justification = "Runs only when the real WPF Application exits; the tray icon it removes can't exist in a test. " +
@@ -304,12 +331,25 @@ internal sealed class ClickyAppParts
     public ConversationLog? ConversationLog { get; set; }
     public Meeting.MeetingController? MeetingController { get; set; }
     public HistoryPeekWindow? HistoryPeekWindow { get; set; }
+    public Guide.GuideSignalHub? GuideSignals { get; set; }
 
     internal bool IsHandsFreeCapTimerRunning => handsFreeCapTimer.IsEnabled;
     internal TimeSpan HandsFreeCapTimerInterval => handsFreeCapTimer.Interval;
 
     /// <summary>For status raised on a model's or the microphone's own thread.</summary>
     public void ShowVoiceNoteFromAnyThread(string status) => dispatcher.BeginInvoke(() => ShowVoiceNote(status));
+
+    /// <summary>The speech model's status ("Downloading live speech model: 42%"), for the guide's hold-to-talk step.</summary>
+    public void PublishSpeechModelStatus(string status) =>
+        dispatcher.BeginInvoke(() => GuideSignals?.Publish(new Guide.GuideSignal.ModelProgress(status)));
+
+    /// <summary>The key tester, also telling the guide how each check came out (whether it works and the row's message, never the key).</summary>
+    public Settings.ApiKeyTester ReportKeyChecks(Settings.ApiKeyTester apiKeyTester) => async (slot, plainKey, configuration, cancellationToken) =>
+    {
+        Settings.ApiKeyCheckResult checkResult = await apiKeyTester(slot, plainKey, configuration, cancellationToken);
+        _ = dispatcher.BeginInvoke(() => GuideSignals?.Publish(new Guide.GuideSignal.KeyChecked(slot.SettingName, checkResult.Works, checkResult.Message)));
+        return checkResult;
+    };
 
     public static TimeSpan? GetWaitingPhraseDelay(VoiceSettings voiceSettings) =>
         voiceSettings.WaitingPhraseDelaySeconds is > 0 and var seconds ? TimeSpan.FromSeconds(seconds) : null;
@@ -353,6 +393,7 @@ internal sealed class ClickyAppParts
         {
             // While the dictation notepad listens, ctrl+alt (part of its own shortcut) is not a question.
             if (DictationNotepadSession?.IsListening == true) return;
+            GuideSignals?.Publish(new Guide.GuideSignal.ShortcutHeld(shortcutTransition == PushToTalkShortcutTransition.Pressed));
             PushToTalkGestureAction? gestureAction = pushToTalkGestureRecognizer.Handle(shortcutTransition, transitionTime);
             // Tap and gap timings vary by person and shortcut; this line is how they get tuned.
             Console.WriteLine($"Push-to-talk {shortcutTransition} at {transitionTime.TotalMilliseconds:F0} ms -> " +
@@ -364,6 +405,7 @@ internal sealed class ClickyAppParts
     /// <summary>Hold to talk, or double-tap to listen hands-free until the next tap (E10 T10.9).</summary>
     private void ApplyGesture(PushToTalkGestureAction? gestureAction)
     {
+        bool wasHandsFree = handsFreeCapTimer.IsEnabled; // Runs exactly while hands-free listening is on.
         switch (gestureAction)
         {
             case PushToTalkGestureAction.StartListening:
@@ -384,9 +426,14 @@ internal sealed class ClickyAppParts
                 break;
         }
         handsFreeCapTimer.Stop();
+        if (gestureAction is { } action) GuideSignals?.Publish(new Guide.GuideSignal.GestureAction(action, EndsHandsFree: wasHandsFree));
         if (pushToTalkGestureRecognizer.HandsFreeDeadline is { } handsFreeDeadline)
         {
-            if (gestureAction is null) ShowVoiceNote("Listening hands-free. Tap the shortcut again to send.");
+            if (gestureAction is null)
+            {
+                ShowVoiceNote("Listening hands-free. Tap the shortcut again to send.");
+                GuideSignals?.Publish(new Guide.GuideSignal.HandsFreeStarted());
+            }
             handsFreeCapTimer.Interval = TimeSpan.FromTicks(Math.Max(1, (handsFreeDeadline - GetGestureTime()).Ticks));
             handsFreeCapTimer.Start();
         }

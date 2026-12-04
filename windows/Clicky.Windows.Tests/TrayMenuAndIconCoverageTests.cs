@@ -48,7 +48,7 @@ public sealed class TrayMenuAndIconCoverageTests
     public void ActionItems_CallTheirActions_AndQuitSaysWhereItCameFrom() => RunWithMenu(rig =>
     {
         using ConsoleCapture console = new();
-        foreach (string itemText in new[] { "Ask about my screen (typed)", "Test pointing", "Speak test line", "Save debug screenshots", "Quit Clicky" })
+        foreach (string itemText in new[] { "Ask about my screen…", "Test pointing", "Speak test line", "Save debug screenshots", "Quit Clicky" })
             Item(rig.Menu, itemText).PerformClick();
 
         Assert.Equal(["ask", "pointing", "speak", "screenshots", "quit"], rig.RequestedActions);
@@ -175,6 +175,22 @@ public sealed class TrayMenuAndIconCoverageTests
 
         Assert.Equal("Start meeting notes", menu.MeetingMenuText);
         Assert.Equal(2, toggles);
+    }
+
+    [Fact]
+    public void ShowMeAround_OpensTheGuide_AndOnlyShowsWhenWired()
+    {
+        using MenuRig rig = new(null);
+        Assert.DoesNotContain(rig.Menu.ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripMenuItem>(), item => item.Text == "Show me around…");
+        int guideRequests = 0;
+        using TrayContextMenu menu = new(rig.Store, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { },
+            settingsRequested: _ => { }, guideRequested: () => guideRequests++);
+
+        Item(menu, "Show me around…").PerformClick();
+
+        Assert.Equal(1, guideRequests);
+        List<string?> itemTexts = menu.ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripItem>().Select(item => item.Text).ToList();
+        Assert.Equal(itemTexts.IndexOf("Settings…") + 1, itemTexts.IndexOf("Show me around…"));
     }
 
     [Fact]

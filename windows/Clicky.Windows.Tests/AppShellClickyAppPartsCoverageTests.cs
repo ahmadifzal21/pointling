@@ -44,6 +44,35 @@ public sealed class AppShellClickyAppPartsCoverageTests
     });
 
     [Fact]
+    public void TheGuide_HearsTheSpeechModelsProgress_AndHowEachKeyCheckCameOut_NeverTheKey() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        ApiKeySlot slot = rig.Store.CurrentConfiguration.ApiKeySlots()[^1];
+        List<(string PlainKey, ApiKeySlot Slot)> testedKeys = [];
+        Settings.ApiKeyTester tester = rig.Parts.ReportKeyChecks((testedSlot, plainKey, _, _) =>
+        {
+            testedKeys.Add((plainKey, testedSlot));
+            return Task.FromResult(new Settings.ApiKeyCheckResult(false, "example.com turned the key down (HTTP 401). Check you copied the whole key."));
+        });
+        rig.Parts.PublishSpeechModelStatus("No guide yet: nothing to tell.");
+        Assert.False(tester(slot, "sk-secret", rig.Store.CurrentConfiguration, CancellationToken.None).Result.Works);
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle); // Runs the publishes queued so far.
+
+        Guide.GuideSignalHub hub = new();
+        List<Guide.GuideSignal> published = [];
+        hub.Published += published.Add;
+        rig.Parts.GuideSignals = hub;
+        rig.Parts.PublishSpeechModelStatus("Downloading live speech model: 42%");
+        Settings.ApiKeyCheckResult result = tester(slot, "sk-secret", rig.Store.CurrentConfiguration, CancellationToken.None).Result;
+        PumpUntil(() => published.Count == 2);
+
+        Assert.Equal([new Guide.GuideSignal.ModelProgress("Downloading live speech model: 42%"),
+            new Guide.GuideSignal.KeyChecked(slot.SettingName, false, result.Message)], published);
+        Assert.Equal([("sk-secret", slot), ("sk-secret", slot)], testedKeys);
+        Assert.DoesNotContain("sk-secret", published[1].ToString());
+    });
+
+    [Fact]
     public void StartWithWindows_OnStart_FollowsTheRegistry_AndAnUnreadableRegistryChangesNothing() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();
@@ -388,6 +417,9 @@ public sealed class AppShellClickyAppPartsCoverageTests
     {
         using PartsRig rig = new();
         rig.WirePushToTalk();
+        List<Clicky.Windows.Guide.GuideSignal> guideSignals = [];
+        rig.Parts.GuideSignals = new Clicky.Windows.Guide.GuideSignalHub();
+        rig.Parts.GuideSignals.Published += guideSignals.Add;
 
         rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0);
         rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 0.1);
@@ -405,6 +437,21 @@ public sealed class AppShellClickyAppPartsCoverageTests
         Assert.Equal(0, rig.Mouse.ActiveLeases);
         rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 5.1); // This release only ends the tap.
         Assert.Equal(0, rig.Mouse.ActiveLeases);
+        // The guide sees the keys go down and up, each gesture, and whether a send ended hands-free listening.
+        Assert.Equal<Clicky.Windows.Guide.GuideSignal>(
+        [
+            new Clicky.Windows.Guide.GuideSignal.ShortcutHeld(true),
+            new Clicky.Windows.Guide.GuideSignal.GestureAction(PushToTalkGestureAction.StartListening, EndsHandsFree: false),
+            new Clicky.Windows.Guide.GuideSignal.ShortcutHeld(false),
+            new Clicky.Windows.Guide.GuideSignal.GestureAction(PushToTalkGestureAction.StopAndDiscard, EndsHandsFree: false),
+            new Clicky.Windows.Guide.GuideSignal.ShortcutHeld(true),
+            new Clicky.Windows.Guide.GuideSignal.GestureAction(PushToTalkGestureAction.StartListening, EndsHandsFree: false),
+            new Clicky.Windows.Guide.GuideSignal.ShortcutHeld(false),
+            new Clicky.Windows.Guide.GuideSignal.HandsFreeStarted(),
+            new Clicky.Windows.Guide.GuideSignal.ShortcutHeld(true),
+            new Clicky.Windows.Guide.GuideSignal.GestureAction(PushToTalkGestureAction.StopAndAnswer, EndsHandsFree: true),
+            new Clicky.Windows.Guide.GuideSignal.ShortcutHeld(false)
+        ], guideSignals);
     });
 
     [Fact]

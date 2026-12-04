@@ -96,14 +96,14 @@ internal static class CompanionPanelText
         if (!PushToTalkShortcut.TryParse(configuredShortcut, out PushToTalkShortcut shortcut))
         {
             return $"\"{configuredShortcut}\" isn't a valid shortcut, so Clicky uses Ctrl + Alt. "
-                + "Fix pushToTalkShortcut in clicky.config.json (e.g. \"ctrl+shift+space\") and restart Clicky.";
+                + "Change it in Settings > General > Push-to-talk shortcut (e.g. ctrl+shift+space); it applies at once.";
         }
 
         const PushToTalkModifierKeys ControlAndAlt = PushToTalkModifierKeys.Control | PushToTalkModifierKeys.Alt;
         if ((shortcut.RequiredModifiers & ControlAndAlt) == ControlAndAlt)
         {
             return "If your keyboard has AltGr, typing AltGr characters also triggers this. "
-                + "Set pushToTalkShortcut in clicky.config.json (e.g. \"ctrl+shift+space\") and restart Clicky.";
+                + "Change it in Settings > General > Push-to-talk shortcut (e.g. ctrl+shift+space); it applies at once.";
         }
 
         return null;

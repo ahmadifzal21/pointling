@@ -82,6 +82,12 @@ internal sealed class DictationNotepadSession
     /// <summary><see cref="FinishPolishBudget"/>; tests shorten it so a correction that never returns needn't hold them 2 s.</summary>
     internal TimeSpan FinishPolishTimeLimit { get; init; } = FinishPolishBudget;
 
+    /// <summary>
+    /// The note was handed to the window in front, with how that went (<see cref="TextInsertionResult.Inserted"/> or why not).
+    /// Raised on the UI thread, once per typed-in note, even if a newer dictation started meanwhile (the text landed anyway).
+    /// </summary>
+    public event Action<TextInsertionResult>? Finished;
+
     /// <summary>From the start until the notepad has closed (or been left open showing why the note couldn't be typed in).</summary>
     public bool IsListening => isListening;
 
@@ -170,22 +176,23 @@ internal sealed class DictationNotepadSession
         TextInsertionResult result = await insertText(getForegroundWindow(), note);
         Console.WriteLine($"Dictation notepad: {note.Length} characters, {result}; transcript {transcriptMs} ms and typed in {sinceStop.ElapsedMilliseconds} ms after the stop."
             + (ClickyLogFile.LogText ? $" Note: \"{note}\"" : ""));
-        if (thisGeneration != generation) return;
-        if (result == TextInsertionResult.Inserted)
-        {
-            CloseView();
-            return;
-        }
+        bool isCurrent = thisGeneration == generation;
+        if (isCurrent && result == TextInsertionResult.Inserted) CloseView(); // Closing first: the guide's next step mustn't point into a fading notepad.
+        Finished?.Invoke(result);
+        if (!isCurrent || result == TextInsertionResult.Inserted) return;
         // The note stays visible with the reason; the X closes it, and so does the next dictation.
-        notepad.SetStatus(result switch
-        {
-            TextInsertionResult.FocusMoved => "Another window came to the front, so nothing was typed. The note is on the clipboard: paste it with Ctrl+V.",
-            TextInsertionResult.WindowIsElevated => "That window runs as administrator, and Windows blocks typing into it. The note is on the clipboard.",
-            TextInsertionResult.PasswordField => "Not typed into a password field. The note is on the clipboard.",
-            TextInsertionResult.ModifiersHeld => "A key was still held down, so nothing was typed. Release the keys, then paste with Ctrl+V.",
-            _ => "Couldn't type the note in. Close this and try again.",
-        });
+        notepad.SetStatus(FailureText(result));
     }
+
+    /// <summary>Why a note wasn't typed in, as the notepad (and the guide) says it.</summary>
+    public static string FailureText(TextInsertionResult result) => result switch
+    {
+        TextInsertionResult.FocusMoved => "Another window came to the front, so nothing was typed. The note is on the clipboard: paste it with Ctrl+V.",
+        TextInsertionResult.WindowIsElevated => "That window runs as administrator, and Windows blocks typing into it. The note is on the clipboard.",
+        TextInsertionResult.PasswordField => "Not typed into a password field. The note is on the clipboard.",
+        TextInsertionResult.ModifiersHeld => "A key was still held down, so nothing was typed. Release the keys, then paste with Ctrl+V.",
+        _ => "Couldn't type the note in. Close this and try again.",
+    };
 
     /// <summary>Stops without typing anything.</summary>
     public async Task CancelAsync()
