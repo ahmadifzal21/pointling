@@ -27,7 +27,7 @@ public sealed class GuideProgressAndEventsTests : IDisposable
     {
         string path = GuideProgress.PathNextTo(Path.Combine(folder, ClickyConfigurationStore.ConfigurationFileName));
         Assert.Equal(Path.Combine(folder, "guide.json"), path);
-        Assert.Equal(Path.Combine("", "guide.json"), GuideProgress.PathNextTo("clicky.config.json"));
+        Assert.Equal("guide.json", GuideProgress.PathNextTo(Path.GetPathRoot(folder)!)); // A root has no folder above it.
         Assert.False(GuideProgress.Load(path).FirstRunOffered); // Missing.
         File.WriteAllText(path, "{ not json");
         Assert.False(GuideProgress.Load(path).FirstRunOffered);
@@ -157,6 +157,7 @@ public sealed class GuideProgressAndEventsTests : IDisposable
     public void TurnEvents_BecomeSignals_AndATurnEndedSaysWhetherItWasAnswered()
     {
         GuideSignalHub hub = new();
+        hub.Publish(new GuideSignal.ReplyReady()); // Nobody listening yet: nothing happens.
         GuideSignal? Map(int turnId, CompanionTurnEventKind kind, string text = "") => hub.ToSignal(new CompanionTurnEvent(1, turnId, kind, text, TimeSpan.Zero));
 
         Assert.Equal(new GuideSignal.TranscriptReady("hi"), Map(1, CompanionTurnEventKind.TranscriptReady, "hi"));

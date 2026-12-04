@@ -258,6 +258,35 @@ public sealed class GuideRunnerTests
     }
 
     [Fact]
+    public void ARunnerNobodyListensTo_StillMoves_AndSkipsStepsWhoseTargetIsMissing()
+    {
+        Rig rig = new();
+        rig.Chapters[GuideChapterId.Meetings] = [Step("m0", requiresTarget: true), Step("m1")];
+        rig.Chapters[GuideChapterId.Talk] = [Step("t1") with
+        {
+            DivertTo = signal => signal is GuideSignal.ButtonClicked { Name: "signin" } ? GuideChapterId.SignIn : null,
+            StuckHint = _ => "Hint."
+        }, Step("t2", requiresTarget: true), Step("t3")];
+        GuideRunner runner = new(chapter => rig.Chapters.TryGetValue(chapter, out IReadOnlyList<GuideStep>? steps) ? steps : [], _ => false,
+            () => null, () => DateTimeOffset.Now);
+
+        runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
+        runner.Handle(new GuideSignal.ReplyReady());
+        Assert.Equal("Hint.", runner.CurrentHint);
+        runner.Handle(new GuideSignal.ButtonClicked("signin"));
+        Assert.True(runner.IsDiverted);
+        runner.Back();
+        runner.Next();
+        Assert.Equal("t3", runner.CurrentStep!.Id);
+        runner.Back();
+        Assert.Equal("t1", runner.CurrentStep!.Id); // t2's target is missing.
+        runner.Start(GuideChapterId.Meetings, GuideTrigger.Tray);
+        Assert.Equal("m1", runner.CurrentStep!.Id);
+        runner.Close();
+        Assert.False(runner.IsOpen);
+    }
+
+    [Fact]
     public void AStepsDefaults_NeverFinishDivertOrHint()
     {
         GuideStep plain = new("x", "Title", "Body");

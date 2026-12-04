@@ -1,0 +1,132 @@
+using System.Windows;
+using System.Windows.Threading;
+using Clicky.Windows.Companion;
+using Clicky.Windows.Display;
+using Clicky.Windows.Overlay;
+
+namespace Clicky.Windows.Guide;
+
+/// <summary>The overlay calls the guide makes (the app passes <see cref="CursorOverlayManager"/>'s; tests record them).</summary>
+internal sealed record GuideOverlay(Action ShowTransiently, Action<double, double, string?> PointAt, Action<ScreenMark> Draw,
+    Action<ScreenMarkKind> RemoveMarks, Action ClearDrawing, Action ScheduleTransientHide);
+
+/// <summary>
+/// Puts the runner's steps on screen: for each step the buddy flies to the target with a short bubble and rings it (a
+/// <see cref="ScreenMarkKind.TargetRing"/>, sized like a guided walkthrough's), and the card is placed beside it. Drawings fade
+/// after overlay.drawingSeconds, so the ring is drawn again every 20 s while the step waits. Closing the guide clears the
+/// drawing. With Windows animations off the buddy doesn't fly: the ring alone marks the target.
+/// </summary>
+internal sealed class GuidePresenter
+{
+    /// <summary>The space between the card and its target, in DIPs.</summary>
+    private const int CardGapDips = 12;
+
+    private readonly GuideRunner runner;
+    private readonly GuideTargetResolver resolver;
+    private readonly GuideOverlay overlay;
+    private readonly Func<GuideCardWindow> createCard;
+    private readonly Func<bool> areAnimationsOn;
+    private readonly DispatcherTimer redrawTimer;
+    private GuideTargetSpot? spot;
+    private string? shownHint;
+    private bool celebrateNextStep;
+
+    public GuidePresenter(GuideRunner runner, GuideTargetResolver resolver, GuideOverlay overlay, Func<GuideCardWindow> createCard,
+        Func<bool> areAnimationsOn, Dispatcher dispatcher)
+    {
+        this.runner = runner;
+        this.resolver = resolver;
+        this.overlay = overlay;
+        this.createCard = createCard;
+        this.areAnimationsOn = areAnimationsOn;
+        redrawTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromSeconds(20) };
+        redrawTimer.Tick += (_, _) => MarkTarget(flyThere: false);
+        runner.StepCompleted += (_, method) => celebrateNextStep = method == GuideCompletionMethod.Action;
+        runner.StepViewed += (_, _) => ShowCurrentStep();
+        runner.Changed += ShowChange;
+    }
+
+    internal GuideCardWindow? Card { get; private set; }
+    internal bool IsRedrawing => redrawTimer.IsEnabled;
+
+    /// <summary>How often a waiting step's ring is drawn again (20 s, inside the default 30 s drawing lifetime); tests shorten it.</summary>
+    internal TimeSpan RedrawInterval
+    {
+        get => redrawTimer.Interval;
+        set => redrawTimer.Interval = value;
+    }
+
+    /// <summary>Every signal comes through here: the resolver learns where the tray icon is, key caps follow the shortcut, then the runner.</summary>
+    public void HandleSignal(GuideSignal signal)
+    {
+        resolver.Observe(signal);
+        if (signal is GuideSignal.ShortcutHeld shortcutHeld) Card?.SetKeysLit(shortcutHeld.IsHeld);
+        runner.Handle(signal);
+    }
+
+    private void ShowCurrentStep()
+    {
+        GuideStep step = runner.CurrentStep!;
+        spot = null;
+        MarkTarget(flyThere: areAnimationsOn());
+        redrawTimer.Stop();
+        redrawTimer.Start();
+        if (Card is null)
+        {
+            Card = createCard();
+            Card.BackRequested += runner.Back;
+            Card.NextRequested += runner.Next;
+            Card.SkipRequested += runner.SkipChapter;
+            Card.CloseRequested += runner.Close;
+        }
+        shownHint = runner.CurrentHint;
+        string chapterName = runner.IsOnFinishStep ? "Finished" : GuideChapters.Name(runner.CurrentChapter);
+        Card.ShowStep(new GuideCardContent(chapterName, step, shownHint, runner.StepNumber, runner.StepCount, runner.CanGoBack), celebrateNextStep);
+        celebrateNextStep = false;
+        PlaceCard();
+    }
+
+    /// <summary>A new hint (the step stays), or the guide closed.</summary>
+    private void ShowChange()
+    {
+        if (!runner.IsOpen)
+        {
+            redrawTimer.Stop();
+            overlay.ClearDrawing();
+            Card!.Dismiss(); // Only an open guide closes, and opening it made the card.
+            Card = null;
+            spot = null;
+            return;
+        }
+        if (runner.CurrentHint == shownHint) return;
+        shownHint = runner.CurrentHint;
+        Card!.SetHint(shownHint);
+        PlaceCard();
+    }
+
+    /// <summary>Rings the step's target (found again, in case its window moved) and, for a new step, flies the buddy there.</summary>
+    private void MarkTarget(bool flyThere)
+    {
+        overlay.RemoveMarks(ScreenMarkKind.TargetRing);
+        GuideStep step = runner.CurrentStep!; // Called only while the guide is open: the timer stops when it closes.
+        if (resolver.Resolve(step.Target) is not { } targetSpot) return;
+        spot = targetSpot;
+        overlay.ShowTransiently(); // Pointing and drawing need the buddy's overlay up, even with "Show Clicky" off.
+        if (flyThere) overlay.PointAt(targetSpot.Center.X, targetSpot.Center.Y, step.Bubble ?? step.Title);
+        PixelRect bounds = targetSpot.Bounds;
+        GuidedTarget ringSize = new(new Rect(bounds.Left, bounds.Top, bounds.Width, bounds.Height), step.Title, IsHover: false, Step: 0,
+            targetSpot.Monitor.Bounds, targetSpot.Monitor.DpiScaleX);
+        overlay.Draw(new ScreenMark(ScreenMarkKind.TargetRing, [targetSpot.Center]) { Radius = ringSize.RingRadius });
+        overlay.ScheduleTransientHide(); // The buddy fades once its flight is back; the ring keeps the overlay up until it fades.
+    }
+
+    private void PlaceCard()
+    {
+        if ((spot?.Monitor ?? resolver.PrimaryMonitor) is not { } monitor) return;
+        double scale = monitor.DpiScaleX;
+        Size cardSize = Card!.CardSize;
+        (int left, int top, GuideCardSide? side) = GuideCardPlacement.Place(monitor.WorkArea, spot?.Bounds,
+            (int)Math.Ceiling(cardSize.Width * scale), (int)Math.Ceiling(cardSize.Height * scale), GuideCardSide.Above, (int)Math.Round(CardGapDips * scale));
+        Card.MoveTo(left - (int)Math.Round(Card.ShadowMargin.Left * scale), top - (int)Math.Round(Card.ShadowMargin.Top * scale), side);
+    }
+}
