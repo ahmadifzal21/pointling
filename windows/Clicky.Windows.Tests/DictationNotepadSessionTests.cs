@@ -43,6 +43,7 @@ public sealed class DictationNotepadSessionTests
         public FakeCorrector Corrector { get; }
         public DictationNotepadSession Session { get; }
         public TextInsertionResult InsertResult { get; set; } = TextInsertionResult.Inserted;
+        public List<TextInsertionResult> Finished { get; } = [];
 
         public Harness(string finalTranscript, Func<string, string> correct)
         {
@@ -58,6 +59,7 @@ public sealed class DictationNotepadSessionTests
                 new FakeSpeechToTextTranscriber(_ => Task.FromResult("")) { BeginLive = () => Live },
                 () => Corrector, _ => View, () => new IntPtr(42),
                 (window, text) => { Inserted.Add((window, text)); return Task.FromResult(InsertResult); }, () => "Press the shortcut to type it in.");
+            Session.Finished += Finished.Add;
         }
 
         public void Start() => StaTestThread.WaitFor(Session.StartAsync());
@@ -98,6 +100,7 @@ public sealed class DictationNotepadSessionTests
         Assert.Equal(new[] { "Hi sarah we meet", "On Monday, no Tuesday." }, harness.Corrector.Phrases);
         // The transcript has no sentence end after "meet", so the "." the model added at the pause goes (and "On" with it).
         Assert.Equal((new IntPtr(42), "Hi sarah we meet on Tuesday."), Assert.Single(harness.Inserted));
+        Assert.Equal(TextInsertionResult.Inserted, Assert.Single(harness.Finished));
         Assert.False(harness.View.IsOpen);
         Assert.False(harness.Session.IsListening);
     });
@@ -142,6 +145,7 @@ public sealed class DictationNotepadSessionTests
         Assert.False(harness.View.IsOpen);
         Assert.False(harness.Session.IsListening);
         Assert.Empty(harness.Inserted);
+        Assert.Empty(harness.Finished);
         Assert.True(harness.Live.IsDisposed);
     });
 
@@ -155,6 +159,7 @@ public sealed class DictationNotepadSessionTests
 
         Assert.True(harness.View.IsOpen);
         Assert.Contains("administrator", harness.View.Statuses[^1]);
+        Assert.Equal(TextInsertionResult.WindowIsElevated, Assert.Single(harness.Finished));
     });
 
     [Fact]
@@ -166,5 +171,6 @@ public sealed class DictationNotepadSessionTests
 
         Assert.Empty(harness.Inserted);
         Assert.Contains("Didn't hear anything.", harness.View.Statuses);
+        Assert.Empty(harness.Finished);
     });
 }

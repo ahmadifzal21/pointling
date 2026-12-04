@@ -82,6 +82,12 @@ internal sealed class DictationNotepadSession
     /// <summary><see cref="FinishPolishBudget"/>; tests shorten it so a correction that never returns needn't hold them 2 s.</summary>
     internal TimeSpan FinishPolishTimeLimit { get; init; } = FinishPolishBudget;
 
+    /// <summary>
+    /// The note was handed to the window in front, with how that went (<see cref="TextInsertionResult.Inserted"/> or why not).
+    /// Raised on the UI thread, once per typed-in note, even if a newer dictation started meanwhile (the text landed anyway).
+    /// </summary>
+    public event Action<TextInsertionResult>? Finished;
+
     /// <summary>From the start until the notepad has closed (or been left open showing why the note couldn't be typed in).</summary>
     public bool IsListening => isListening;
 
@@ -170,6 +176,7 @@ internal sealed class DictationNotepadSession
         TextInsertionResult result = await insertText(getForegroundWindow(), note);
         Console.WriteLine($"Dictation notepad: {note.Length} characters, {result}; transcript {transcriptMs} ms and typed in {sinceStop.ElapsedMilliseconds} ms after the stop."
             + (ClickyLogFile.LogText ? $" Note: \"{note}\"" : ""));
+        Finished?.Invoke(result);
         if (thisGeneration != generation) return;
         if (result == TextInsertionResult.Inserted)
         {
