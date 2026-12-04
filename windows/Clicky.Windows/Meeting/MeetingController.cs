@@ -525,17 +525,18 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             return new MeetingTranscriberPlan(provider, new MeetingPieceTranscriber(cloudName, PieceService(provider, service, transcription.Language),
                 meeting.TranscribeLocally, status => { ShowStatus(meeting, status); ShowSource(meeting, "Local (key turned down)"); }).Transcribe);
         // A protocol per stream: ElevenLabs' keeps each stream's lines waiting for their speakers.
-        return new MeetingTranscriberPlan(provider, transcribeLocally, (source, history) =>
-            StartStream(meeting, source, MeetingStreamProtocol.ForProvider(provider)!, service, transcription.Language, cloudName, history));
+        return new MeetingTranscriberPlan(provider, transcribeLocally, (origin, history) =>
+            StartStream(meeting, origin, MeetingStreamProtocol.ForProvider(provider)!, service, transcription.Language, cloudName, history));
     }
 
     /// <summary>
     /// Streams one source to the service. Its lines join the transcript with their audio (for the speaker and echo checks);
     /// while it is down, the local model hears the pieces it missed. Once the user switches away, it only finishes its last words.
     /// </summary>
-    private MeetingLiveStream StartStream(MeetingRun meeting, MeetingAudioSource source, MeetingStreamProtocol protocol, MeetingServiceSettings service,
+    private MeetingLiveStream StartStream(MeetingRun meeting, MeetingStreamOrigin origin, MeetingStreamProtocol protocol, MeetingServiceSettings service,
         string language, string cloudName, MeetingAudioHistory history)
     {
+        MeetingAudioSource source = origin.Source;
         MeetingChannel channel = source.Channel();
         MeetingLiveStream live = new(protocol, protocol.BuildUri(service, language, speakerLabels: channel == MeetingChannel.Them),
             protocol.Headers(UserSecret.RevealKey(service.ApiKey, $"the {cloudName} key")), () => new ClientMeetingSocket());
@@ -568,10 +569,9 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         {
             MeetingAudioPiece piece = new(channel, start, end, history.Slice(start, end));
             if (channel == MeetingChannel.Me && meeting.EchoGate.IsEcho(piece)) return;
-            // The stream's key is "{connection}:{speaker}". Prefixed with the source, the sound output's and the call device's
-            // speakers stay apart; the first connection's numbering is the meeting's own, a reconnect's is matched by voice.
-            meeting.Session!.AddTranscribedPiece(piece, text, serviceSpeaker is null ? null : $"{source}/{serviceSpeaker}",
-                fromFirstConnection: serviceSpeaker?.StartsWith("1:", StringComparison.Ordinal) == true);
+            // Keyed by source and stream, so no two streams' speakers meet; only the source's first stream's first connection
+            // numbers speakers as the meeting's own, the rest are matched by voice.
+            meeting.Session!.AddTranscribedPiece(piece, text, origin.SpeakerKey(serviceSpeaker), origin.IsFirstConnection(serviceSpeaker));
         };
         return live;
     }

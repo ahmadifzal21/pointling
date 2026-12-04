@@ -8,7 +8,21 @@ namespace Clicky.Windows.Meeting;
 /// source's recent audio for its lines' voice and echo checks.
 /// </summary>
 internal sealed record MeetingTranscriberPlan(string Provider, Func<float[], string> Decode,
-    Func<MeetingAudioSource, MeetingAudioHistory, MeetingLiveStream>? OpenStream = null);
+    Func<MeetingStreamOrigin, MeetingAudioHistory, MeetingLiveStream>? OpenStream = null);
+
+/// <summary>
+/// One stream the meeting opened for a source, numbered across the meeting. Each new stream numbers its connections from 1,
+/// so its service speakers ("{connection}:{speaker}") get keys of their own however often the user switches services. Only
+/// the source's first stream's first connection numbers speakers as the meeting's own; a later stream's, like a
+/// reconnect's, are matched by voice.
+/// </summary>
+internal sealed record MeetingStreamOrigin(MeetingAudioSource Source, int Number, bool IsSourcesFirst)
+{
+    /// <summary>The meeting-wide key of a service speaker heard on this stream; null when the service gave none.</summary>
+    public string? SpeakerKey(string? serviceSpeaker) => serviceSpeaker is null ? null : $"{Source}/{Number}/{serviceSpeaker}";
+
+    public bool IsFirstConnection(string? serviceSpeaker) => IsSourcesFirst && serviceSpeaker?.StartsWith("1:", StringComparison.Ordinal) == true;
+}
 
 /// <summary>
 /// Where each piece of a running meeting goes, and the switch to another transcriber mid-meeting. With a streaming service a
@@ -31,6 +45,8 @@ internal sealed class MeetingTranscriberRoute(MeetingTranscriberPlan plan, Actio
     private readonly Dictionary<MeetingAudioSource, SourceStream> streams = [];
     private readonly List<SourceStream> draining = [];
     private readonly List<Task> drains = [];
+    private readonly HashSet<MeetingAudioSource> streamedSources = [];
+    private int streamsOpened;
     private bool isFinished;
 
     /// <summary>The provider hearing the meeting now.</summary>
@@ -110,13 +126,13 @@ internal sealed class MeetingTranscriberRoute(MeetingTranscriberPlan plan, Actio
         }
     }
 
-    private SourceStream? Open(MeetingAudioSource source, Func<MeetingAudioSource, MeetingAudioHistory, MeetingLiveStream> open)
+    private SourceStream? Open(MeetingAudioSource source, Func<MeetingStreamOrigin, MeetingAudioHistory, MeetingLiveStream> open)
     {
         MeetingAudioHistory history = new(HistoryLength);
         MeetingLiveStream live;
         try
         {
-            live = open(source, history);
+            live = open(new MeetingStreamOrigin(source, ++streamsOpened, !streamedSources.Contains(source)), history);
         }
         catch (Exception exception)
         {
@@ -125,6 +141,7 @@ internal sealed class MeetingTranscriberRoute(MeetingTranscriberPlan plan, Actio
             plan = plan with { OpenStream = null };
             return null;
         }
+        streamedSources.Add(source);
         MeetingCloudCoverage coverage = CoverageOf(source);
         live.Connected += coverage.CloudUp;
         live.LineFinished += (_, end, _, _) => coverage.CloudLineFinished(end);

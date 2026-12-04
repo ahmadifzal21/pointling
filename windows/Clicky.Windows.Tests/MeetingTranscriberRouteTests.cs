@@ -62,7 +62,10 @@ public sealed class MeetingTranscriberRouteTests
         }
     }
 
-    private sealed record Opened(string Provider, MeetingAudioSource Source, FakeSocket Socket, MeetingLiveStream Live, MeetingAudioHistory History);
+    private sealed record Opened(string Provider, MeetingStreamOrigin Origin, FakeSocket Socket, MeetingLiveStream Live, MeetingAudioHistory History)
+    {
+        public MeetingAudioSource Source => Origin.Source;
+    }
 
     private sealed class Rig
     {
@@ -89,13 +92,13 @@ public sealed class MeetingTranscriberRouteTests
 
         public static MeetingTranscriberPlan Local() => new("local", _ => "heard here");
 
-        public MeetingTranscriberPlan Streaming(string provider, bool holdFinish = false) => new(provider, _ => "a gap", (source, history) =>
+        public MeetingTranscriberPlan Streaming(string provider, bool holdFinish = false) => new(provider, _ => "a gap", (origin, history) =>
         {
             FakeSocket socket = new(holdFinish);
             // A dropped stream waits to reconnect until it is told to finish.
             MeetingLiveStream live = new(new FakeProtocol(), new Uri("wss://example.test/listen"), [], () => socket,
                 (_, cancellationToken) => Task.Delay(Timeout.Infinite, cancellationToken), keepAliveAfter: TimeSpan.FromMinutes(5));
-            lock (opened) opened.Add(new Opened(provider, source, socket, live, history));
+            lock (opened) opened.Add(new Opened(provider, origin, socket, live, history));
             return live;
         });
 
@@ -250,5 +253,37 @@ public sealed class MeetingTranscriberRouteTests
         Assert.False(rig.Route.IsStreaming);
         Assert.Equal("deepgram", rig.Route.Provider);
         Assert.Equal([(MeetingAudioSource.Microphone, 0.0)], rig.Decoded());
+    }
+
+    [Fact]
+    public void EachStream_KeepsItsServiceSpeakersApart_AndOnlyASourcesFirstStreamNumbersThemAsTheMeetingsOwn()
+    {
+        Rig rig = new();
+        rig.Start(rig.Streaming("deepgram"));
+        rig.Route.Append(MeetingAudioSource.Output, At(0), Samples(0.1), silenceForService: false);
+        _ = rig.Route.SwitchAsync(rig.Streaming("assemblyai"), At(0.05));
+        rig.Route.Append(MeetingAudioSource.Output, At(1), Samples(0.1), silenceForService: false);
+        _ = rig.Route.SwitchAsync(rig.Streaming("deepgram"), At(0.05)); // Back to the first service: its numbering starts again.
+        rig.Route.Append(MeetingAudioSource.Output, At(2), Samples(0.1), silenceForService: false);
+        rig.Route.Append(MeetingAudioSource.CallOutput, At(2), Samples(0.1), silenceForService: false);
+
+        MeetingStreamOrigin[] origins = [.. rig.OpenedStreams().Select(stream => stream.Origin)];
+        Assert.Equal(["Output/1/1:0", "Output/2/1:0", "Output/3/1:0", "CallOutput/4/1:0"], origins.Select(origin => origin.SpeakerKey("1:0")));
+        Assert.Equal([true, false, false, true], origins.Select(origin => origin.IsFirstConnection("1:0")));
+        Assert.False(origins[0].IsFirstConnection("2:0")); // A reconnect's speakers are matched by voice.
+        Assert.False(origins[0].IsFirstConnection(null));
+        Assert.Null(origins[0].SpeakerKey(null)); // A line the service gave no speaker.
+    }
+
+    [Fact]
+    public void AStreamThatCouldntOpen_DoesntCountAsTheSourcesFirst()
+    {
+        Rig rig = new();
+        rig.Start(new MeetingTranscriberPlan("deepgram", _ => "a gap", (_, _) => throw new InvalidOperationException("no key")));
+        rig.Route.Append(MeetingAudioSource.Output, At(0), Samples(0.1), silenceForService: false);
+        _ = rig.Route.SwitchAsync(rig.Streaming("assemblyai"), At(0.05));
+        rig.Route.Append(MeetingAudioSource.Output, At(1), Samples(0.1), silenceForService: false);
+
+        Assert.True(Assert.Single(rig.OpenedStreams()).Origin.IsFirstConnection("1:0"));
     }
 }
