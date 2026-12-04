@@ -178,6 +178,22 @@ public sealed class TrayMenuAndIconCoverageTests
     }
 
     [Fact]
+    public void ShowMeAround_OpensTheGuide_AndOnlyShowsWhenWired()
+    {
+        using MenuRig rig = new(null);
+        Assert.DoesNotContain(rig.Menu.ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripMenuItem>(), item => item.Text == "Show me around…");
+        int guideRequests = 0;
+        using TrayContextMenu menu = new(rig.Store, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { },
+            settingsRequested: _ => { }, guideRequested: () => guideRequests++);
+
+        Item(menu, "Show me around…").PerformClick();
+
+        Assert.Equal(1, guideRequests);
+        List<string?> itemTexts = menu.ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripItem>().Select(item => item.Text).ToList();
+        Assert.Equal(itemTexts.IndexOf("Settings…") + 1, itemTexts.IndexOf("Show me around…"));
+    }
+
+    [Fact]
     public void MeetingServices_SwitchWhenTheyHaveAKey_AndAskForOneWhenTheyDont()
     {
         using MenuRig rig = new(null);
