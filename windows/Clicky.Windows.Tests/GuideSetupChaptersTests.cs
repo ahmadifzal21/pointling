@@ -207,6 +207,7 @@ public sealed class GuideSetupChaptersTests
         Assert.Null(install.StuckHint(new GuideSignal.ButtonClicked("Other")));
 
         GuideStep signIn = steps[2];
+        Assert.Equal("Sign in to Claude Code", signIn.Title); // Not just "Sign in": the chapter and the button already say that.
         Assert.Equal(new GuideAction("Sign in", GuideActionIds.SignInClaude), signIn.Action);
         Assert.Contains("press c in the terminal", signIn.Body);
         Assert.True(signIn.IsDone(new GuideSignal.CliStatusChanged(Status(CliTool.ClaudeCode, true, CliSignIn.SignedIn))));
@@ -233,6 +234,7 @@ public sealed class GuideSetupChaptersTests
         Assert.True(steps[1].IsDone(new GuideSignal.CliStatusChanged(Status(CliTool.Codex, true))));
         Assert.Null(steps[1].StuckHint(new GuideSignal.ButtonClicked(SignInChapter.CopiedButtonName)));
         Assert.Equal(GuideActionIds.SignInCodex, steps[2].Action!.Id);
+        Assert.Equal("Sign in to Codex", steps[2].Title);
         Assert.Contains("ChatGPT", steps[2].Body);
     }
 
