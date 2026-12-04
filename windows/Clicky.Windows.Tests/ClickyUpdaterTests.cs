@@ -71,7 +71,7 @@ public sealed class ClickyUpdaterTests
         await rig.Updater.RunAsync(CancellationToken.None);
 
         Assert.Equal((0, 0), (rig.Channel.DownloadCount, rig.Delays.Count));
-        Assert.Contains("Updates: off (this copy wasn't installed by Clicky's Setup).", console.Text);
+        Assert.Contains("Updates: off (this copy wasn't installed by Pointling's Setup).", console.Text);
     }
 
     [Fact]
@@ -94,9 +94,9 @@ public sealed class ClickyUpdaterTests
         Assert.Equal(5, rig.Channel.DownloadCount);
         Assert.Equal(["1.1.0", "1.2.0"], rig.ReadyVersions);
         Assert.Equal("1.2.0", rig.Updater.ReadyVersion);
-        Assert.Contains("Updates: on, Clicky 1.0.0; checking in 1 min, then every 4 h.", console.Text);
-        Assert.Contains("Updates: Clicky is up to date.", console.Text);
-        Assert.Contains("Updates: Clicky 1.1.0 downloaded; it installs at the next start, or now with Restart.", console.Text);
+        Assert.Contains("Updates: on, Pointling 1.0.0; checking in 1 min, then every 4 h.", console.Text);
+        Assert.Contains("Updates: Pointling is up to date.", console.Text);
+        Assert.Contains("Updates: Pointling 1.1.0 downloaded; it installs at the next start, or now with Restart.", console.Text);
         Assert.Contains("Updates: the check failed; trying again in 4 h. HttpRequestException: GitHub is down", console.Text);
     }
 
@@ -147,7 +147,7 @@ public sealed class ClickyUpdaterTests
 
         Assert.Equal((1, 1), (rig.Channel.ApplyCount, rig.QuitCount));
         Assert.Empty(rig.WaitReasons);
-        Assert.Contains("Updates: restarting to install Clicky 1.1.0.", console.Text);
+        Assert.Contains("Updates: restarting to install Pointling 1.1.0.", console.Text);
     }
 
     [Fact]
@@ -193,7 +193,7 @@ public sealed class ClickyUpdaterTests
 
         await rig.Updater.RestartWhenIdleAsync(CancellationToken.None);
         Assert.Equal(0, rig.QuitCount);
-        Assert.Contains("Updates: couldn't start the updater; Clicky 1.1.0 installs at the next start. InvalidOperationException: No downloaded update to apply.", console.Text);
+        Assert.Contains("Updates: couldn't start the updater; Pointling 1.1.0 installs at the next start. InvalidOperationException: No downloaded update to apply.", console.Text);
 
         rig.Channel.ApplyFailure = null;
         await rig.Updater.RestartWhenIdleAsync(CancellationToken.None);
@@ -233,12 +233,12 @@ public sealed class ClickyUpdaterTests
     [Fact]
     public void TheWords_ForTheTooltipPanelMenuAndNotification()
     {
-        Assert.Equal("Clicky", ClickyUpdater.DescribeTrayToolTip(null));
-        Assert.Equal("Clicky 1.2.3", ClickyUpdater.DescribeTrayToolTip("1.2.3"));
-        Assert.Equal("Clicky 1.2.3 is ready. Restart now?", ClickyUpdater.DescribeReady("1.2.3"));
-        Assert.Equal("Clicky restarts to update once it's free (dictating).", ClickyUpdater.DescribeWaiting("dictating"));
+        Assert.Equal("Pointling", ClickyUpdater.DescribeTrayToolTip(null));
+        Assert.Equal("Pointling 1.2.3", ClickyUpdater.DescribeTrayToolTip("1.2.3"));
+        Assert.Equal("Pointling 1.2.3 is ready. Restart now?", ClickyUpdater.DescribeReady("1.2.3"));
+        Assert.Equal("Pointling restarts to update once it's free (dictating).", ClickyUpdater.DescribeWaiting("dictating"));
         Assert.Equal("Restart to update to 1.2.3", ClickyUpdater.DescribeTrayMenuItem("1.2.3"));
-        Assert.Equal(("Clicky 1.2.3 is ready", "It installs the next time Clicky starts. To update now, press Restart in Clicky's panel or tray menu."),
+        Assert.Equal(("Pointling 1.2.3 is ready", "It installs the next time Pointling starts. To update now, press Restart in Pointling's panel or tray menu."),
             ClickyUpdater.DescribeNotification("1.2.3"));
     }
 }

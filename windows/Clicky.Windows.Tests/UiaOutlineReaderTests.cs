@@ -11,7 +11,7 @@ public sealed class UiaOutlineReaderTests
     public async Task ForegroundEligibilityDoesNotReadNativeStateForMissingOrOwnApp()
     {
         Assert.Null(await UiaOutlineReader.ReadAsync(null));
-        Assert.Null(await UiaOutlineReader.ReadAsync(new(Environment.ProcessId, "Clicky", "Panel")));
+        Assert.Null(await UiaOutlineReader.ReadAsync(new(Environment.ProcessId, "Pointling", "Panel")));
     }
 
     [Fact]
@@ -41,7 +41,7 @@ public sealed class UiaOutlineReaderTests
         ForegroundAppInfo frontApp = new(Environment.ProcessId + 100, "editor", "Editor");
         UiaOutlineControl[] controls = [new("button", "Save", new Rect(1, 2, 3, 4))];
         Assert.Null(UiaOutlineReader.BuildWindowSnapshot(frontApp.ProcessId + 1, frontApp, controls, () => false));
-        ForegroundAppInfo ownApp = new(Environment.ProcessId, "Clicky", "Panel");
+        ForegroundAppInfo ownApp = new(Environment.ProcessId, "Pointling", "Panel");
         Assert.Null(UiaOutlineReader.BuildWindowSnapshot(ownApp.ProcessId, ownApp, controls, () => false));
         Assert.Null(UiaOutlineReader.BuildWindowSnapshot(frontApp.ProcessId, frontApp, [], () => false));
         Assert.NotNull(UiaOutlineReader.BuildWindowSnapshot(frontApp.ProcessId, frontApp, controls, () => false));
@@ -132,7 +132,7 @@ public sealed class UiaOutlineReaderTests
             new("edit", "Document name", new Rect(40, 90, 120, 30), Depth: 2),
             new("button", "Hidden", saveBounds, IsOffscreen: true),
             new("button", "Disabled", saveBounds, IsEnabled: false),
-            new("button", "Clicky itself", saveBounds, ProcessId: Environment.ProcessId),
+            new("button", "Pointling itself", saveBounds, ProcessId: Environment.ProcessId),
             new("button", "Empty", Rect.Empty),
             new("text", "Decorative text", saveBounds, HasUsableSemantics: false)
         ];
@@ -147,7 +147,7 @@ public sealed class UiaOutlineReaderTests
         Assert.DoesNotContain("Toolbar", snapshot.ContextLine);
         Assert.DoesNotContain("Hidden", snapshot.ContextLine);
         Assert.DoesNotContain("Disabled", snapshot.ContextLine);
-        Assert.DoesNotContain("Clicky itself", snapshot.ContextLine);
+        Assert.DoesNotContain("Pointling itself", snapshot.ContextLine);
         Assert.DoesNotContain("Decorative", snapshot.ContextLine);
         Assert.DoesNotContain("[cut:", snapshot.ContextLine);
     }

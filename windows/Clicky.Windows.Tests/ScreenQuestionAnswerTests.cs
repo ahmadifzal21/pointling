@@ -314,7 +314,7 @@ public class ScreenQuestionAnswerTests
             Task<string> answerTask = runner.AnswerAsync("where is save");
             StaTestThread.WaitFor(answerTask);
 
-            Assert.Equal("Clicky couldn't answer: stream broke", answerTask.Result);
+            Assert.Equal("Pointling couldn't answer: stream broke", answerTask.Result);
             Assert.Empty(fallback.UserPrompts);
             Assert.Equal(["It's the Save button.", TypedScreenQuestionRunner.SpokenErrorLine], speaker.SpokenTexts);
         });
@@ -610,7 +610,7 @@ public class ScreenQuestionAnswerTests
         (bubbleText, speaker, _, voiceStates, cursorOverlayManager) =>
         {
             Assert.Contains("Claude Code CLI isn't logged in.", bubbleText);
-            Assert.StartsWith("Clicky couldn't answer:", bubbleText);
+            Assert.StartsWith("Pointling couldn't answer:", bubbleText);
             Assert.Equal([TypedScreenQuestionRunner.SpokenErrorLine], speaker.SpokenTexts);
             Assert.Equal(CompanionVoiceState.Idle, voiceStates[^1]);
             Assert.False(cursorOverlayManager.IsPointing);

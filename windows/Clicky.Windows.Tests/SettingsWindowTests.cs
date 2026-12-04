@@ -27,7 +27,7 @@ public sealed class SettingsWindowTests
         Assert.Equal("START-UP", rig.Window.PageContent.Children.OfType<TextBlock>().First().Text);
         Assert.Equal("ctrl+alt", rig.Control<TextBox>("Setting.pushToTalkShortcut").Text);
         Assert.True(rig.Control<ToggleButton>("Setting.isClickyCursorAlwaysVisible").IsChecked);
-        Assert.Equal("Show Clicky", AutomationProperties.GetName(rig.Control<ToggleButton>("Setting.isClickyCursorAlwaysVisible")));
+        Assert.Equal("Show Pointling", AutomationProperties.GetName(rig.Control<ToggleButton>("Setting.isClickyCursorAlwaysVisible")));
         Assert.Equal(Visibility.Collapsed, rig.Window.ConfigurationErrorBanner.Visibility);
         Assert.Equal(Visibility.Collapsed, rig.Control<TextBlock>("Setting.pushToTalkShortcut.Message").Visibility);
     });

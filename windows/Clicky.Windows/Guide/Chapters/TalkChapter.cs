@@ -29,7 +29,7 @@ internal static class TalkChapter
                     _ => null
                 }
             },
-            new("1.2", "Watch it point", "Clicky answers out loud and flies to what it means.")
+            new("1.2", "Watch it point", "Pointling answers out loud and flies to what it means.")
             {
                 IsDone = signal => signal is GuideSignal.PointerLanded or GuideSignal.TurnEnded { Answered: true },
                 // A main AI that can't answer (a missing or signed-out CLI, an API without an address or model): choose and set
@@ -42,12 +42,12 @@ internal static class TalkChapter
                 },
                 StuckHint = signal => (signal as GuideSignal.TurnFailed)?.Text
             },
-            new("1.3", "Talk hands-free", $"Tap {talkShortcut} twice, talk, then tap once to send. Press it while Clicky speaks to stop it.")
+            new("1.3", "Talk hands-free", $"Tap {talkShortcut} twice, talk, then tap once to send. Press it while Pointling speaks to stop it.")
             {
                 Keys = talkKeys,
                 IsDone = signal => signal is GuideSignal.GestureAction { Action: PushToTalkGestureAction.StopAndAnswer, EndsHandsFree: true }
             },
-            new("1.4", "Prefer typing?", "Right-click Clicky, choose Ask about my screen, and type. Enter makes a new line; Shift+Enter sends.")
+            new("1.4", "Prefer typing?", "Right-click Pointling, choose Ask about my screen, and type. Enter makes a new line; Shift+Enter sends.")
             {
                 Target = GuideTarget.TrayIcon,
                 Bubble = "Right-click me",

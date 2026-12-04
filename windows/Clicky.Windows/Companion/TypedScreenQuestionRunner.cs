@@ -358,7 +358,7 @@ internal sealed class TypedScreenQuestionRunner(
             bool isTheOnlyOne = heldSideEffects.Count == 1;
             string cardActionLabel = isTheOnlyOne ? actionLabel : "Do all";
             string cardBody = (isTheOnlyOne ? body : string.Join("\n", heldSideEffects.Select(held => "- " + held.Summary))) +
-                $"\n\nClicky's reply asked for this after reading {DescribeUntrustedSource(untrustedSource)}. Nothing happens until you click {cardActionLabel}.";
+                $"\n\nPointling's reply asked for this after reading {DescribeUntrustedSource(untrustedSource)}. Nothing happens until you click {cardActionLabel}.";
             ShowResultCard(isTheOnlyOne ? title : "Do these?", cardBody, cardActionLabel, RunHeldSideEffects);
         }
 
@@ -673,7 +673,7 @@ internal sealed class TypedScreenQuestionRunner(
         {
             replyPlayback.Stop();
             Trace.TraceWarning($"Question failed: {exception}");
-            bubbleText = $"Clicky couldn't answer: {exception.Message}";
+            bubbleText = $"Pointling couldn't answer: {exception.Message}";
             TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.Failed, bubbleText);
             interactionStateMachine.Apply(textToSpeechSpeaker is null
                 ? CompanionInteractionTrigger.InteractionEnded : CompanionInteractionTrigger.ReplyReady);

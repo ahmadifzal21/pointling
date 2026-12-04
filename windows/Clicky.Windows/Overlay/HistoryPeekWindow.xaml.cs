@@ -519,7 +519,7 @@ internal sealed partial class HistoryPeekWindow : Window
     /// </summary>
     internal static string SpokenText(string time, string question, string reply)
     {
-        string spokenReply = "Clicky: " + reply.Replace("**", "", StringComparison.Ordinal);
+        string spokenReply = "Pointling: " + reply.Replace("**", "", StringComparison.Ordinal);
         if (question.Length == 0) return spokenReply;
         return $"You, {time}: {question}{(question[^1] is '.' or '?' or '!' ? "" : ".")} {spokenReply}";
     }

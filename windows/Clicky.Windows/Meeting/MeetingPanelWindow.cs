@@ -112,7 +112,7 @@ internal sealed class MeetingPanelWindow : Window
         this.actions = actions;
         this.registerHotkey = registerHotkey;
         this.unregisterHotkey = unregisterHotkey;
-        Title = "Clicky meeting notes";
+        Title = "Pointling meeting notes";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
@@ -147,7 +147,7 @@ internal sealed class MeetingPanelWindow : Window
         micToggle = new ToggleButton
         {
             IsChecked = true, Padding = new Thickness(10, 4, 10, 4), Foreground = Brushes.White, Background = Ink, BorderThickness = new Thickness(0),
-            Cursor = Cursors.Hand, ToolTip = "Off: nothing your microphone hears is transcribed. Clicky also leaves it out while you're muted in the call."
+            Cursor = Cursors.Hand, ToolTip = "Off: nothing your microphone hears is transcribed. Pointling also leaves it out while you're muted in the call."
         };
         micToggle.Checked += (_, _) => { actions.SetMicTranscribed?.Invoke(true); ShowMicState(); };
         micToggle.Unchecked += (_, _) => { actions.SetMicTranscribed?.Invoke(false); ShowMicState(); };
@@ -283,7 +283,7 @@ internal sealed class MeetingPanelWindow : Window
     {
         heardOnText.Text = HeardOnLabel(heardOn);
         heardOnText.ToolTip = heardOn.DeviceName is null ? null : $"The call plays on \"{heardOn.DeviceName}\"." + (heardOn.Kind == MeetingOutputKind.Headphones ? ""
-            : " Your microphone may hear it there: Clicky takes the call's sound out of your microphone, but headphones keep your lines cleanest.");
+            : " Your microphone may hear it there: Pointling takes the call's sound out of your microphone, but headphones keep your lines cleanest.");
     }
 
     internal string HeardOnText => heardOnText.Text;

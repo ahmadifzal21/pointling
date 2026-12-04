@@ -124,7 +124,7 @@ public sealed class ClickyConfigurationStore : IDisposable
         catch (Exception configurationReloadException) when (configurationReloadException is JsonException or IOException)
         {
             ConfigurationLoadErrorMessage = configurationReloadException.Message;
-            Console.WriteLine($"Clicky config edit not applied: {configurationReloadException.Message}");
+            Console.WriteLine($"Pointling config edit not applied: {configurationReloadException.Message}");
             return false;
         }
 
@@ -132,7 +132,7 @@ public sealed class ClickyConfigurationStore : IDisposable
         ConfigurationLoadErrorMessage = null;
         CurrentConfiguration = reloadedConfiguration;
         EncryptPlainKeys();
-        Console.WriteLine("Clicky config reloaded after an edit.");
+        Console.WriteLine("Pointling config reloaded after an edit.");
         ConfigurationChanged?.Invoke(CurrentConfiguration);
         return true;
     }

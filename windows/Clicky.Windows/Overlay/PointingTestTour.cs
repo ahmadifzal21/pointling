@@ -71,7 +71,7 @@ internal sealed class PointingTestTour(CursorOverlayManager cursorOverlayManager
         }
         catch (Exception exception)
         {
-            Trace.TraceWarning($"Clicky pointing test stopped: {exception.Message}");
+            Trace.TraceWarning($"Pointling pointing test stopped: {exception.Message}");
         }
         finally
         {

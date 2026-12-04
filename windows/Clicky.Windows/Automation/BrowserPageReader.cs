@@ -38,7 +38,7 @@ internal static class BrowserPageReader
                 Trace.WriteLine($"Browser page not read: {exception.Message}");
                 result.TrySetResult(null);
             }
-        }) { IsBackground = true, Name = "Clicky page read" };
+        }) { IsBackground = true, Name = "Pointling page read" };
         reader.SetApartmentState(ApartmentState.MTA);
         Stopwatch stopwatch = Stopwatch.StartNew();
         reader.Start();

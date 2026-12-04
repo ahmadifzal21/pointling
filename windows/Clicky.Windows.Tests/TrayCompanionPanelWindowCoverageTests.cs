@@ -56,7 +56,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
     public void BrokenConfigFile_ShowsTheErrorBanner() => RunWithPanel(rig =>
     {
         Assert.Equal(Visibility.Visible, rig.Panel.ConfigurationErrorBanner.Visibility);
-        Assert.StartsWith("clicky.config.json couldn't be read, so Clicky is using defaults", rig.Panel.ConfigurationErrorTextBlock.Text);
+        Assert.StartsWith("clicky.config.json couldn't be read, so Pointling is using defaults", rig.Panel.ConfigurationErrorTextBlock.Text);
         Assert.Contains(rig.Store.ConfigurationLoadErrorMessage!, rig.Panel.ConfigurationErrorTextBlock.Text);
     }, configurationFileText: "{ not json");
 
@@ -103,7 +103,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
         Assert.Equal("", rig.Panel.ShortcutNoteTextBlock.Text);
         Assert.False(rig.Panel.ShowClickyToggle.IsChecked);
         Assert.True(rig.Panel.StartWithWindowsToggle.IsChecked);
-        Assert.Equal("The cursor only appears while you talk to Clicky.", rig.Panel.ShowClickyDescriptionTextBlock.Text);
+        Assert.Equal("The cursor only appears while you talk to Pointling.", rig.Panel.ShowClickyDescriptionTextBlock.Text);
         Assert.Equal(1, rig.ConfigurationChangeCount); // Following the config moved the switches without saving again.
     });
 
@@ -116,7 +116,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
         Assert.False(rig.Store.CurrentConfiguration.IsClickyCursorAlwaysVisible);
         Assert.True(rig.Store.CurrentConfiguration.StartWithWindows);
         Assert.Equal(2, rig.ConfigurationChangeCount);
-        Assert.Equal("The cursor only appears while you talk to Clicky.", rig.Panel.ShowClickyDescriptionTextBlock.Text);
+        Assert.Equal("The cursor only appears while you talk to Pointling.", rig.Panel.ShowClickyDescriptionTextBlock.Text);
     });
 
     [Theory]
@@ -154,12 +154,12 @@ public sealed class TrayCompanionPanelWindowCoverageTests
 
         rig.Panel.ShowUpdateReady("1.2.3");
         Assert.Equal((Visibility.Visible, Visibility.Visible), (rig.Panel.UpdateRow.Visibility, rig.Panel.RestartToUpdateButton.Visibility));
-        Assert.Equal("Clicky 1.2.3 is ready. Restart now?", rig.Panel.UpdateTextBlock.Text);
+        Assert.Equal("Pointling 1.2.3 is ready. Restart now?", rig.Panel.UpdateTextBlock.Text);
         ClickButton(rig.Panel.RestartToUpdateButton);
         Assert.Equal(1, restartRequests);
 
         rig.Panel.ShowUpdateWaiting("meeting notes are running");
-        Assert.Equal("Clicky restarts to update once it's free (meeting notes are running).", rig.Panel.UpdateTextBlock.Text);
+        Assert.Equal("Pointling restarts to update once it's free (meeting notes are running).", rig.Panel.UpdateTextBlock.Text);
         Assert.Equal(Visibility.Collapsed, rig.Panel.RestartToUpdateButton.Visibility);
     });
 
@@ -321,7 +321,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
 
         Assert.True(rig.Panel.IsVisible);
         Assert.Equal([(PanelHandle(rig.Panel), 0x11u)], exclusionCalls); // WDA_EXCLUDEFROMCAPTURE
-        Assert.Contains(traceListener.Messages, message => message.Contains("Could not exclude the Clicky panel from screen capture."));
+        Assert.Contains(traceListener.Messages, message => message.Contains("Could not exclude the Pointling panel from screen capture."));
         rig.Panel.HidePanel();
     });
 
@@ -374,7 +374,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
 
         rig.Panel.TogglePanel(new System.Drawing.Point(100, 100));
         using ConsoleCapture console = new();
-        ClickButton(PanelButton(rig.Panel, "Quit Clicky"));
+        ClickButton(PanelButton(rig.Panel, "Quit Pointling"));
         Assert.False(rig.Panel.IsVisible);
         Assert.Equal(1, quitRequestCount);
         Assert.Contains("shutdown: panel", console.Text);
@@ -415,7 +415,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
         string memoryFilePath = Path.Combine(rig.ConfigurationFolder, "memory.md");
 
         ClickButton(PanelButton(rig.Panel, "Open memory file"));
-        Assert.StartsWith("# What Clicky remembers about you.", File.ReadAllText(memoryFilePath));
+        Assert.StartsWith("# What Pointling remembers about you.", File.ReadAllText(memoryFilePath));
         Assert.Equal([(memoryFilePath, "")], rig.StartedProcesses);
 
         File.WriteAllText(memoryFilePath, "Likes dark mode.\n");
@@ -452,7 +452,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
     public void StopJobsWithoutAListener_DoesNothing() => RunWithPanel(rig =>
     {
         ClickButton(PanelButton(rig.Panel, "Stop running jobs"));
-        ClickButton(PanelButton(rig.Panel, "Quit Clicky"));
+        ClickButton(PanelButton(rig.Panel, "Quit Pointling"));
         Assert.False(rig.Panel.IsVisible);
     });
 
@@ -703,7 +703,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
             {
                 return existingApplication.Resources.Contains("DS.Background")
                     ? null
-                    : new InvalidOperationException("Another test created an Application without Clicky's design system.");
+                    : new InvalidOperationException("Another test created an Application without Pointling's design system.");
             }
 
             Exception? startException = null;
@@ -713,7 +713,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
                 try
                 {
                     Application application = new() { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                    ResourceDictionary designSystem = new() { Source = new Uri("pack://application:,,,/Clicky;component/Tray/ClickyDesignSystem.xaml") };
+                    ResourceDictionary designSystem = new() { Source = new Uri("pack://application:,,,/Pointling;component/Tray/ClickyDesignSystem.xaml") };
                     foreach (object resource in designSystem.Values)
                     {
                         if (resource is Freezable freezable && freezable.CanFreeze) freezable.Freeze();

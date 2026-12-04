@@ -41,7 +41,7 @@ public sealed class DictationApiTests : IDisposable
         Model = "whisper-large-v3-turbo",
         ApiKey = apiKey,
         Language = "en",
-        Prompt = "Clicky, Parakeet",
+        Prompt = "Pointling, Parakeet",
     };
 
     [Fact]
@@ -57,7 +57,7 @@ public sealed class DictationApiTests : IDisposable
         Assert.Equal(HttpMethod.Post, request.Method);
         Assert.Equal("https://api.groq.com/openai/v1/audio/transcriptions", request.RequestUri!.ToString());
         Assert.Equal("Bearer gsk-test", request.Headers.Authorization!.ToString());
-        foreach (string field in new[] { "name=file; filename=dictation.wav", "name=model", "whisper-large-v3-turbo", "name=language", "name=prompt", "Clicky, Parakeet", "name=response_format", "RIFF", "WAVEfmt " })
+        foreach (string field in new[] { "name=file; filename=dictation.wav", "name=model", "whisper-large-v3-turbo", "name=language", "name=prompt", "Pointling, Parakeet", "name=response_format", "RIFF", "WAVEfmt " })
             Assert.Contains(field, body);
         Assert.Equal("api.groq.com", api.Host);
     }

@@ -121,12 +121,12 @@ public class CodexCliProtocolTests
     public void BuildPrompt_FoldsSystemPromptHistoryAndImageLabelsInOrder()
     {
         string prompt = CodexCliProtocol.BuildPrompt(new CompanionChatRequest(
-            "You are Clicky.",
+            "You are Pointling.",
             [new([1], "screen 1 of 2 — cursor is on this screen"), new([2], "screen 2 of 2")],
             [new("what is this?", "a settings window")],
             "where is save?"));
 
-        int system = prompt.IndexOf("You are Clicky.", StringComparison.Ordinal);
+        int system = prompt.IndexOf("You are Pointling.", StringComparison.Ordinal);
         int history = prompt.IndexOf("User: what is this?\r\nAssistant: a settings window", StringComparison.Ordinal);
         int firstImage = prompt.IndexOf("Image 1: screen 1 of 2 — cursor is on this screen", StringComparison.Ordinal);
         int secondImage = prompt.IndexOf("Image 2: screen 2 of 2", StringComparison.Ordinal);

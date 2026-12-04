@@ -274,7 +274,7 @@ internal sealed class UiaOutlineReadOperation
                 Interlocked.Exchange(ref isReading, 0);
                 result.TrySetResult(snapshot);
             }
-        }) { IsBackground = true, Name = "Clicky control outline" };
+        }) { IsBackground = true, Name = "Pointling control outline" };
         try
         {
             startReader(reader);

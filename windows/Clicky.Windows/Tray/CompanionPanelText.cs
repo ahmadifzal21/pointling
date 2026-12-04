@@ -95,7 +95,7 @@ internal static class CompanionPanelText
     {
         if (!PushToTalkShortcut.TryParse(configuredShortcut, out PushToTalkShortcut shortcut))
         {
-            return $"\"{configuredShortcut}\" isn't a valid shortcut, so Clicky uses Ctrl + Alt. "
+            return $"\"{configuredShortcut}\" isn't a valid shortcut, so Pointling uses Ctrl + Alt. "
                 + "Change it in Settings > General > Push-to-talk shortcut (e.g. ctrl+shift+space); it applies at once.";
         }
 

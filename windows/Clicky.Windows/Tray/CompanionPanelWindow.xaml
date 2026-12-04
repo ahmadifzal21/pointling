@@ -4,7 +4,7 @@
 <Window x:Class="Clicky.Windows.Tray.CompanionPanelWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Clicky"
+        Title="Pointling"
         WindowStartupLocation="Manual"
         Left="-32000"
         Top="-32000"
@@ -43,7 +43,7 @@
                             <DropShadowEffect x:Name="StatusDotGlow" ShadowDepth="0" BlurRadius="8" Opacity="0.6" Color="#6B736F" />
                         </Ellipse.Effect>
                     </Ellipse>
-                    <TextBlock Margin="8,0,0,0" Text="Clicky" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource DS.TextPrimary}" />
+                    <TextBlock Margin="8,0,0,0" Text="Pointling" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource DS.TextPrimary}" />
                 </StackPanel>
                 <TextBlock x:Name="StatusTextBlock" Grid.Column="1" Margin="0,0,10,0" VerticalAlignment="Center"
                            Text="Ready" FontSize="12" FontWeight="Medium" Foreground="{StaticResource DS.TextTertiary}" />
@@ -79,7 +79,7 @@
                     <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource DS.TextSecondary}">
                         <Run Text="Hold" />
                         <Run x:Name="PushToTalkShortcutRun" Text="Ctrl + Alt" FontWeight="SemiBold" Foreground="{StaticResource DS.TextPrimary}" />
-                        <Run Text="to talk to Clicky about your screen." />
+                        <Run Text="to talk to Pointling about your screen." />
                     </TextBlock>
                     <!-- Invalid-shortcut / AltGr note (CompanionPanelText.GetShortcutNote). -->
                     <TextBlock x:Name="ShortcutNoteTextBlock" Margin="0,6,0,0" TextWrapping="Wrap" FontSize="11"
@@ -97,12 +97,12 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel>
-                    <TextBlock Text="Show Clicky" FontSize="13" FontWeight="Medium" Foreground="{StaticResource DS.TextPrimary}" />
+                    <TextBlock Text="Show Pointling" FontSize="13" FontWeight="Medium" Foreground="{StaticResource DS.TextPrimary}" />
                     <TextBlock x:Name="ShowClickyDescriptionTextBlock" Margin="0,2,0,0" FontSize="11" TextWrapping="Wrap"
                                Foreground="{StaticResource DS.TextTertiary}" Text="The blue cursor stays on screen." />
                 </StackPanel>
                 <ToggleButton x:Name="ShowClickyToggle" Grid.Column="1" VerticalAlignment="Center"
-                              AutomationProperties.Name="Show Clicky"
+                              AutomationProperties.Name="Show Pointling"
                               Style="{StaticResource DS.ToggleSwitch}"
                               Checked="HandleShowClickyToggleChanged" Unchecked="HandleShowClickyToggleChanged" />
             </Grid>
@@ -116,7 +116,7 @@
                 <StackPanel>
                     <TextBlock Text="Start with Windows" FontSize="13" FontWeight="Medium" Foreground="{StaticResource DS.TextPrimary}" />
                     <TextBlock Margin="0,2,0,0" FontSize="11" TextWrapping="Wrap" Foreground="{StaticResource DS.TextTertiary}"
-                               Text="Clicky opens in the tray when you sign in." />
+                               Text="Pointling opens in the tray when you sign in." />
                 </StackPanel>
                 <ToggleButton x:Name="StartWithWindowsToggle" Grid.Column="1" VerticalAlignment="Center"
                               AutomationProperties.Name="Start with Windows"
@@ -168,7 +168,7 @@
             <Rectangle Height="1" Margin="0,14,0,0" Fill="{StaticResource DS.BorderSubtle}" />
 
             <Button Margin="8" Style="{StaticResource DS.PanelButton}" Click="HandleQuitButtonClick">
-                <TextBlock Text="Quit Clicky" />
+                <TextBlock Text="Quit Pointling" />
             </Button>
         </StackPanel>
     </Border>

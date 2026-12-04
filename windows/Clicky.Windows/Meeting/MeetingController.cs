@@ -325,7 +325,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         if (!meeting.IsStopping) meeting.LastWordsTimeout = ExitLastWordsTimeout;
         meeting.NotesCancellation.CancelAfter(ExitNotesTimeout); // The notes pass is cut short; the transcript is saved alone.
         // Off the UI thread, which waits here: nothing the stop awaits can need it.
-        if (!Task.Run(() => StopAsync(meeting)).Wait(ExitTimeout)) Console.WriteLine("Meeting: Clicky quit before the meeting's notes were saved.");
+        if (!Task.Run(() => StopAsync(meeting)).Wait(ExitTimeout)) Console.WriteLine("Meeting: Pointling quit before the meeting's notes were saved.");
         Release(meeting);
     }
 

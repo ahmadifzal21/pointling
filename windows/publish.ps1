@@ -1,17 +1,17 @@
 <#
-Publishes Clicky as a framework-dependent Release folder plus a hashed rollback zip (#36).
+Publishes Pointling as a framework-dependent Release folder plus a hashed rollback zip (#36).
 Usage, from anywhere:
-  pwsh -File windows/publish.ps1            # windows\publish\<sha>\ and releases\Clicky-Windows-<sha>.zip (+ .sha256)
+  pwsh -File windows/publish.ps1            # windows\publish\<sha>\ and releases\Pointling-Windows-<sha>.zip (+ .sha256)
   pwsh -File windows/publish.ps1 -Smoke     # then launch a copy twice (default speech model, then Whisper) and check it
   pwsh -File windows/publish.ps1 -Giveaway  # self-contained, for a PC without .NET: publish\<sha>-selfcontained\ + zip
-  pwsh -File windows/publish.ps1 -Installer # also a local Velopack release in releases\velopack\ (ClickyApp-win-Setup.exe + feed)
+  pwsh -File windows/publish.ps1 -Installer # also a local Velopack release in releases\velopack\ (PointlingApp-win-Setup.exe + feed)
   pwsh -File windows/publish.ps1 -Installer -Version 1.2.3-test   # the same at that version (default 0.0.1-local)
 
-The daily app runs from windows\publish\<sha>\Clicky.exe. A folder, zip or release that already exists is reused.
+The daily app runs from windows\publish\<sha>\Pointling.exe. A folder, zip or release that already exists is reused.
 -Installer packs with the vpk tool pinned in windows\.config\dotnet-tools.json, like .github/workflows/release.yml (which
-builds the real releases from a v1.2.3 tag). It is for local testing: running that Setup installs Clicky for this Windows
+builds the real releases from a v1.2.3 tag). It is for local testing: running that Setup installs Pointling for this Windows
 user, and that copy then updates itself from the public releases repo.
--Smoke needs Clicky quit (it is single-instance) and moves the mouse to quit each run from the tray.
+-Smoke needs Pointling quit (it is single-instance) and moves the mouse to quit each run from the tray.
 #>
 param([switch]$Smoke, [switch]$Giveaway, [switch]$Installer, [string]$Version = '0.0.1-local')
 $ErrorActionPreference = 'Stop'
@@ -21,17 +21,17 @@ if ($Installer -and $Giveaway) { throw '-Installer packages the framework-depend
 $windowsDir = $PSScriptRoot
 $repoDir = Split-Path $windowsDir
 # A build from uncommitted code would be labelled with a commit it doesn't match.
-$dirty = git -C $repoDir status --porcelain -- windows/Clicky.Windows CREDITS.md LICENSE LICENSE-APACHE windows/installer
+$dirty = git -C $repoDir status --porcelain -- windows/Clicky.Windows CREDITS.md LICENSE LICENSE-APACHE LICENSE-MIT LICENSE-POLYFORM-NONCOMMERCIAL.md NOTICE windows/installer
 if ($dirty) { throw "Commit or stash these first; the publish is named after the commit:`n$($dirty -join "`n")" }
 $sha = (git -C $repoDir rev-parse --short HEAD).Trim()
 $suffix = if ($Giveaway) { '-selfcontained' } else { '' }
 $publishDir = Join-Path $windowsDir "publish\$sha$suffix"
-$zipPath = Join-Path $repoDir "releases\Clicky-Windows-$sha$suffix.zip"
+$zipPath = Join-Path $repoDir "releases\Pointling-Windows-$sha$suffix.zip"
 $velopackDir = Join-Path $repoDir 'releases\velopack'
-# Clicky is a personal product: never write it into an employer's OneDrive.
+# Pointling is a personal product: never write it into an employer's OneDrive.
 foreach ($path in $publishDir, $zipPath, $velopackDir) { if ($path -match 'OneDrive') { throw "Refusing to write under OneDrive: $path" } }
 
-if (-not (Test-Path (Join-Path $publishDir 'Clicky.exe'))) {
+if (-not (Test-Path (Join-Path $publishDir 'Pointling.exe'))) {
     $selfContained = if ($Giveaway) { 'true' } else { 'false' }
     dotnet publish (Join-Path $windowsDir 'Clicky.Windows\Clicky.Windows.csproj') -c Release -o $publishDir --self-contained $selfContained -nologo
     if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
@@ -46,20 +46,20 @@ Write-Output "Published $publishDir"
 Write-Output "Rollback zip $zipPath"
 if ($Installer) {
     # vpk refuses a version already packed into this folder; packing a higher version next to it also makes a delta.
-    if (-not (Test-Path (Join-Path $velopackDir "ClickyApp-$Version-full.nupkg"))) {
+    if (-not (Test-Path (Join-Path $velopackDir "PointlingApp-$Version-full.nupkg"))) {
         Push-Location $windowsDir # Where dotnet finds the pinned vpk.
         try {
             dotnet tool restore
             if ($LASTEXITCODE -ne 0) { throw 'dotnet tool restore failed.' }
-            # Keep these options in step with release.yml. packId ClickyApp, not Clicky: Velopack installs to
-            # %LOCALAPPDATA%\<packId> and deletes that folder on uninstall, and %LOCALAPPDATA%\Clicky holds the models and logs.
-            dotnet vpk pack --packId ClickyApp --packTitle Clicky --packAuthors Clicky --packVersion $Version --packDir $publishDir `
-                --mainExe Clicky.exe --icon installer\Clicky.ico --runtime win10.0.19041-x64 --framework net10.0-x64-desktop `
+            # Keep these options in step with release.yml. packId PointlingApp: Velopack installs to %LOCALAPPDATA%\<packId> and
+            # deletes that folder on uninstall; the data stays in %LOCALAPPDATA%\Clicky (models, logs), a folder name kept from before the rename.
+            dotnet vpk pack --packId PointlingApp --packTitle Pointling --packAuthors ahmadifzal21 --packVersion $Version --packDir $publishDir `
+                --mainExe Pointling.exe --icon installer\Pointling.ico --runtime win10.0.19041-x64 --framework net10.0-x64-desktop `
                 --shortcuts StartMenuRoot --noPortable --outputDir $velopackDir
             if ($LASTEXITCODE -ne 0) { throw 'vpk pack failed.' }
         } finally { Pop-Location }
     }
-    Write-Output "Installer $(Join-Path $velopackDir 'ClickyApp-win-Setup.exe') (Clicky $Version)"
+    Write-Output "Installer $(Join-Path $velopackDir 'PointlingApp-win-Setup.exe') (Pointling $Version)"
 }
 if (-not $Smoke) { return }
 
@@ -68,7 +68,7 @@ $verify = Join-Path $repoDir '.claude\skills\verify-clicky-windows\clicky-verify
 if (-not (Test-Path $verify)) { throw "-Smoke needs the local verify-clicky-windows skill at $verify." }
 $verifyState = Join-Path $env:TEMP 'clicky-verify\current.json'
 $dumpFolders = @(Join-Path $env:LOCALAPPDATA 'CrashDumps')
-$werDumpFolder = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\Clicky.exe' -ErrorAction SilentlyContinue).DumpFolder
+$werDumpFolder = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\Pointling.exe' -ErrorAction SilentlyContinue).DumpFolder
 if ($werDumpFolder) { $dumpFolders += [Environment]::ExpandEnvironmentVariables($werDumpFolder) }
 function Get-DumpCount { @($dumpFolders | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -File }).Count }
 $dumpsBefore = Get-DumpCount
@@ -95,7 +95,7 @@ function Test-Launch([string]$name, [string]$configPath, [string[]]$required) {
     } catch {
         $failures += "launch check stopped early: $($_.Exception.Message)"
     } finally {
-        # A failed start (e.g. the tray icon not found) still leaves Clicky running; stop it so the next launch can start.
+        # A failed start (e.g. the tray icon not found) still leaves Pointling running; stop it so the next launch can start.
         if (Test-Path $verifyState) { & $verify stop | Out-Host }
     }
     # Write-Host: anything written to the output stream would become part of the return value.

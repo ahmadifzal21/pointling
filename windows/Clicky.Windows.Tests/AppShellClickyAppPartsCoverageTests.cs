@@ -160,7 +160,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
         rig.Parts.SpeakTestLine();
         StaTestThread.DrainDispatcher();
 
-        Assert.StartsWith("Hi, I'm Clicky.", Assert.Single(speaker.Spoken));
+        Assert.StartsWith("Hi, I'm Pointling.", Assert.Single(speaker.Spoken));
     });
 
     [Fact]
@@ -179,7 +179,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
         rig.SaveScreenshots = _ => Task.FromException(new IOException("disk full"));
         rig.Parts.SaveDebugScreenshots();
         StaTestThread.DrainDispatcher();
-        Assert.Equal(["Clicky couldn't save debug screenshots: disk full"], rig.ErrorMessages);
+        Assert.Equal(["Pointling couldn't save debug screenshots: disk full"], rig.ErrorMessages);
     });
 
     [Fact]

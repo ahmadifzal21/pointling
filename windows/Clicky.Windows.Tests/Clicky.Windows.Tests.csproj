@@ -16,7 +16,7 @@
   <!-- Coverage gate: `dotnet test -p:CollectCoverage=true` fails below 100% line and branch on Clicky.Windows.
        A plain `dotnet test` skips coverage. Generated code under obj/ (regex generator, XAML) isn't counted. -->
   <PropertyGroup>
-    <Include>[Clicky]*</Include>
+    <Include>[Pointling]*</Include>
     <ExcludeByFile>**/obj/**/*.cs</ExcludeByFile>
     <Threshold>100</Threshold>
     <ThresholdType>line,branch</ThresholdType>

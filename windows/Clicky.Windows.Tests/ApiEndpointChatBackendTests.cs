@@ -11,7 +11,7 @@ namespace Clicky.Windows.Tests;
 public class ApiEndpointChatBackendTests
 {
     private static readonly CompanionChatRequest SampleRequest = new(
-        "You are Clicky.",
+        "You are Pointling.",
         [new([0xFF, 0xD8, 0x01], "screen 1 of 1 — cursor is on this screen")],
         [new("what is this?", "a settings window")],
         "where is save?") { TurnContext = "[context] app: Word" };
@@ -74,7 +74,7 @@ public class ApiEndpointChatBackendTests
         Assert.Equal(300, shortReply.RootElement.GetProperty("max_tokens").GetInt32()); // apiEndpoint.maxTokens
         JsonElement[] messages = root.GetProperty("messages").EnumerateArray().ToArray();
         Assert.Equal(["system", "user", "assistant", "user"], messages.Select(message => message.GetProperty("role").GetString()));
-        Assert.Equal("You are Clicky.", messages[0].GetProperty("content").GetString());
+        Assert.Equal("You are Pointling.", messages[0].GetProperty("content").GetString());
         Assert.Equal("a settings window", messages[2].GetProperty("content").GetString());
         JsonElement[] parts = messages[3].GetProperty("content").EnumerateArray().ToArray();
         Assert.Equal(["text", "image_url", "text", "text"], parts.Select(part => part.GetProperty("type").GetString()));
@@ -158,7 +158,7 @@ public class ApiEndpointChatBackendTests
         Assert.Null(request.Headers.Authorization);
         using JsonDocument json = JsonDocument.Parse(body);
         Assert.Equal("claude-sonnet-5-5", json.RootElement.GetProperty("model").GetString());
-        Assert.Equal("You are Clicky.", json.RootElement.GetProperty("system").GetString());
+        Assert.Equal("You are Pointling.", json.RootElement.GetProperty("system").GetString());
         Assert.Equal("image", json.RootElement.GetProperty("messages")[2].GetProperty("content")[1].GetProperty("type").GetString());
     }
 

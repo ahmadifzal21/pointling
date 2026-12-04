@@ -53,7 +53,7 @@ public sealed class KokoroInferenceBench
         if (Environment.GetEnvironmentVariable("CLICKY_KOKORO_BENCH") is not { Length: > 0 }) return;
         string fp32Model = Path.Combine(ModelFileDownload.ModelsFolderPath, "kokoro-v1.0.onnx");
         string fp16Model = Path.Combine(ModelFileDownload.ModelsFolderPath, "kokoro-v1.0.fp16.onnx");
-        Assert.True(File.Exists(fp32Model), $"Missing {fp32Model}: start Clicky once to download it.");
+        Assert.True(File.Exists(fp32Model), $"Missing {fp32Model}: start Pointling once to download it.");
         KokoroVoice voice = KokoroVoiceManager.GetVoice("af_heart");
         string langCode = KokoroLangCodeHelper.GetLangCode(voice);
         int[][] chunkTokens = FirstChunks.Select(text => Tokenizer.Tokenize(text, langCode)).ToArray();

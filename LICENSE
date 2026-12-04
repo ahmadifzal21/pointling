@@ -1,21 +1,23 @@
-MIT License
+Pointling licences
 
-Copyright (c) 2026 Farza
+Pointling is an unofficial Windows port of Clicky (https://github.com/farzaa/clicky), the open-source macOS app
+created by Farza. It is not made by, affiliated with or endorsed by Farza, Humansongs, Inc. or HeyClicky.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This repository holds work under more than one licence:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Pointling's own work: the files under windows/ and .github/, and the documentation written for Pointling
+   (README.md, docs/, AGENTS.md, CREDITS.md, NOTICE), are Copyright 2026 ahmadifzal21 and licensed under the
+   PolyForm Noncommercial License 1.0.0: personal and non-commercial use only.
+   Full text: LICENSE-POLYFORM-NONCOMMERCIAL.md, or https://polyformproject.org/licenses/noncommercial/1.0.0
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+   Required Notice: Copyright 2026 ahmadifzal21 (https://github.com/ahmadifzal21/pointling)
+
+2. Farza's work: Pointling is a port of Farza's Clicky, which he released under the MIT License. The parts of this
+   project derived from his work (for example the companion's prompts and the pointing tag format) stay under his
+   MIT licence, and his copyright notice stays with them: LICENSE-MIT.
+
+3. Third-party models, voices and libraries keep their own licences. CREDITS.md lists each one, and LICENSE-APACHE
+   holds the Apache License 2.0 that several of them use.
+
+Builds of this project published earlier under the name "Clicky" were released under the MIT License and remain
+under it. Commercial use of Pointling needs written permission from the author.

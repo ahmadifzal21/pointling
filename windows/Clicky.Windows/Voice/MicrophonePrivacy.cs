@@ -25,7 +25,7 @@ internal static class MicrophonePrivacy
         bool isDesktopAppAccessDenied = IsDenied(currentUserRoot, ConsentStoreKeyPath + @"\NonPackaged");
 
         return isDeviceAccessDenied || isUserAccessDenied || isDesktopAppAccessDenied
-            ? "Windows is blocking Clicky from the microphone. " + FixInstructions
+            ? "Windows is blocking Pointling from the microphone. " + FixInstructions
             : null;
     }
 

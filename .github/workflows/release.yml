@@ -1,4 +1,4 @@
-# Clicky for Windows release: a version tag (v1.2.3) builds, tests and packs Clicky with Velopack and publishes it to the
+# Pointling release: a version tag (v1.2.3) builds, tests and packs Pointling with Velopack and publishes it to the
 # public releases repo, where Setup is downloaded and installed copies look for updates. See AGENTS.md "Windows release".
 name: Release (Windows)
 
@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RELEASES_REPO_URL: https://github.com/ahmadifzal21/clicky-windows-releases
+  RELEASES_REPO_URL: https://github.com/ahmadifzal21/pointling-releases
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
@@ -109,10 +109,10 @@ jobs:
         if: github.event_name == 'push'
         working-directory: windows
         run: |
-          # Keep these options in step with publish.ps1 -Installer. packId ClickyApp, not Clicky: Velopack installs to
-          # %LOCALAPPDATA%\<packId> and deletes it on uninstall, and %LOCALAPPDATA%\Clicky holds the user's models and logs.
-          dotnet vpk pack --packId ClickyApp --packTitle Clicky --packAuthors Clicky --packVersion $env:CLICKY_VERSION --packDir ../publish `
-            --mainExe Clicky.exe --icon installer/Clicky.ico --runtime win10.0.19041-x64 --framework net10.0-x64-desktop `
+          # Keep these options in step with publish.ps1 -Installer. packId PointlingApp: Velopack installs to %LOCALAPPDATA%\<packId>
+          # and deletes it on uninstall; the user's models and logs stay in %LOCALAPPDATA%\Clicky, a name kept from before the rename.
+          dotnet vpk pack --packId PointlingApp --packTitle Pointling --packAuthors ahmadifzal21 --packVersion $env:CLICKY_VERSION --packDir ../publish `
+            --mainExe Pointling.exe --icon installer/Pointling.ico --runtime win10.0.19041-x64 --framework net10.0-x64-desktop `
             --shortcuts StartMenuRoot --noPortable --outputDir ../releases
           if ($LASTEXITCODE -ne 0) { throw 'vpk pack failed.' }
 
@@ -123,5 +123,5 @@ jobs:
           RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           dotnet vpk upload github --repoUrl $env:RELEASES_REPO_URL --token $env:RELEASES_TOKEN --outputDir ../releases `
-            --publish --releaseName "Clicky $env:CLICKY_VERSION" --tag "v$env:CLICKY_VERSION"
+            --publish --releaseName "Pointling $env:CLICKY_VERSION" --tag "v$env:CLICKY_VERSION"
           if ($LASTEXITCODE -ne 0) { throw 'vpk upload failed.' }

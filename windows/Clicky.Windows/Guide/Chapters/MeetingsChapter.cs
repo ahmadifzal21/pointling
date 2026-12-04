@@ -10,7 +10,7 @@ internal static class MeetingsChapter
 {
     public static IReadOnlyList<GuideStep> Steps(ClickyConfiguration configuration) =>
     [
-        new("3.1", "Try meeting notes", "Right-click Clicky and choose Start meeting notes. No call needed: this is a practice run.")
+        new("3.1", "Try meeting notes", "Right-click Pointling and choose Start meeting notes. No call needed: this is a practice run.")
         {
             Target = GuideTarget.TrayIcon,
             Bubble = "Right-click me",
@@ -23,7 +23,7 @@ internal static class MeetingsChapter
             Bubble = "Your words",
             NextLabel = "I see my words"
         },
-        new("3.3", "Tell people first", "Clicky joins no call. Paste this note in the meeting chat so everyone knows.")
+        new("3.3", "Tell people first", "Pointling joins no call. Paste this note in the meeting chat so everyone knows.")
         {
             Target = GuideTarget.Element(GuideMeetingPanel.ConsentNoteId),
             RequiresTarget = true,

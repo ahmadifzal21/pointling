@@ -32,7 +32,7 @@ public sealed class CompanionToolsTests : IDisposable
 
         Assert.Equal(["name is Sam", "has a 3D printer"], memory.Facts);
         Assert.Equal("[memory] name is Sam; has a 3D printer", memory.ContextLine());
-        Assert.StartsWith("# What Clicky remembers", File.ReadAllLines(memoryFilePath)[0]);
+        Assert.StartsWith("# What Pointling remembers", File.ReadAllLines(memoryFilePath)[0]);
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public sealed class CompanionToolsTests : IDisposable
     public void Memory_KeepsALineTheUserTypedWithoutADash_WhenItSavesAgain()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(memoryFilePath)!);
-        File.WriteAllLines(memoryFilePath, ["# What Clicky remembers about you.", "- name is Sam", "I use dark mode", ""]);
+        File.WriteAllLines(memoryFilePath, ["# What Pointling remembers about you.", "- name is Sam", "I use dark mode", ""]);
         CompanionMemory memory = new(memoryFilePath);
 
         memory.Remember("has a 3D printer");

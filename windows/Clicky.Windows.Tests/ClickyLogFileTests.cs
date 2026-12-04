@@ -62,7 +62,7 @@ public class ClickyLogFileTests
         tee.WriteLine("two");
 
         Assert.Equal(1, openAttempts);
-        Assert.Contains("Clicky couldn't start the log file for 2026-11-28; still writing to the last one: disk full", console.ToString());
+        Assert.Contains("Pointling couldn't start the log file for 2026-11-28; still writing to the last one: disk full", console.ToString());
         Assert.Contains("01:00:00.000 two", file.ToString());
 
         StringWriter onlyFile = new(); // Without a way to open day files (tests), one file takes every day.

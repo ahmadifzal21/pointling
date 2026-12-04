@@ -381,18 +381,18 @@ public sealed class HistoryPeekWindowTests
         Assert.Equal(AutomationControlType.ListItem, peer.GetAutomationControlType());
         Assert.Equal(nameof(PeekTurn), peer.GetClassName());
         Assert.True(peer.IsKeyboardFocusable());
-        Assert.Equal($"You, {Time(asked)}: Where is Save? Clicky: Top right.", peer.GetName());
-        Assert.Equal("Clicky: Now click it.", AutomationProperties.GetName(rig.Window.Turns[1]));
+        Assert.Equal($"You, {Time(asked)}: Where is Save? Pointling: Top right.", peer.GetName());
+        Assert.Equal("Pointling: Now click it.", AutomationProperties.GetName(rig.Window.Turns[1]));
         Assert.Equal("Conversation", AutomationProperties.GetName(rig.Window.TurnsScroller));
         _ = followUp;
     });
 
     [Theory]
-    [InlineData("Where is Save?", "Top right.", "You, 2:14 PM: Where is Save? Clicky: Top right.")]
-    [InlineData("open settings", "Done.", "You, 2:14 PM: open settings. Clicky: Done.")]
-    [InlineData("Stop!", "OK.", "You, 2:14 PM: Stop! Clicky: OK.")]
-    [InlineData("I see.", "**Good**.", "You, 2:14 PM: I see. Clicky: Good.")]
-    [InlineData("", "Next, click **Export**.", "Clicky: Next, click Export.")]
+    [InlineData("Where is Save?", "Top right.", "You, 2:14 PM: Where is Save? Pointling: Top right.")]
+    [InlineData("open settings", "Done.", "You, 2:14 PM: open settings. Pointling: Done.")]
+    [InlineData("Stop!", "OK.", "You, 2:14 PM: Stop! Pointling: OK.")]
+    [InlineData("I see.", "**Good**.", "You, 2:14 PM: I see. Pointling: Good.")]
+    [InlineData("", "Next, click **Export**.", "Pointling: Next, click Export.")]
     public void SpokenText_AddsAFullStopOnlyWhenTheQuestionHasNone(string question, string reply, string expected) =>
         Assert.Equal(expected, HistoryPeekWindow.SpokenText("2:14 PM", question, reply));
 

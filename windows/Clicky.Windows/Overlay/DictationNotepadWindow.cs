@@ -64,7 +64,7 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
             statusRestoreTimer.Stop();
             statusText.Text = sessionStatus;
         };
-        Title = "Clicky dictation notepad";
+        Title = "Pointling dictation notepad";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;

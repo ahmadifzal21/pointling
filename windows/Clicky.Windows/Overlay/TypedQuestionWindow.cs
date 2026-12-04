@@ -55,7 +55,7 @@ internal sealed class TypedQuestionWindow : Window
         Brush Pick(string designKey, Brush systemBrush) => highContrast ? systemBrush : Brush(designKey);
         Brush focusRing = Pick("DS.AccentText", SystemColors.HighlightBrush);
 
-        Title = "Ask Clicky about your screen";
+        Title = "Ask Pointling about your screen";
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
@@ -73,7 +73,7 @@ internal sealed class TypedQuestionWindow : Window
         StackPanel body = new() { Margin = new Thickness(20) };
         body.Children.Add(new TextBlock
         {
-            Text = "Ask Clicky", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8),
+            Text = "Ask Pointling", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8),
             Foreground = Pick("DS.TextSecondary", SystemColors.WindowTextBrush)
         });
 

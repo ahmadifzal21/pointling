@@ -25,7 +25,7 @@ internal sealed class TrayIconManager : IDisposable
     public event Action<System.Drawing.Point>? TrayIconLeftClicked;
 
     /// <param name="toolTipText">"Clicky", or "Clicky 1.2.3" for an installed copy (Updates/ClickyUpdater.DescribeTrayToolTip).</param>
-    public TrayIconManager(System.Windows.Forms.ContextMenuStrip trayContextMenu, string toolTipText = "Clicky")
+    public TrayIconManager(System.Windows.Forms.ContextMenuStrip trayContextMenu, string toolTipText = "Pointling")
     {
         (clickyTrayIcon, clickyTrayIconHandle) = CreateClickyTrayIcon(System.Windows.Forms.SystemInformation.SmallIconSize.Width);
 

@@ -23,6 +23,15 @@ internal sealed class TrayContextMenu : IDisposable
 
     public System.Windows.Forms.ContextMenuStrip ContextMenuStrip { get; } = new();
 
+    /// <summary>"About Pointling": read-only lines saying whose app this is not, and under which licences it ships.</summary>
+    internal static readonly string[] AboutLines =
+    [
+        "Pointling is an unofficial Windows port of Clicky, the open-source macOS app created by Farza.",
+        "It is not made by, affiliated with or endorsed by Farza, Humansongs, Inc. or HeyClicky.",
+        "Licence: PolyForm Noncommercial 1.0.0; the parts from Farza's Clicky stay MIT.",
+        "LICENSE, NOTICE and CREDITS.md are in Pointling's install folder.",
+    ];
+
     /// <summary>The meeting item starts a meeting, or stops the running one.</summary>
     public void SetMeetingRunning(bool isRunning) => meetingMenuItem.Text = isRunning ? "Stop meeting notes" : "Start meeting notes";
 
@@ -113,7 +122,11 @@ internal sealed class TrayContextMenu : IDisposable
         // Debug: writes the screenshots the model would see, to check capture, ordering and overlay exclusion.
         ContextMenuStrip.Items.Add("Save debug screenshots", image: null, onClick: (_, _) => saveDebugScreenshotsRequested());
         ContextMenuStrip.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        ContextMenuStrip.Items.Add("Quit Clicky", image: null, onClick: (_, _) =>
+        System.Windows.Forms.ToolStripMenuItem aboutMenuItem = new("About Pointling");
+        foreach (string aboutLine in AboutLines)
+            aboutMenuItem.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem(aboutLine) { Enabled = false });
+        ContextMenuStrip.Items.Add(aboutMenuItem);
+        ContextMenuStrip.Items.Add("Quit Pointling", image: null, onClick: (_, _) =>
         {
             Console.WriteLine("shutdown: tray");
             quitRequested();

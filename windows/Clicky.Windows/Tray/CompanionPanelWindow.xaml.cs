@@ -59,7 +59,7 @@ public partial class CompanionPanelWindow : Window
         if (clickyConfigurationStore.ConfigurationLoadErrorMessage is { } configurationLoadErrorMessage)
         {
             ConfigurationErrorTextBlock.Text =
-                $"clicky.config.json couldn't be read, so Clicky is using defaults and won't save changes until it's fixed.\n{configurationLoadErrorMessage}";
+                $"clicky.config.json couldn't be read, so Pointling is using defaults and won't save changes until it's fixed.\n{configurationLoadErrorMessage}";
             ConfigurationErrorBanner.Visibility = Visibility.Visible;
         }
 
@@ -236,7 +236,7 @@ public partial class CompanionPanelWindow : Window
         HidePanel();
         string memoryFilePath = Companion.CompanionMemory.PathNextTo(clickyConfigurationStore.ConfigurationFilePath);
         if (!System.IO.File.Exists(memoryFilePath))
-            System.IO.File.WriteAllText(memoryFilePath, "# What Clicky remembers about you. One fact per line; edit or delete freely.\n");
+            System.IO.File.WriteAllText(memoryFilePath, "# What Pointling remembers about you. One fact per line; edit or delete freely.\n");
         BackendRoutingPickerRows.OpenConfigurationFileInEditor(memoryFilePath);
     }
 
@@ -265,7 +265,7 @@ public partial class CompanionPanelWindow : Window
         StartWithWindowsToggle.IsChecked = clickyConfiguration.StartWithWindows;
         ShowClickyDescriptionTextBlock.Text = clickyConfiguration.IsClickyCursorAlwaysVisible
             ? "The blue cursor stays on screen."
-            : "The cursor only appears while you talk to Clicky.";
+            : "The cursor only appears while you talk to Pointling.";
     }
 
     // Checked/Unchecked handlers, not Click: UI Automation's Toggle flips IsChecked without raising Click. ApplyConfiguration
@@ -340,7 +340,7 @@ public partial class CompanionPanelWindow : Window
         // Like the Mac's SCContentFilter, keep Clicky's own panel out of the screenshots the model sees.
         if (!ExcludeFromCapture(panelWindowHandle, WDA_EXCLUDEFROMCAPTURE))
         {
-            System.Diagnostics.Trace.TraceWarning("Could not exclude the Clicky panel from screen capture.");
+            System.Diagnostics.Trace.TraceWarning("Could not exclude the Pointling panel from screen capture.");
         }
 
         panelHwndSource = HwndSource.FromHwnd(panelWindowHandle);

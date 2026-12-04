@@ -22,7 +22,7 @@ public sealed class MeetingAudioBench(ITestOutputHelper output)
     {
         if (Environment.GetEnvironmentVariable("CLICKY_MEETING_BENCH") != "1") return;
         string modelFolder = ParakeetTranscriber.ModelFolderPath;
-        Assert.True(File.Exists(Path.Combine(modelFolder, "encoder-model.int8.onnx")), $"No Parakeet model in {modelFolder}: start Clicky with it once.");
+        Assert.True(File.Exists(Path.Combine(modelFolder, "encoder-model.int8.onnx")), $"No Parakeet model in {modelFolder}: start Pointling with it once.");
         float[] jfk = await LiveWhisperTranscriptionTests.DownloadJfkSampleAsync();
         float[] speech = [.. jfk, .. jfk];
 

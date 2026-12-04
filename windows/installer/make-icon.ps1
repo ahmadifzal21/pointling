@@ -1,6 +1,6 @@
 <#
-Draws Clicky.ico: the tray icon's blue cursor (TrayIconManager.CreateClickyTrayIcon) at the usual icon sizes.
-Clicky.exe carries it (ApplicationIcon in the csproj, so the Start Menu shortcut shows it), and `vpk pack --icon` uses it for
+Draws Pointling.ico (the old Clicky art, until Pointling gets its own): the tray icon's blue cursor (TrayIconManager.CreateClickyTrayIcon) at the usual icon sizes.
+Pointling.exe carries it (ApplicationIcon in the csproj, so the Start Menu shortcut shows it), and `vpk pack --icon` uses it for
 Setup and the Apps list entry.
 Rerun only if the tray icon's shape or colour changes:  pwsh -File windows/installer/make-icon.ps1
 #>
@@ -39,4 +39,4 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
 }
 foreach ($png in $pngs) { $writer.Write($png) }
 $writer.Flush()
-[System.IO.File]::WriteAllBytes((Join-Path $PSScriptRoot 'Clicky.ico'), $out.ToArray())
+[System.IO.File]::WriteAllBytes((Join-Path $PSScriptRoot 'Pointling.ico'), $out.ToArray())

@@ -95,7 +95,7 @@ internal static class ApiKeyCheck
             return (true, modelName.Length > 0 ? $"Works: {modelName} answered ({host})." : $"Works: the model loaded on {host} answered.");
         string details = Details(body, plainKey);
         if (details.Contains("image", StringComparison.OrdinalIgnoreCase) || details.Contains("vision", StringComparison.OrdinalIgnoreCase))
-            return (false, $"{(modelName.Length > 0 ? modelName : "This model")} can't read images; Clicky needs one that can.");
+            return (false, $"{(modelName.Length > 0 ? modelName : "This model")} can't read images; Pointling needs one that can.");
         if (details.Contains("model", StringComparison.OrdinalIgnoreCase)
             && (code is 403 or 404 || ModelProblemWords.Any(words => details.Contains(words, StringComparison.OrdinalIgnoreCase))))
             return (false, modelName.Length > 0 ? $"{host} has no model {modelName}, or your key can't use it." : $"{host} needs a model: fill in API model.");
@@ -147,7 +147,7 @@ internal static class ApiKeyCheck
                 request.Headers.Add("x-goog-api-key", plainKey);
                 return request;
             default:
-                throw new InvalidOperationException($"Clicky can't test {settingName}.");
+                throw new InvalidOperationException($"Pointling can't test {settingName}.");
         }
     }
 

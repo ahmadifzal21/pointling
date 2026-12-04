@@ -66,7 +66,7 @@ internal sealed class SettingsWindow : Window
     {
         this.configurationStore = configurationStore;
         this.apiKeyTester = apiKeyTester;
-        Title = "Clicky settings";
+        Title = "Pointling settings";
         Width = 860;
         Height = 640;
         MinWidth = 560;
@@ -180,7 +180,7 @@ internal sealed class SettingsWindow : Window
     {
         foreach (SettingRow row in settingRows) row.Refresh(configuration);
         ConfigurationErrorText.Text = configurationStore.ConfigurationLoadErrorMessage is { } configurationLoadErrorMessage
-            ? $"clicky.config.json couldn't be read, so Clicky is using defaults and won't save changes until it's fixed.\n{configurationLoadErrorMessage}"
+            ? $"clicky.config.json couldn't be read, so Pointling is using defaults and won't save changes until it's fixed.\n{configurationLoadErrorMessage}"
             : "";
         ConfigurationErrorBanner.Visibility = ConfigurationErrorText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }

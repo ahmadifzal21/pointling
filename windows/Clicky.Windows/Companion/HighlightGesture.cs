@@ -236,7 +236,7 @@ internal sealed class HighlightGesture
                 Trace.WriteLine($"Highlight text not read: {exception.Message}");
                 result.TrySetResult(null);
             }
-        }) { IsBackground = true, Name = "Clicky highlight text" };
+        }) { IsBackground = true, Name = "Pointling highlight text" };
         reader.SetApartmentState(ApartmentState.MTA);
         reader.Start();
         return await Task.WhenAny(result.Task, Task.Delay(timeLimit)) == result.Task ? await result.Task : null;

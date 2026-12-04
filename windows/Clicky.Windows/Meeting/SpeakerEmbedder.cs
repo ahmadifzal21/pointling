@@ -42,7 +42,7 @@ internal sealed class SpeakerEmbedder : IDisposable
         if (normalizeType is not ("" or "global-mean"))
         {
             session.Dispose();
-            throw new InvalidDataException($"The speaker model asks for feature normalisation \"{normalizeType}\", which Clicky doesn't do.");
+            throw new InvalidDataException($"The speaker model asks for feature normalisation \"{normalizeType}\", which Pointling doesn't do.");
         }
         subtractsMean = normalizeType == "global-mean";
     }

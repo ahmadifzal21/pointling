@@ -29,7 +29,7 @@ internal sealed class DisplayMonitorCatalog : IDisposable
     {
         this.enumerateMonitors = enumerateMonitors;
         Monitors = enumerateMonitors();
-        notificationWindow = new HwndSource(new HwndSourceParameters("Clicky display notifications")
+        notificationWindow = new HwndSource(new HwndSourceParameters("Pointling display notifications")
         {
             Width = 0,
             Height = 0,
@@ -55,7 +55,7 @@ internal sealed class DisplayMonitorCatalog : IDisposable
             catch (Win32Exception exception)
             {
                 // A topology change can invalidate a handle during enumeration; keep the last good snapshot.
-                Trace.TraceWarning($"Could not refresh Clicky monitors: {exception.Message}");
+                Trace.TraceWarning($"Could not refresh Pointling monitors: {exception.Message}");
                 return;
             }
 

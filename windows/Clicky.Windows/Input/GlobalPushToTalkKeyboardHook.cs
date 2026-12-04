@@ -93,7 +93,7 @@ public sealed class GlobalPushToTalkKeyboardHook : IDisposable
         hookThread = new Thread(() => RunHookMessageLoop(hookInstallAttempted))
         {
             IsBackground = true, // never keeps the process alive on exit
-            Name = "Clicky push-to-talk keyboard hook",
+            Name = "Pointling push-to-talk keyboard hook",
         };
         hookThread.Start();
         hookInstallAttempted.Wait();

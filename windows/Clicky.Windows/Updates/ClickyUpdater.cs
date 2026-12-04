@@ -45,16 +45,16 @@ internal sealed class ClickyUpdater(IUpdateChannel channel, Func<string?> descri
     public event Action<string>? RestartWaiting;
 
     /// <summary>The tray icon's tooltip: the installed version, or just the name for a dev run (the verify skill finds the icon by it).</summary>
-    public static string DescribeTrayToolTip(string? currentVersion) => currentVersion is null ? "Clicky" : $"Clicky {currentVersion}";
+    public static string DescribeTrayToolTip(string? currentVersion) => currentVersion is null ? "Pointling" : $"Pointling {currentVersion}";
 
-    public static string DescribeReady(string version) => $"Clicky {version} is ready. Restart now?";
+    public static string DescribeReady(string version) => $"Pointling {version} is ready. Restart now?";
 
-    public static string DescribeWaiting(string busyReason) => $"Clicky restarts to update once it's free ({busyReason}).";
+    public static string DescribeWaiting(string busyReason) => $"Pointling restarts to update once it's free ({busyReason}).";
 
     public static string DescribeTrayMenuItem(string version) => $"Restart to update to {version}";
 
     public static (string Title, string Text) DescribeNotification(string version) =>
-        ($"Clicky {version} is ready", "It installs the next time Clicky starts. To update now, press Restart in Clicky's panel or tray menu.");
+        ($"Pointling {version} is ready", "It installs the next time Pointling starts. To update now, press Restart in Pointling's panel or tray menu.");
 
     /// <summary>Why a restart must wait, or null when Clicky is idle. A meeting first: it runs longest and loses the most.</summary>
     public static string? DescribeBusy(CompanionVoiceState voiceState, bool isSpeaking, bool isDictating, bool isMeetingRunning, bool hasWorkingJobs) =>
@@ -70,11 +70,11 @@ internal sealed class ClickyUpdater(IUpdateChannel channel, Func<string?> descri
     {
         if (!channel.IsInstalled)
         {
-            Console.WriteLine("Updates: off (this copy wasn't installed by Clicky's Setup).");
+            Console.WriteLine("Updates: off (this copy wasn't installed by Pointling's Setup).");
             return;
         }
 
-        Console.WriteLine($"Updates: on, Clicky {channel.CurrentVersion}; checking in {FirstCheckDelay.TotalMinutes:F0} min, then every {CheckInterval.TotalHours:F0} h.");
+        Console.WriteLine($"Updates: on, Pointling {channel.CurrentVersion}; checking in {FirstCheckDelay.TotalMinutes:F0} min, then every {CheckInterval.TotalHours:F0} h.");
         try
         {
             await Delay(FirstCheckDelay, cancellationToken);
@@ -97,12 +97,12 @@ internal sealed class ClickyUpdater(IUpdateChannel channel, Func<string?> descri
             string? downloadedVersion = await channel.DownloadNewerVersionAsync(cancellationToken);
             if (downloadedVersion is null)
             {
-                Console.WriteLine("Updates: Clicky is up to date.");
+                Console.WriteLine("Updates: Pointling is up to date.");
                 return;
             }
             if (downloadedVersion == ReadyVersion) return; // Already announced.
             ReadyVersion = downloadedVersion;
-            Console.WriteLine($"Updates: Clicky {downloadedVersion} downloaded; it installs at the next start, or now with Restart.");
+            Console.WriteLine($"Updates: Pointling {downloadedVersion} downloaded; it installs at the next start, or now with Restart.");
             UpdateReady?.Invoke(downloadedVersion);
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
@@ -127,14 +127,14 @@ internal sealed class ClickyUpdater(IUpdateChannel channel, Func<string?> descri
             {
                 if (!isWaitAnnounced)
                 {
-                    Console.WriteLine($"Updates: Restart waits until Clicky is free ({busyReason}).");
+                    Console.WriteLine($"Updates: Restart waits until Pointling is free ({busyReason}).");
                     RestartWaiting?.Invoke(busyReason);
                     isWaitAnnounced = true;
                 }
                 await Delay(BusyRecheckInterval, cancellationToken);
             }
 
-            Console.WriteLine($"Updates: restarting to install Clicky {ReadyVersion}.");
+            Console.WriteLine($"Updates: restarting to install Pointling {ReadyVersion}.");
             channel.ApplyAfterExit();
             quit();
         }
@@ -143,7 +143,7 @@ internal sealed class ClickyUpdater(IUpdateChannel channel, Func<string?> descri
         }
         catch (Exception exception)
         {
-            Console.WriteLine($"Updates: couldn't start the updater; Clicky {ReadyVersion} installs at the next start. {exception.GetType().Name}: {exception.Message}");
+            Console.WriteLine($"Updates: couldn't start the updater; Pointling {ReadyVersion} installs at the next start. {exception.GetType().Name}: {exception.Message}");
         }
         finally
         {

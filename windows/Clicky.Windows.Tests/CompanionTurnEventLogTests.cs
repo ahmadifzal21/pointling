@@ -115,8 +115,8 @@ public sealed class CompanionTurnEventLogTests
     {
         Assert.Equal("Answered: it's up top.",
             CompanionPanelText.GetTurnNote(new(1, 1, CompanionTurnEventKind.ReplyReady, "it's up top. [POINT:10,10:menu]", TimeSpan.Zero)));
-        Assert.Equal("Clicky couldn't answer: offline",
-            CompanionPanelText.GetTurnNote(new(2, 1, CompanionTurnEventKind.Failed, "Clicky couldn't answer: offline", TimeSpan.Zero)));
+        Assert.Equal("Pointling couldn't answer: offline",
+            CompanionPanelText.GetTurnNote(new(2, 1, CompanionTurnEventKind.Failed, "Pointling couldn't answer: offline", TimeSpan.Zero)));
         Assert.Null(CompanionPanelText.GetTurnNote(new(3, 1, CompanionTurnEventKind.CaptureDone, "", TimeSpan.Zero)));
     }
 }

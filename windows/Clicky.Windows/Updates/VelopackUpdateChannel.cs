@@ -11,7 +11,7 @@ namespace Clicky.Windows.Updates;
 internal sealed class VelopackUpdateChannel : IUpdateChannel
 {
     /// <summary>Where `vpk upload github` publishes releases (release.yml) and Setup is downloaded from.</summary>
-    internal const string ReleasesRepositoryUrl = "https://github.com/ahmadifzal21/clicky-windows-releases";
+    internal const string ReleasesRepositoryUrl = "https://github.com/ahmadifzal21/pointling-releases";
 
     private readonly UpdateManager updateManager;
 

@@ -129,7 +129,7 @@ internal static class SettingsCatalog
         MeetingTranscriptionSettings.AssemblyAiProvider => "AssemblyAI stt-3.7-realtime: about $0.30 an hour, plus $0.12 an hour for speaker " +
             "labels, billed for the whole time the connection is open. " + PaidMeetingNote,
         MeetingTranscriptionSettings.ElevenLabsProvider => "ElevenLabs Scribe v3 Live: about $0.22 an hour, and the best at overlapping speech in " +
-            "Clicky's tests (91 % of words on the right person when people talked over each other). " + PaidMeetingNote,
+            "Pointling's tests (91 % of words on the right person when people talked over each other). " + PaidMeetingNote,
         MeetingTranscriptionSettings.OpenAiCompatibleProvider => "OpenAI gpt-transcribe: about $0.27 an hour; other servers set their own price. " + PaidMeetingNote,
         MeetingTranscriptionSettings.GeminiCompatibleProvider => "Gemini 3.5 Flash-Lite: about $0.04 an hour of audio, plus output tokens. " + PaidMeetingNote,
         _ => "Free: the meeting is transcribed on this PC and nothing leaves it. Good when people take turns; for calls where people " +
@@ -197,7 +197,7 @@ internal static class SettingsCatalog
         {
             SettingDescriptor keySetting = null!;
             keySetting = new(page, section, page == ApiKeysPage ? slot.Title : "API key",
-                "Saved encrypted for your Windows account; Clicky never shows it again.", SettingKind.Key, slot.SettingName,
+                "Saved encrypted for your Windows account; Pointling never shows it again.", SettingKind.Key, slot.SettingName,
                 configuration => keySetting.KeySlotIn(configuration).Get(),
                 (configuration, value) => keySetting.KeySlotIn(configuration).Set((string)value!))
             { IsShown = isShown ?? (_ => true) };
@@ -210,9 +210,9 @@ internal static class SettingsCatalog
             [new("Claude", ChatBackendKind.ClaudeCodeCli), new("Codex", ChatBackendKind.CodexCli), new("API", ChatBackendKind.ApiEndpoint)];
 
         // ---- General ----
-        Toggle(GeneralPage, "Start-up", "Start with Windows", "Clicky opens in the tray when you sign in.", "startWithWindows",
+        Toggle(GeneralPage, "Start-up", "Start with Windows", "Pointling opens in the tray when you sign in.", "startWithWindows",
             configuration => configuration.StartWithWindows, (configuration, value) => configuration.StartWithWindows = value);
-        Toggle(GeneralPage, "Cursor", "Show Clicky", "The blue cursor stays on screen; off, it only appears while you talk to Clicky.",
+        Toggle(GeneralPage, "Cursor", "Show Pointling", "The blue cursor stays on screen; off, it only appears while you talk to Pointling.",
             "isClickyCursorAlwaysVisible", configuration => configuration.IsClickyCursorAlwaysVisible,
             (configuration, value) => configuration.IsClickyCursorAlwaysVisible = value);
         Text(GeneralPage, "Talking", "Push-to-talk shortcut", "Hold these keys to talk, e.g. ctrl+alt; a modifier is required.",
@@ -222,7 +222,7 @@ internal static class SettingsCatalog
             "microphone icon the whole time and Bluetooth headsets drop to call quality.", "voice.instantListening",
             configuration => configuration.Voice.InstantListening, (configuration, value) => configuration.Voice.InstantListening = value);
         Text(GeneralPage, "Models", "Models folder", "Where the voice and routing models are kept; empty uses %LOCALAPPDATA%\\Clicky\\models. " +
-            "Applies after restarting Clicky; move the files yourself.", "modelsFolder", configuration => configuration.ModelsFolder,
+            "Applies after restarting Pointling; move the files yourself.", "modelsFolder", configuration => configuration.ModelsFolder,
             (configuration, value) => configuration.ModelsFolder = NullWhenEmpty(value), SettingKind.Folder);
 
         // ---- Answering ----
@@ -310,9 +310,9 @@ internal static class SettingsCatalog
             [new("Kokoro", TextToSpeechEngineKind.Kokoro), new("Woof Juno", TextToSpeechEngineKind.WoofJuno)],
             configuration => configuration.Voice.VoiceEngine, (configuration, value) => configuration.Voice.VoiceEngine = (TextToSpeechEngineKind)value!);
         Toggle(VoicePage, Speaking, "Woof Juno licence accepted", "You accepted the Underdog Non-Commercial License 1.0 for Woof Juno. " +
-            "Turning it off stops Clicky using Woof until you accept again.", "voice.woofLicenseAccepted",
+            "Turning it off stops Pointling using Woof until you accept again.", "voice.woofLicenseAccepted",
             configuration => configuration.Voice.WoofLicenseAccepted, (configuration, value) => configuration.Voice.WoofLicenseAccepted = value);
-        Choice(VoicePage, Speaking, "Kokoro voice", "The voice Clicky speaks with, from the voices folder.", "voice.kokoroVoice",
+        Choice(VoicePage, Speaking, "Kokoro voice", "The voice Pointling speaks with, from the voices folder.", "voice.kokoroVoice",
             kokoroVoiceNames.Select(voiceName => new SettingChoice(voiceName, voiceName)).ToArray(),
             configuration => configuration.Voice.KokoroVoice, (configuration, value) => configuration.Voice.KokoroVoice = (string)value!);
         DecimalNumber(VoicePage, Speaking, "Speaking speed", "Kokoro's speaking rate; 1.0 is the model's own.", "voice.kokoroSpeed",
@@ -337,7 +337,7 @@ internal static class SettingsCatalog
             "dictation.speechModel", BackendRoutingPickerRows.DictationModel);
         Toggle(DictationPage, Notepad, "Polish", "Corrects each spoken phrase with a local model; off keeps the free rule cleanup only.",
             "dictation.polish", configuration => configuration.Dictation.Polish, (configuration, value) => configuration.Dictation.Polish = value);
-        Text(DictationPage, Notepad, "Polish model", "The correction model: a GGUF name Clicky knows or a Foundry Local alias.", "dictation.polishModel",
+        Text(DictationPage, Notepad, "Polish model", "The correction model: a GGUF name Pointling knows or a Foundry Local alias.", "dictation.polishModel",
             configuration => configuration.Dictation.PolishModel, (configuration, value) => configuration.Dictation.PolishModel = value);
         DecimalNumber(DictationPage, Notepad, "Pause before polish (seconds)", "A pause this long ends a phrase, which is then corrected.",
             "dictation.pauseBeforePolishSeconds", DictationSettings.MinimumPauseBeforePolishSeconds, DictationSettings.MaximumPauseBeforePolishSeconds,
@@ -419,7 +419,7 @@ internal static class SettingsCatalog
             "readBrowserPage", configuration => configuration.ReadBrowserPage, (configuration, value) => configuration.ReadBrowserPage = value);
         Toggle(ScreenPage, Reading, "Read screen text", "Read the text in each screenshot with Windows OCR and send it with the picture.",
             "readScreenText", configuration => configuration.ReadScreenText, (configuration, value) => configuration.ReadScreenText = value);
-        Toggle(ScreenPage, Reading, "Read control outline", "Read the front window's controls so Clicky points at them exactly.",
+        Toggle(ScreenPage, Reading, "Read control outline", "Read the front window's controls so Pointling points at them exactly.",
             "readControlOutline", configuration => configuration.ReadControlOutline, (configuration, value) => configuration.ReadControlOutline = value);
         WholeNumber(ScreenPage, Reading, "Screenshot size (pixels)", "Longest side of each screenshot; bigger is sharper but slower and costlier.",
             "screen.maxDimension", ScreenSettings.MinimumMaxDimension, ScreenSettings.MaximumMaxDimension,
@@ -454,12 +454,12 @@ internal static class SettingsCatalog
         DecimalNumber(HistoryPage, HistorySection, "Hide after (seconds)", "How long the history stays open after the pointer leaves it.",
             "history.hideSeconds", HistorySettings.MinimumHideSeconds, HistorySettings.MaximumRevealOrHideSeconds,
             configuration => configuration.History.HideSeconds, (configuration, value) => configuration.History.HideSeconds = value);
-        WholeNumber(HistoryPage, HistorySection, "Keep for (days)", "Saved conversations older than this are deleted when Clicky starts; 0 keeps them all.",
+        WholeNumber(HistoryPage, HistorySection, "Keep for (days)", "Saved conversations older than this are deleted when Pointling starts; 0 keeps them all.",
             "history.retentionDays", 0, MaximumRetentionDays, configuration => configuration.History.RetentionDays,
             (configuration, value) => configuration.History.RetentionDays = value);
 
         const string Logs = "Logs and recordings";
-        Toggle(HistoryPage, Logs, "Log conversation text", "Writes transcripts, replies and notes to Clicky's log for debugging; off logs timings only.",
+        Toggle(HistoryPage, Logs, "Log conversation text", "Writes transcripts, replies and notes to Pointling's log for debugging; off logs timings only.",
             "logText", configuration => configuration.LogText, (configuration, value) => configuration.LogText = value);
         Toggle(HistoryPage, Logs, "Save turns", "Keep every turn (screenshots, context, reply, timing) for the bench, until the date below.",
             "saveTurns", configuration => configuration.SaveTurns, (configuration, value) => configuration.SaveTurns = value);
