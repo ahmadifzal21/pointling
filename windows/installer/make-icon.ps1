@@ -1,6 +1,7 @@
 <#
-Draws Clicky.ico for the installer: the tray icon's blue cursor (TrayIconManager.CreateClickyTrayIcon) at the usual icon sizes.
-Clicky.exe has no .ico of its own (the tray icon is drawn in code), so the installer, its shortcuts and Apps & features use this.
+Draws Clicky.ico: the tray icon's blue cursor (TrayIconManager.CreateClickyTrayIcon) at the usual icon sizes.
+Clicky.exe carries it (ApplicationIcon in the csproj, so the Start Menu shortcut shows it), and `vpk pack --icon` uses it for
+Setup and the Apps list entry.
 Rerun only if the tray icon's shape or colour changes:  pwsh -File windows/installer/make-icon.ps1
 #>
 Add-Type -AssemblyName System.Drawing

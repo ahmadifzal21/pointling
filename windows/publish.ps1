@@ -4,15 +4,18 @@ Usage, from anywhere:
   pwsh -File windows/publish.ps1            # windows\publish\<sha>\ and releases\Clicky-Windows-<sha>.zip (+ .sha256)
   pwsh -File windows/publish.ps1 -Smoke     # then launch a copy twice (default speech model, then Whisper) and check it
   pwsh -File windows/publish.ps1 -Giveaway  # self-contained, for a PC without .NET: publish\<sha>-selfcontained\ + zip
-  pwsh -File windows/publish.ps1 -Installer # also releases\Clicky-Setup-<sha>.exe (+ .sha256), from windows\installer\Clicky.iss
+  pwsh -File windows/publish.ps1 -Installer # also a local Velopack release in releases\velopack\ (ClickyApp-win-Setup.exe + feed)
+  pwsh -File windows/publish.ps1 -Installer -Version 1.2.3-test   # the same at that version (default 0.0.1-local)
 
-The daily app runs from windows\publish\<sha>\Clicky.exe. A folder, zip or setup that already exists for this commit is reused.
--Installer needs Inno Setup 6: winget install -e --id JRSoftware.InnoSetup --scope user
+The daily app runs from windows\publish\<sha>\Clicky.exe. A folder, zip or release that already exists is reused.
+-Installer packs with the vpk tool pinned in windows\.config\dotnet-tools.json, like .github/workflows/release.yml (which
+builds the real releases from a v1.2.3 tag). It is for local testing: running that Setup installs Clicky for this Windows
+user, and that copy then updates itself from the public releases repo.
 -Smoke needs Clicky quit (it is single-instance) and moves the mouse to quit each run from the tray.
 #>
-param([switch]$Smoke, [switch]$Giveaway, [switch]$Installer)
+param([switch]$Smoke, [switch]$Giveaway, [switch]$Installer, [string]$Version = '0.0.1-local')
 $ErrorActionPreference = 'Stop'
-# The installer packages the framework-dependent folder and checks for the .NET 10 runtime it needs.
+# Setup installs the framework-dependent folder, and the .NET 10 Desktop Runtime when it is missing.
 if ($Installer -and $Giveaway) { throw '-Installer packages the framework-dependent publish; drop -Giveaway.' }
 
 $windowsDir = $PSScriptRoot
@@ -24,9 +27,9 @@ $sha = (git -C $repoDir rev-parse --short HEAD).Trim()
 $suffix = if ($Giveaway) { '-selfcontained' } else { '' }
 $publishDir = Join-Path $windowsDir "publish\$sha$suffix"
 $zipPath = Join-Path $repoDir "releases\Clicky-Windows-$sha$suffix.zip"
+$velopackDir = Join-Path $repoDir 'releases\velopack'
 # Clicky is a personal product: never write it into an employer's OneDrive.
-$setupPath = Join-Path $repoDir "releases\Clicky-Setup-$sha.exe"
-foreach ($path in $publishDir, $zipPath, $setupPath) { if ($path -match 'OneDrive') { throw "Refusing to write under OneDrive: $path" } }
+foreach ($path in $publishDir, $zipPath, $velopackDir) { if ($path -match 'OneDrive') { throw "Refusing to write under OneDrive: $path" } }
 
 if (-not (Test-Path (Join-Path $publishDir 'Clicky.exe'))) {
     $selfContained = if ($Giveaway) { 'true' } else { 'false' }
@@ -42,19 +45,21 @@ if (-not (Test-Path $zipPath)) {
 Write-Output "Published $publishDir"
 Write-Output "Rollback zip $zipPath"
 if ($Installer) {
-    if (-not (Test-Path $setupPath)) {
-        $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
-        if (-not $iscc) {
-            $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6", "${env:ProgramFiles(x86)}\Inno Setup 6", "$env:ProgramFiles\Inno Setup 6") |
-                ForEach-Object { Join-Path $_ 'ISCC.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
-        }
-        if (-not $iscc) { throw 'ISCC.exe not found. Install Inno Setup 6: winget install -e --id JRSoftware.InnoSetup --scope user' }
-        & $iscc /Q "/DSha=$sha" "/DPublishDir=$publishDir" "/O$(Split-Path $setupPath)" "/FClicky-Setup-$sha" (Join-Path $windowsDir 'installer\Clicky.iss')
-        if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compile failed.' }
-        $hash = (Get-FileHash $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        "$hash  $(Split-Path $setupPath -Leaf)" | Set-Content -Encoding ascii "$setupPath.sha256"
+    # vpk refuses a version already packed into this folder; packing a higher version next to it also makes a delta.
+    if (-not (Test-Path (Join-Path $velopackDir "ClickyApp-$Version-full.nupkg"))) {
+        Push-Location $windowsDir # Where dotnet finds the pinned vpk.
+        try {
+            dotnet tool restore
+            if ($LASTEXITCODE -ne 0) { throw 'dotnet tool restore failed.' }
+            # Keep these options in step with release.yml. packId ClickyApp, not Clicky: Velopack installs to
+            # %LOCALAPPDATA%\<packId> and deletes that folder on uninstall, and %LOCALAPPDATA%\Clicky holds the models and logs.
+            dotnet vpk pack --packId ClickyApp --packTitle Clicky --packAuthors Clicky --packVersion $Version --packDir $publishDir `
+                --mainExe Clicky.exe --icon installer\Clicky.ico --runtime win10.0.19041-x64 --framework net10.0-x64-desktop `
+                --shortcuts StartMenuRoot --noPortable --outputDir $velopackDir
+            if ($LASTEXITCODE -ne 0) { throw 'vpk pack failed.' }
+        } finally { Pop-Location }
     }
-    Write-Output "Installer $setupPath"
+    Write-Output "Installer $(Join-Path $velopackDir 'ClickyApp-win-Setup.exe') (Clicky $Version)"
 }
 if (-not $Smoke) { return }
 

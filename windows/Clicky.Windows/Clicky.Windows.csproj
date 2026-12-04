@@ -28,6 +28,8 @@
     <!-- PerMonitorV2 DPI awareness lives in the manifest so every Win32 API
          we call reports physical pixels. See PORTING-PLAN.md "Coordinates". -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The blue cursor icon for Clicky.exe itself: Velopack's Start Menu shortcut uses the exe's icon (installer/make-icon.ps1 draws it). -->
+    <ApplicationIcon>..\installer\Clicky.ico</ApplicationIcon>
     <!-- WFAC010 (WFO0003 from .NET 9) is a WinForms-only analyzer suggesting Application.SetHighDpiMode. This is a
          WPF app, where the manifest is the correct place to declare DPI awareness. -->
     <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>
