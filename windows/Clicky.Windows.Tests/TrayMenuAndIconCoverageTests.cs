@@ -48,7 +48,7 @@ public sealed class TrayMenuAndIconCoverageTests
     public void ActionItems_CallTheirActions_AndQuitSaysWhereItCameFrom() => RunWithMenu(rig =>
     {
         using ConsoleCapture console = new();
-        foreach (string itemText in new[] { "Ask about my screen (typed)", "Test pointing", "Speak test line", "Save debug screenshots", "Quit Clicky" })
+        foreach (string itemText in new[] { "Ask about my screen…", "Test pointing", "Speak test line", "Save debug screenshots", "Quit Clicky" })
             Item(rig.Menu, itemText).PerformClick();
 
         Assert.Equal(["ask", "pointing", "speak", "screenshots", "quit"], rig.RequestedActions);

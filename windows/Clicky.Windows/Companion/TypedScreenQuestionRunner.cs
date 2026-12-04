@@ -14,7 +14,7 @@ namespace Clicky.Windows.Companion;
 
 /// <summary>
 /// One answer turn (capture -> route -> bubble -> point -> speak), shared by push-to-talk (after transcription) and the tray's
-/// "Ask about my screen (typed)" debug item. Runs on the UI thread, where the overlay manager and history live.
+/// "Ask about my screen…" item (<see cref="TypedQuestionWindow"/>). Runs on the UI thread, where the overlay manager and history live.
 /// </summary>
 internal sealed class TypedScreenQuestionRunner(
     CursorOverlayManager cursorOverlayManager, DisplayMonitorCatalog displayMonitorCatalog,
@@ -94,7 +94,7 @@ internal sealed class TypedScreenQuestionRunner(
     public List<Func<IEnumerable<string>>> TurnContextSources { get; } = [];
 
     // Test seams: the defaults read the real screen, browser, clipboard and UI, and open real windows and links.
-    internal Func<string> AskTypedQuestion { get; set; } = () => Microsoft.VisualBasic.Interaction.InputBox("Ask Clicky about your screen:", "Clicky");
+    internal Func<string> AskTypedQuestion { get; set; } = TypedQuestionWindow.Ask;
     internal Func<CancellationToken, Task<IReadOnlyList<CompanionScreenCapture>>> CaptureScreens { get; set; } =
         cancellationToken => CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, cancellationToken);
     internal Func<ForegroundAppInfo?> ReadFrontApp { get; set; } = ForegroundAppInfo.Read;
@@ -276,12 +276,11 @@ internal sealed class TypedScreenQuestionRunner(
     public async void Run()
     {
         if (isRunning) return;
-        // shortcut: a modal VB InputBox is enough for a debug entry point; build a styled box if this ever ships to users.
         string userQuestion = AskTypedQuestion().Trim();
         if (userQuestion.Length == 0) return;
         // A voice turn that started while the box was open keeps the overlay; the typed question waits for another click.
         if (interactionStateMachine.CurrentState is CompanionVoiceState.Listening or CompanionVoiceState.Processing) return;
-        // Let the closed input box leave the compositor before it can end up in the screenshot.
+        // Let the closed question box leave the compositor before it can end up in the screenshot.
         await AnswerAsync(userQuestion, TimeSpan.FromMilliseconds(150));
     }
 
