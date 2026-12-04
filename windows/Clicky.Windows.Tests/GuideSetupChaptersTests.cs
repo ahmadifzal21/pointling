@@ -251,6 +251,11 @@ public sealed class GuideSetupChaptersTests
         Assert.Equal((ChatBackendKind.ApiEndpoint, (ChatBackendKind?)null), (configuration.JobRouting.Answer, configuration.JobRouting.Complex));
         backup.Choose("claude", configuration);
         Assert.Equal(ChatBackendKind.ClaudeCodeCli, configuration.JobRouting.Fallback);
+
+        ClickyConfiguration codexOnDefaults = new(); // Codex is the default backup: picking it as the main leaves no backup.
+        SignInChapter.Steps(codexOnDefaults)[0].Choose("codex", codexOnDefaults);
+        Assert.Equal((ChatBackendKind.CodexCli, (ChatBackendKind?)null, ChatBackendKind.CodexCli),
+            (codexOnDefaults.JobRouting.Answer, codexOnDefaults.JobRouting.Fallback, codexOnDefaults.JobRouting.Complex));
     }
 
     [Fact]

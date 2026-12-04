@@ -343,7 +343,7 @@ public sealed class GuidePresenterTests
 
             ClickButton(guide.Presenter.Card!.ChoiceButtons.Single(button => AutomationProperties.GetAutomationId(button) == "Guide.Choice.codex"));
             Assert.Equal(ChatBackendKind.CodexCli, store.CurrentConfiguration.JobRouting.Answer);
-            Assert.Equal([new GuideSignal.ConfigChanged("jobRouting.answer"), new GuideSignal.ChoiceMade("5.1", "codex")], signals);
+            Assert.Equal([new GuideSignal.ConfigChanged("jobRouting.answer"), new GuideSignal.ConfigChanged("jobRouting.fallback"), new GuideSignal.ChoiceMade("5.1", "codex")], signals);
             Assert.Equal("5.3", guide.Runner.CurrentStep!.Id); // Install Codex: nothing has been probed here.
             guide.Runner.SkipChapter(); // The last chapter: the "You're all set" card.
             Assert.True(guide.Runner.IsOnFinishStep);

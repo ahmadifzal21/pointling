@@ -183,6 +183,7 @@ internal static class SignInChapter
     internal static void SetMain(JobBackendRouting routing, ChatBackendKind main)
     {
         routing.Answer = main;
+        if (routing.Fallback == main) routing.Fallback = null; // A backup that is the main is no backup; the backup step offers the others.
         KeepComplexInStep(routing);
     }
 
