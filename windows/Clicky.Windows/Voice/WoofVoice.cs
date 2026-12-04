@@ -132,9 +132,9 @@ internal sealed class WoofVoice : IWoofVoice
         startInfo.Environment["OPENBLAS_NUM_THREADS"] = "1";
         startInfo.Environment["OMP_NUM_THREADS"] = "1";
         Process process = Process.Start(startInfo)!;
-        process.ErrorDataReceived += (_, line) => { if (line.Data is { Length: > 0 }) Console.WriteLine($"Woof helper: {line.Data}"); };
+        process.ErrorDataReceived += [ExcludeFromCodeCoverage] (_, line) => { if (line.Data is { Length: > 0 }) Console.WriteLine($"Woof helper: {line.Data}"); };
         process.BeginErrorReadLine();
-        WoofVoice voice = new(process.StandardOutput.BaseStream, process.StandardInput.BaseStream, () =>
+        WoofVoice voice = new(process.StandardOutput.BaseStream, process.StandardInput.BaseStream, [ExcludeFromCodeCoverage] () =>
         {
             try { process.Kill(); } catch (InvalidOperationException) { }
             process.Dispose();
