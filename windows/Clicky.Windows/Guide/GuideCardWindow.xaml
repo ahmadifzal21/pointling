@@ -143,6 +143,8 @@
                 <TextBlock x:Name="HintText" Margin="0,12,0,0" FontSize="12" LineHeight="17" LineStackingStrategy="BlockLineHeight"
                            TextWrapping="Wrap" Foreground="{StaticResource DS.Warning}" Visibility="Collapsed"
                            AutomationProperties.AutomationId="Guide.Hint" AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="ActionButton" Margin="0,14,0,0" HorizontalAlignment="Left" Style="{StaticResource Guide.Button}" Visibility="Collapsed"
+                        AutomationProperties.AutomationId="Guide.Action" />
                 <StackPanel x:Name="ProgressRow" Margin="0,18,0,0" Orientation="Horizontal">
                     <StackPanel x:Name="ProgressDots" Orientation="Horizontal" VerticalAlignment="Center" />
                     <TextBlock x:Name="ProgressText" Margin="8,0,0,0" FontSize="11" Foreground="{StaticResource DS.TextSecondary}"
@@ -157,8 +159,6 @@
                     </Path>
                 </StackPanel>
                 <!-- A step's action (Open Notepad, Open Settings…) on its own line: Back, Skip chapter and Next already fill the row. -->
-                <Button x:Name="ActionButton" Margin="0,14,0,0" HorizontalAlignment="Left" Style="{StaticResource Guide.Button}" Visibility="Collapsed"
-                        AutomationProperties.AutomationId="Guide.Action" />
                 <Grid Margin="0,14,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
