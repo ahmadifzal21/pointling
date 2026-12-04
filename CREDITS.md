@@ -19,6 +19,22 @@ Kokoro's model card credits this Creative Commons audio in its v1.0 training dat
 - [Koniwa](https://github.com/koniwa/koniwa) `tnc`, under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/deed.ja)
 - [SIWIS](https://datashare.ed.ac.uk/handle/10283/2353), under [CC BY 4.0](https://datashare.ed.ac.uk/bitstream/handle/10283/2353/license_text)
 
+### Woof Juno (optional voice)
+
+**Voice by Underdog Woof.** If you pick "Woof Juno" under Settings > Voice, Clicky downloads
+[Underdog Woof](https://huggingface.co/LoyalAI/Underdog-Woof) (Copyright 2026 Conway) and runs it with its own text
+normalizer. It is under the **Underdog Non-Commercial License 1.0**, not an open-source licence: free for personal and
+non-commercial use with credit, while any use by or for a company, or that earns money, needs a commercial licence from
+Underdog (license@conway.tech) that you arrange yourself. Clicky asks you to accept those terms before it sets Woof up,
+and never downloads it otherwise. Woof's NOTICE credits:
+
+- [Mimi](https://huggingface.co/kyutai/mimi) by Kyutai, CC BY 4.0 (Woof's audio decoder is adapted from it)
+- [LibriTTS-R](https://www.openslr.org/141/) by Yuma Koizumi et al., CC BY 4.0 (training data)
+- [Emilia-YODAS](https://huggingface.co/datasets/amphion/Emilia-Dataset) by the Amphion team, CC BY 4.0 (training data)
+
+Woof needs Python and [numpy](https://numpy.org/) (BSD-3-Clause). Clicky makes a private Python environment for it and,
+only if your PC has no Python, installs [Python](https://www.python.org/) 3.14 (PSF License) for your user.
+
 ## Speech recognition and routing
 
 | What | From | License | Used for |
