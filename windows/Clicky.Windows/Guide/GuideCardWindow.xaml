@@ -141,7 +141,7 @@
                 </StackPanel>
                 <WrapPanel x:Name="KeysPanel" Margin="0,14,0,0" AutomationProperties.AutomationId="Guide.Keys" />
                 <TextBlock x:Name="HintText" Margin="0,12,0,0" FontSize="12" LineHeight="17" LineStackingStrategy="BlockLineHeight"
-                           TextWrapping="Wrap" Foreground="{StaticResource DS.Warning}" Visibility="Collapsed"
+                           TextWrapping="Wrap" Foreground="{StaticResource DS.AccentText}" Visibility="Collapsed"
                            AutomationProperties.AutomationId="Guide.Hint" AutomationProperties.LiveSetting="Polite" />
                 <Button x:Name="ActionButton" Margin="0,14,0,0" HorizontalAlignment="Left" Style="{StaticResource Guide.Button}" Visibility="Collapsed"
                         AutomationProperties.AutomationId="Guide.Action" />
