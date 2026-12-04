@@ -48,6 +48,7 @@ internal sealed partial class GuideCardWindow : Window
     private Ellipse? currentDot;
     private bool areKeysLit;
     private string? closeLabel;
+    private string? actionId;
     private GuideCardSide? side;
     private (int Left, int Top) glideFrom;
     private (int Left, int Top) glideTo;
@@ -61,12 +62,16 @@ internal sealed partial class GuideCardWindow : Window
         NextButton.Click += (_, _) => NextRequested?.Invoke();
         SkipButton.Click += (_, _) => (closeLabel is null ? SkipRequested : CloseRequested)?.Invoke();
         CloseButton.Click += (_, _) => CloseRequested?.Invoke();
+        ActionButton.Click += (_, _) => ActionRequested?.Invoke(actionId!); // Shown only for a step with an action.
     }
 
     public event Action? BackRequested;
     public event Action? NextRequested;
     public event Action? SkipRequested;
     public event Action? CloseRequested;
+
+    /// <summary>The step's action button was clicked, with its <see cref="GuideAction.Id"/>.</summary>
+    public event Action<string>? ActionRequested;
 
     /// <summary>Has been placed on screen (and shown) at least once.</summary>
     public bool IsPlaced { get; private set; }
@@ -95,6 +100,9 @@ internal sealed partial class GuideCardWindow : Window
         BackButton.IsEnabled = content.CanGoBack;
         BackButton.Visibility = content.CanGoBack ? Visibility.Visible : Visibility.Collapsed; // Only the very first card can't go back.
         NextButton.Content = content.Step.NextLabel;
+        actionId = content.Step.Action?.Id;
+        ActionButton.Content = content.Step.Action?.Label;
+        ActionButton.Visibility = actionId is null ? Visibility.Collapsed : Visibility.Visible;
         closeLabel = content.Step.CloseLabel;
         SkipButton.Content = closeLabel ?? "Skip chapter";
         SkipButton.Visibility = closeLabel is not null || content.StepCount > 1 ? Visibility.Visible : Visibility.Collapsed;

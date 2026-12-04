@@ -46,6 +46,9 @@ internal sealed class GuidePresenter
         runner.Changed += ShowChange;
     }
 
+    /// <summary>The card's action button was clicked, with the step's action id.</summary>
+    public event Action<string>? ActionRequested;
+
     internal GuideCardWindow? Card { get; private set; }
     internal bool IsRedrawing => redrawTimer.IsEnabled;
 
@@ -78,6 +81,7 @@ internal sealed class GuidePresenter
             Card.NextRequested += runner.Next;
             Card.SkipRequested += runner.SkipChapter;
             Card.CloseRequested += runner.Close;
+            Card.ActionRequested += id => ActionRequested?.Invoke(id);
         }
         shownHint = runner.CurrentHint;
         string chapterName = runner.IsOnFinishStep ? "Finished" : GuideChapters.Name(runner.CurrentChapter);

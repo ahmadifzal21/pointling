@@ -156,6 +156,9 @@
                         </Path.RenderTransform>
                     </Path>
                 </StackPanel>
+                <!-- A step's action (Open Notepad, Open Settings…) on its own line: Back, Skip chapter and Next already fill the row. -->
+                <Button x:Name="ActionButton" Margin="0,14,0,0" HorizontalAlignment="Left" Style="{StaticResource Guide.Button}" Visibility="Collapsed"
+                        AutomationProperties.AutomationId="Guide.Action" />
                 <Grid Margin="0,14,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
