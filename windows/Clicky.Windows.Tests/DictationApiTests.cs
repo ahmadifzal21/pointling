@@ -111,7 +111,9 @@ public sealed class DictationApiTests : IDisposable
         FakeServer server = new((_, _) => Json(status, """{"error":{"message":"nope"}}"""));
         ApiDictationTranscriber api = new(Groq(), new HttpClient(server));
 
-        InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(() => api.TranscribeAsync(new float[1600], CancellationToken.None));
+        // A turned-down key is its own error (a meeting stops asking that service); the message is the same.
+        Exception exception = await Assert.ThrowsAnyAsync<Exception>(() => api.TranscribeAsync(new float[1600], CancellationToken.None));
+        Assert.IsType(status == HttpStatusCode.Unauthorized ? typeof(Configuration.ApiKeyRejectedException) : typeof(InvalidOperationException), exception);
 
         Assert.Contains($"HTTP {(int)status}", exception.Message);
         Assert.Contains(hint, exception.Message);

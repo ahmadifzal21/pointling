@@ -169,7 +169,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
     /// <summary>The settings of the last <see cref="Prepare"/>; read at each line, so a config change applies to the next one.</summary>
     private VoiceSettings voiceSettings = new();
 
-    private float Speed => (float)Math.Clamp(voiceSettings.KokoroSpeed, 0.8, 1.2);
+    private float Speed => voiceSettings.GetKokoroSpeed();
 
     /// <summary>A clause first chunk (<see cref="KokoroFirstChunk.Clause"/>) has 10–45 tokens: Kokoro is weak below ~10, and slow above.</summary>
     private const int MinClauseTokens = 10, MaxClauseTokens = 45;

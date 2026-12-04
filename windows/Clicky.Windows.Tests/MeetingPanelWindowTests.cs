@@ -1,0 +1,459 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
+using Clicky.Windows.Meeting;
+
+namespace Clicky.Windows.Tests;
+
+public sealed class MeetingPanelWindowTests
+{
+    private sealed class Rig
+    {
+        public List<string> Calls { get; } = [];
+        public List<string> Copied { get; } = [];
+        public List<string> Opened { get; } = [];
+        public bool CopySucceeds { get; set; } = true;
+        public List<IntPtr> Registered { get; } = [];
+        public List<IntPtr> Unregistered { get; } = [];
+        public MeetingPanelWindow Panel { get; }
+
+        public List<MeetingTranscriberChoice> Choices { get; } = [new("Local (Whisper base.en)", "local"), new("Deepgram", "deepgram", IsCurrent: true)];
+
+        public Rig(bool hotkeyFree = true, bool micIsWired = true, bool pickIsWired = true, bool correctsSpeakers = false)
+        {
+            Panel = new MeetingPanelWindow(new MeetingPanelActions(
+                AnswerNow: () => Calls.Add("answer"),
+                SearchWeb: () => Calls.Add("search"),
+                SetAutoAnswer: isOn => Calls.Add($"auto {isOn}"),
+                Stop: () => Calls.Add("stop"),
+                CopyText: text => { Copied.Add(text); return CopySucceeds; },
+                OpenFile: path => Opened.Add(path),
+                SetPeopleCount: count => Calls.Add($"people {count}"),
+                SetMicTranscribed: micIsWired ? isOn => Calls.Add($"mic {isOn}") : null,
+                TranscriberChoices: () => Choices,
+                ChooseTranscriber: pickIsWired ? choice => Calls.Add($"transcriber {choice.Provider}") : null,
+                CorrectSpeakers: correctsSpeakers ? new MeetingSpeakerCorrections(
+                    OtherSpeakers: lineId => lineId == 5 ? [(2, "Priya"), (1, "Speaker 1")] : [],
+                    SameSpeakerAs: (lineId, speaker) => Calls.Add($"same {lineId} {speaker}"),
+                    SomeoneElse: lineId => Calls.Add($"else {lineId}")) : null),
+                registerHotkey: handle => { Registered.Add(handle); return hotkeyFree; },
+                unregisterHotkey: handle => Unregistered.Add(handle)) { Opacity = 0 };
+            Panel.Show();
+        }
+
+        public Button SourceButton => Descendants<Button>(Panel).Single(button => AutomationProperties.GetName(button) == "Switch what hears the meeting");
+
+        public Button Button(string startsWith) => Descendants<Button>(Panel).First(button => button.Content is string text && text.StartsWith(startsWith));
+    }
+
+    /// <summary>Closes an opened list and lets its popup finish closing: the test thread's dispatcher shuts down right after.</summary>
+    private static void CloseMenu(ContextMenu menu)
+    {
+        menu.IsOpen = false;
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.SystemIdle);
+    }
+
+    private static void Click(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        foreach (object child in LogicalTreeHelper.GetChildren(root))
+        {
+            if (child is not DependencyObject element) continue;
+            if (element is T match) yield return match;
+            foreach (T descendant in Descendants<T>(element)) yield return descendant;
+        }
+    }
+
+    private static MeetingLine Line(string speaker, string text) => new(TimeSpan.Zero, speaker, text);
+
+    [Fact]
+    public void TheButtons_AskAnswerSearchAndToggleAuto_AndTheHotkeyAsksToo() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            Click(rig.Button("Answer now"));
+            Click(rig.Button("Search web"));
+            ToggleButton auto = Descendants<ToggleButton>(rig.Panel).Single(toggle => ((string)toggle.Content).StartsWith("Auto"));
+            auto.IsChecked = false;
+            Assert.Equal("Auto answers: off", auto.Content);
+            auto.IsChecked = true;
+            Assert.Equal("Auto answers: on", auto.Content);
+
+            bool handled = false;
+            rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0312, new IntPtr(MeetingPanelWindow.HotkeyId), IntPtr.Zero, ref handled);
+            Assert.True(handled);
+            handled = false;
+            rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0312, new IntPtr(7), IntPtr.Zero, ref handled); // Someone else's hotkey.
+            rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0010, new IntPtr(MeetingPanelWindow.HotkeyId), IntPtr.Zero, ref handled);
+            Assert.False(handled);
+
+            Assert.Equal(["answer", "search", "auto False", "auto True", "answer"], rig.Calls);
+            Assert.True(rig.Panel.IsHotkeyRegistered);
+            Assert.Single(rig.Registered);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+        Assert.Equal(rig.Registered, rig.Unregistered); // The hotkey is given back when the panel closes.
+    });
+
+    [Fact]
+    public void ATakenHotkey_SaysToUseTheButton_AndIsntReleasedOnClose() => StaTestThread.Run(() =>
+    {
+        Rig rig = new(hotkeyFree: false);
+        Assert.False(rig.Panel.IsHotkeyRegistered);
+        Assert.StartsWith("Ctrl+Shift+Space is taken", rig.Panel.Status);
+        rig.Panel.Close();
+        Assert.Empty(rig.Unregistered);
+    });
+
+    [Theory]
+    [InlineData(true, "Consent note copied")]
+    [InlineData(false, "Starting")]
+    public void TheConsentNote_IsCopiedForTheMeetingChat(bool copySucceeds, string statusStart) => StaTestThread.Run(() =>
+    {
+        Rig rig = new() { CopySucceeds = copySucceeds };
+        try
+        {
+            Click(rig.Button("Copy consent note"));
+            Assert.Equal([MeetingPanelWindow.ConsentNoteFor(null, readsNames: true)], rig.Copied);
+            Assert.StartsWith(statusStart, rig.Panel.Status);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void TheWordsBeingSaid_ShowInGrey_UntilTheFinishedLineReplacesThem() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            Assert.Equal("", rig.Panel.LiveText);
+            rig.Panel.SetLiveText("so the plan for");
+            Assert.Equal("so the plan for …", rig.Panel.LiveText);
+            rig.Panel.AddLine(Line("Speaker 1", "So the plan for Friday is set."));
+            Assert.Equal("", rig.Panel.LiveText);
+            rig.Panel.SetLiveText("Me: one more");
+            rig.Panel.SetLiveText(" ");
+            Assert.Equal("", rig.Panel.LiveText);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void MyMic_CanBeSwitchedOff_AndShowsWhenTheCallHasItMuted() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            ToggleButton mic() => Descendants<ToggleButton>(rig.Panel).Single(toggle => ((string)toggle.Content).StartsWith("My mic"));
+            Assert.Equal("My mic: on", mic().Content);
+            rig.Panel.SetMicMutedInCall(true);
+            Assert.Equal("My mic: muted in the call", mic().Content);
+            mic().IsChecked = false;
+            Assert.Equal("My mic: off", mic().Content);
+            rig.Panel.SetMicMutedInCall(false);
+            Assert.Equal("My mic: off", mic().Content); // Off on the panel stays off.
+            mic().IsChecked = true;
+            Assert.Equal("My mic: on", mic().Content);
+            Assert.Equal(["mic False", "mic True"], rig.Calls);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void MyMic_WithNothingWiredToIt_StillShowsItsState() => StaTestThread.Run(() =>
+    {
+        Rig rig = new(micIsWired: false);
+        try
+        {
+            ToggleButton mic = Descendants<ToggleButton>(rig.Panel).Single(toggle => ((string)toggle.Content).StartsWith("My mic"));
+            mic.IsChecked = false;
+            Assert.Equal("My mic: off", mic.Content);
+            mic.IsChecked = true;
+            Assert.Equal("My mic: on", mic.Content);
+            Assert.Empty(rig.Calls);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void PeopleOnTheCall_StartsAuto_PlusGoesTo2ThenUp_MinusBackToAuto_AndClickyCanSetIt() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            string Shown() => Descendants<TextBlock>(rig.Panel).First(text => text.Text.StartsWith("People:")).Text;
+            Assert.Equal("People: Auto", Shown());
+            Click(rig.Button("+"));
+            Click(rig.Button("+"));
+            Assert.Equal("People: 3", Shown());
+            Click(rig.Button("−"));
+            Click(rig.Button("−"));
+            Assert.Equal("People: Auto", Shown());
+            Click(rig.Button("−")); // Auto stays Auto.
+            Assert.Equal(["people 2", "people 3", "people 2", "people 0", "people 0"], rig.Calls);
+
+            rig.Panel.SetPeopleCount(7); // Worked out by Clicky: shown, not echoed back as the user's choice.
+            Assert.Equal("People: 7", Shown());
+            Assert.Equal(5, rig.Calls.Count);
+            rig.Panel.SetPeopleCount(99);
+            Click(rig.Button("+"));
+            Assert.Equal(MeetingPanelWindow.MaximumPeopleCount, rig.Panel.PeopleCount);
+            rig.Panel.SetPeopleCount(1); // Just you: not a number worth fixing.
+            Assert.Equal("People: Auto", Shown());
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void WithACloudService_TheConsentNoteSaysWhereTheAudioGoes_AndTheHeaderShowsTheSource() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            rig.Panel.CloudServiceName = "Deepgram";
+            rig.Panel.SetSource("Live: Deepgram");
+            Click(rig.Button("Copy consent note"));
+
+            Assert.Contains("The audio is sent to Deepgram to be transcribed and isn't recorded.", Assert.Single(rig.Copied));
+            rig.Panel.ReadsNames = false;
+            Click(rig.Button("Copy consent note"));
+            Assert.DoesNotContain("names", rig.Copied[^1]);
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "Live: Deepgram");
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void TheSourceLine_ListsWhatCanHearTheMeeting_TheCurrentOneChecked_AndAPickIsPassedOn() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            rig.Panel.SetSource("Live: Deepgram");
+            Assert.Contains(Descendants<TextBlock>(rig.SourceButton), text => text.Text == "Live: Deepgram");
+            Click(rig.SourceButton);
+            ContextMenu menu = Assert.IsType<ContextMenu>(rig.Panel.TranscriberMenu);
+            Assert.True(menu.IsOpen);
+            MenuItem[] items = [.. menu.Items.Cast<MenuItem>()];
+            Assert.Equal(["Local (Whisper base.en)", "Deepgram"], items.Select(item => (string)item.Header));
+            Assert.Equal([false, true], items.Select(item => item.IsChecked));
+            Assert.Equal("Local (Whisper base.en)", AutomationProperties.GetName(items[0]));
+            items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(["transcriber local"], rig.Calls);
+            CloseMenu(menu);
+
+            rig.Choices.Clear();
+            rig.Choices.Add(new("Add a service key…", null));
+            Click(rig.SourceButton); // Asked again on each click: a key added mid-meeting shows up.
+            MenuItem addKey = Assert.Single(rig.Panel.TranscriberMenu!.Items.Cast<MenuItem>());
+            addKey.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(["transcriber local", "transcriber "], rig.Calls);
+            CloseMenu(rig.Panel.TranscriberMenu);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void TheSourceLine_WithNothingWiredToIt_OpensNoList_AndAListWithNoPickDoesNothing() => StaTestThread.Run(() =>
+    {
+        MeetingPanelWindow panel = new(new MeetingPanelActions(() => { }, () => { }, _ => { }, () => { }, _ => true, _ => { }));
+        Click(Descendants<Button>(panel).Single(button => AutomationProperties.GetName(button) == "Switch what hears the meeting"));
+        Assert.Null(panel.TranscriberMenu);
+        panel.Close();
+
+        Rig rig = new(pickIsWired: false);
+        try
+        {
+            Click(rig.SourceButton);
+            rig.Panel.TranscriberMenu!.Items.Cast<MenuItem>().First().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Empty(rig.Calls);
+            CloseMenu(rig.Panel.TranscriberMenu);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void Suggestions_ShowNewestFirst_UpToThree_APassGoes_AndCardsCopyAndDismiss() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            MeetingSuggestion thinking = new(1, MeetingSuggestionKind.Automatic, Line("Speaker 1", "What's the budget?"));
+            rig.Panel.ShowSuggestion(thinking);
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "Thinking…");
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "Suggested answer · Speaker 1: What's the budget?");
+
+            thinking.Text = "About 40k.";
+            thinking.State = MeetingSuggestionState.Done;
+            rig.Panel.ShowSuggestion(thinking); // An update replaces its card rather than adding one.
+            Assert.Single(rig.Panel.ShownSuggestions);
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "About 40k.");
+
+            MeetingSuggestion web = new(2, MeetingSuggestionKind.Web, Line("Speaker 2", new string('x', 120))) { Text = "From the web.", State = MeetingSuggestionState.Done };
+            MeetingSuggestion asked = new(3, MeetingSuggestionKind.Asked, Line("Me", "How do I say no?")) { Text = "Politely.", State = MeetingSuggestionState.Done };
+            MeetingSuggestion fourth = new(4, MeetingSuggestionKind.Automatic, Line("Speaker 1", "And the date?")) { Text = "Friday.", State = MeetingSuggestionState.Done };
+            rig.Panel.ShowSuggestion(web);
+            rig.Panel.ShowSuggestion(asked);
+            rig.Panel.ShowSuggestion(fourth);
+            Assert.Equal([4, 3, 2], rig.Panel.ShownSuggestions.Select(suggestion => suggestion.Id));
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text.StartsWith("Web answer · Speaker 2: xxx") && text.Text.EndsWith("…"));
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "Answer · Me: How do I say no?");
+
+            fourth.State = MeetingSuggestionState.Passed;
+            rig.Panel.ShowSuggestion(fourth);
+            Assert.Equal([3, 2], rig.Panel.ShownSuggestions.Select(suggestion => suggestion.Id));
+
+            Click(Descendants<Button>(rig.Panel).First(button => button.Content as string == "Copy"));
+            Assert.Equal(["Politely."], rig.Copied);
+            Click(Descendants<Button>(rig.Panel).First(button => button.Content as string == "Dismiss"));
+            Assert.Equal([2], rig.Panel.ShownSuggestions.Select(suggestion => suggestion.Id));
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void TheTranscript_ShowsTheLastSixLines_AndTheClockFormatsPastAnHour() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            for (int index = 1; index <= 8; index++) rig.Panel.AddLine(Line(index % 2 == 0 ? "Me" : "Speaker 1", $"line {index}"));
+            Assert.Equal(Enumerable.Range(3, 6).Select(index => $"line {index}"), rig.Panel.ShownLines.Select(line => line.Text));
+            Assert.Empty(Descendants<Hyperlink>(rig.Panel)); // No corrections offered: the labels are plain text.
+
+            rig.Panel.SetElapsed(TimeSpan.FromSeconds(75));
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "01:15");
+            rig.Panel.SetElapsed(TimeSpan.FromMinutes(61));
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "1:01:00");
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void ASpeakerLabel_OffersSamePersonOrSomeoneElse_AndACorrectionRelabelsTheShownLine() => StaTestThread.Run(() =>
+    {
+        Rig rig = new(correctsSpeakers: true);
+        try
+        {
+            rig.Panel.AddLine(Line("Me", "Morning.") with { Id = 4 });
+            rig.Panel.AddLine(Line("Omar", "Shall we start?") with { Id = 5 });
+            rig.Panel.AddLine(Line("Speaker 3", "Yes.") with { Id = 6 });
+            Hyperlink[] links = [.. Descendants<Hyperlink>(rig.Panel)];
+            Assert.Equal(["Correct the speaker Omar", "Correct the speaker Speaker 3"], links.Select(link => AutomationProperties.GetName(link)));
+
+            links[0].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+            ContextMenu menu = rig.Panel.SpeakerMenu!;
+            Assert.True(menu.IsOpen);
+            MenuItem samePerson = (MenuItem)menu.Items[0];
+            MenuItem someoneElse = (MenuItem)menu.Items[1];
+            Assert.True(samePerson.IsEnabled);
+            Assert.Equal(["Same person as Priya", "Same person as Speaker 1"], samePerson.Items.Cast<MenuItem>().Select(item => AutomationProperties.GetName(item)));
+            Assert.Equal("Someone else", AutomationProperties.GetName(someoneElse));
+            ((MenuItem)samePerson.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            someoneElse.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            menu.IsOpen = false;
+
+            links[1].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent)); // Nobody else heard yet: nothing to be the same as.
+            Assert.False(((MenuItem)rig.Panel.SpeakerMenu!.Items[0]).IsEnabled);
+            rig.Panel.SpeakerMenu.IsOpen = false;
+            Assert.Equal(["same 5 2", "else 5"], rig.Calls);
+
+            rig.Panel.UpdateLines([Line("Priya", "Shall we start?") with { Id = 5 }, Line("Priya", "Scrolled away.") with { Id = 1 }]);
+            Assert.Equal(["Me", "Priya", "Speaker 3"], rig.Panel.ShownLines.Select(line => line.Speaker));
+            Assert.Contains(Descendants<Hyperlink>(rig.Panel), link => AutomationProperties.GetName(link) == "Correct the speaker Priya");
+        }
+        finally
+        {
+            // The menus finish closing on the dispatcher: without this pump the test thread never ends.
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void Stop_SavesOnce_ThenTheSameButtonOpensTheNotes_AndAFailedSaveCanBeRetried() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        Button stop = rig.Button("Stop & save");
+        Click(stop);
+        Assert.Equal(["stop"], rig.Calls);
+        Assert.False(stop.IsEnabled);
+        Assert.False(rig.Button("Answer now").IsEnabled);
+
+        rig.Panel.ShowSaveFailed("disk full");
+        Assert.True(stop.IsEnabled);
+        Assert.Equal("Couldn't save the notes: disk full. Press Stop & save to try again.", rig.Panel.Status);
+        Click(stop);
+        Assert.Equal(["stop", "stop"], rig.Calls);
+
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md");
+        Assert.Equal("Open notes", stop.Content);
+        Click(stop);
+        Assert.Equal([@"D:\meetings\notes.md"], rig.Opened);
+        Assert.Equal(["stop", "stop"], rig.Calls); // Opening the notes doesn't stop anything again.
+        Assert.False(rig.Panel.IsVisible);
+    });
+
+    [Fact]
+    public void TheConsentNote_SaysWhatIsReadAndWhereTheAudioGoes()
+    {
+        Assert.Equal("Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes, and it reads the names shown " +
+            "in the meeting. No audio is recorded. Tell me if you'd rather I turn it off.", MeetingPanelWindow.ConsentNoteFor(null, readsNames: true));
+        Assert.Equal("Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes. The audio is sent to " +
+            "Deepgram to be transcribed and isn't recorded. Tell me if you'd rather I turn it off.", MeetingPanelWindow.ConsentNoteFor("Deepgram", readsNames: false));
+    }
+
+    [Fact]
+    public void TheAppsPanel_ClaimsNoHotkeyUntilItIsShown() => StaTestThread.Run(() =>
+    {
+        MeetingPanelWindow panel = new(new MeetingPanelActions(() => { }, () => { }, _ => { }, () => { }, _ => true, _ => { }));
+        Assert.False(panel.IsHotkeyRegistered);
+        Click(Descendants<Button>(panel).First(button => button.Content as string == "+")); // No one listening for the count: still shown.
+        Assert.Equal(2, panel.PeopleCount);
+        panel.Close();
+    });
+
+    [Theory]
+    [InlineData("short", 10, "short")]
+    [InlineData("exactly ten", 11, "exactly ten")]
+    [InlineData("a longer line of text", 10, "a longer…")]
+    public void Shorten_CutsLongQuestionsWithAnEllipsis(string text, int maxLength, string expected) =>
+        Assert.Equal(expected, MeetingPanelWindow.Shorten(text, maxLength));
+}

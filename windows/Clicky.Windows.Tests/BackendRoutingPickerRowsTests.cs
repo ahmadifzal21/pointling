@@ -8,7 +8,7 @@ public sealed class BackendRoutingPickerRowsTests
     [Fact]
     public void Rows_AreBackendsThenModels_OnlyFallbackOffersNone()
     {
-        Assert.Equal(["Answer", "Fallback", "Claude", "Codex", "API format", "Dictation"], BackendRoutingPickerRows.All.Select(pickerRow => pickerRow.Title));
+        Assert.Equal(["Answer", "Fallback", "Claude", "Codex", "API format", "Dictation", "Meetings"], BackendRoutingPickerRows.All.Select(pickerRow => pickerRow.Title));
         Assert.Equal(["Claude", "Codex", "API"], BackendRoutingPickerRows.All[0].Options.Select(option => option.Label)); // No Worker.
         Assert.Equal(["Claude", "Codex", "API", "None"], BackendRoutingPickerRows.All[1].Options.Select(option => option.Label));
         Assert.DoesNotContain(BackendRoutingPickerRows.All[0].Options, option => option.Value is null);
@@ -44,7 +44,7 @@ public sealed class BackendRoutingPickerRowsTests
         string[] shownTitles = BackendRoutingPickerRows.All.Where(pickerRow => pickerRow.IsShown(clickyConfiguration))
             .Select(pickerRow => pickerRow.Title).ToArray();
 
-        Assert.Equal(["Answer", "Fallback", ownRowTitle, "Dictation"], shownTitles); // Dictation always shows.
+        Assert.Equal(["Answer", "Fallback", ownRowTitle, "Dictation", "Meetings"], shownTitles); // Dictation and meetings always show.
     }
 
     [Theory]
@@ -83,5 +83,21 @@ public sealed class BackendRoutingPickerRowsTests
         Assert.Equal(selectedLabel, dictationRow.Options.Single(option => dictationRow.IsSelected(clickyConfiguration, option)).Label);
         dictationRow.SetSelectedValue(clickyConfiguration, "parakeet");
         Assert.Equal("parakeet", clickyConfiguration.Dictation.SpeechModel);
+    }
+
+    [Fact]
+    public void MeetingRow_OffersEveryService_IsTrayOnly_AndTreatsATypoAsLocal()
+    {
+        BackendRoutingPickerRow meetingRow = BackendRoutingPickerRows.MeetingTranscription;
+        ClickyConfiguration clickyConfiguration = new();
+
+        Assert.Equal(["Local (free)", "ElevenLabs (best for talk-over)", "AssemblyAI", "Deepgram", "OpenAI-compatible", "Gemini-compatible"],
+            meetingRow.Options.Select(option => option.Label));
+        Assert.False(meetingRow.ShownInPanel);
+        Assert.True(BackendRoutingPickerRows.DictationModel.ShownInPanel);
+        meetingRow.SetSelectedValue(clickyConfiguration, "deepgram");
+        Assert.Equal("deepgram", clickyConfiguration.Meeting.Transcription.Provider);
+        clickyConfiguration.Meeting.Transcription.Provider = "typo";
+        Assert.Equal("Local (free)", meetingRow.Options.Single(option => meetingRow.IsSelected(clickyConfiguration, option)).Label);
     }
 }

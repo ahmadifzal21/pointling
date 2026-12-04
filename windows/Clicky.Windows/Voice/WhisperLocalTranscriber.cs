@@ -77,6 +77,12 @@ internal sealed class WhisperLocalTranscriber : ISpeechToTextTranscriber
 
     public event Action<string>? StatusChanged;
 
+    /// <summary>The latest load started by <see cref="Prepare"/>; it never throws (a failure is reported as a status).</summary>
+    internal Task LoadTask { get; private set; } = Task.CompletedTask;
+
+    /// <summary>A model is loaded and warmed up, so a transcription won't fail for want of one.</summary>
+    internal bool IsReady => Volatile.Read(ref loadedWhisperFactory) is not null;
+
     public void Prepare(VoiceSettings voiceSettings)
     {
         string whisperModelName = voiceSettings.WhisperModel;
@@ -86,7 +92,7 @@ internal sealed class WhisperLocalTranscriber : ISpeechToTextTranscriber
         }
 
         requestedModelName = whisperModelName;
-        _ = LoadModelAsync(whisperModelName, disposalCancellation.Token);
+        LoadTask = LoadModelAsync(whisperModelName, disposalCancellation.Token);
     }
 
     public async Task<string> TranscribeAsync(float[] samples, CancellationToken cancellationToken)

@@ -1,0 +1,542 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using Clicky.Windows.Overlay;
+
+namespace Clicky.Windows.Meeting;
+
+/// <summary>What the panel's buttons and hotkey do; the meeting controller supplies them.</summary>
+/// <param name="SetPeopleCount">How many people are on the call, you included; 0 for "Auto" (not known).</param>
+/// <param name="SetMicTranscribed">Whether what the user's microphone hears is transcribed (the panel's "My mic" switch).</param>
+/// <param name="TranscriberChoices">What can hear the meeting, listed when the user clicks the source line.</param>
+/// <param name="ChooseTranscriber">A pick from that list.</param>
+/// <param name="ListDevices">The microphones and outputs the Devices menu offers, microphones first, chosen ones marked.</param>
+/// <param name="ChooseDevice">A device picked in the Devices menu.</param>
+/// <param name="CorrectSpeakers">What the other side's speaker labels offer when clicked; without it they are plain text.</param>
+internal sealed record MeetingPanelActions(Action AnswerNow, Action SearchWeb, Action<bool> SetAutoAnswer, Action Stop,
+    Func<string, bool> CopyText, Action<string> OpenFile, Action<int>? SetPeopleCount = null, Action<bool>? SetMicTranscribed = null,
+    Func<IReadOnlyList<MeetingTranscriberChoice>>? TranscriberChoices = null, Action<MeetingTranscriberChoice>? ChooseTranscriber = null,
+    MeetingSpeakerCorrections? CorrectSpeakers = null, Func<IReadOnlyList<MeetingDeviceOption>>? ListDevices = null,
+    Action<MeetingDeviceOption>? ChooseDevice = null);
+
+/// <summary>The speaker corrections for a shown line, by its <see cref="MeetingLine.Id"/>.</summary>
+/// <param name="OtherSpeakers">The "Same person as…" choices: the other speakers heard so far (number and shown label), most recent first.</param>
+/// <param name="SameSpeakerAs">Merges the line's speaker into the chosen speaker number.</param>
+/// <param name="SomeoneElse">Makes the line a new speaker's.</param>
+internal sealed record MeetingSpeakerCorrections(
+    Func<int, IReadOnlyList<(int Speaker, string Label)>> OtherSpeakers, Action<int, int> SameSpeakerAs, Action<int> SomeoneElse);
+
+/// <summary>
+/// The meeting's small always-on-top panel: suggested answers (newest first), the last few transcript lines, and the
+/// controls. Like Clicky's other windows it never takes focus from the call and is left out of screen shares, so the other
+/// side can't see it when the user presents. Ctrl+Shift+Space asks for an answer while it is open (ctrl+alt is push-to-talk).
+/// </summary>
+internal sealed class MeetingPanelWindow : Window
+{
+    /// <summary>
+    /// Said or pasted into the meeting chat at the start: Clicky joins no call, so the other side gets no notice otherwise. It
+    /// says where the audio goes when a cloud service hears the call, and that names are read when they are.
+    /// </summary>
+    public static string ConsentNoteFor(string? cloudServiceName, bool readsNames) =>
+        "Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes" +
+        (readsNames ? ", and it reads the names shown in the meeting. " : ". ") +
+        (cloudServiceName is null ? "No audio is recorded." : $"The audio is sent to {cloudServiceName} to be transcribed and isn't recorded.") +
+        " Tell me if you'd rather I turn it off.";
+
+    /// <summary>Whether this meeting reads names from the meeting window; set before the panel shows.</summary>
+    public bool ReadsNames { get; set; } = true;
+
+    /// <summary>The paid service hearing this meeting, or null when it is transcribed on this PC; set before the panel shows.</summary>
+    public string? CloudServiceName { get; set; }
+
+    internal const int ShownSuggestionCount = 3;
+    internal const int ShownLineCount = 6;
+    internal const int HotkeyId = 0x4D45; // "ME"
+    private const uint ModControl = 0x0002, ModShift = 0x0004, ModNoRepeat = 0x4000, VirtualKeySpace = 0x20;
+    private const int WmHotkey = 0x0312;
+
+    // Frozen: shared statics must be usable from any UI thread.
+    private static readonly Brush Ink = Frozen(new SolidColorBrush(ScreenDrawingLayer.InkColor));
+    private static readonly Brush TextBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xEC, 0xEE, 0xED)));
+    private static readonly Brush QuietText = Frozen(new SolidColorBrush(Color.FromRgb(0xA4, 0xAA, 0xA7)));
+
+    private static Brush Frozen(Brush brush)
+    {
+        brush.Freeze();
+        return brush;
+    }
+
+    private readonly MeetingPanelActions actions;
+    private readonly Func<IntPtr, bool> registerHotkey;
+    private readonly Action<IntPtr> unregisterHotkey;
+    private readonly List<MeetingSuggestion> suggestions = [];
+    private readonly List<MeetingLine> lines = [];
+    private readonly StackPanel suggestionList = new();
+    private readonly StackPanel transcriptList = new();
+    private readonly TextBlock statusText = new() { Foreground = QuietText, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
+    private readonly TextBlock elapsedText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+    /// <summary>The most people the − / + buttons go to.</summary>
+    internal const int MaximumPeopleCount = 50;
+
+    private readonly TextBlock peopleText = new() { Foreground = TextBrush, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+    private int peopleCount;
+    private readonly TextBlock liveText = new()
+    {
+        Foreground = QuietText, FontSize = 12, FontStyle = FontStyles.Italic, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed,
+        Margin = new Thickness(0, 2, 0, 0)
+    };
+    private readonly TextBlock sourceText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly Button stopButton;
+    private readonly ToggleButton micToggle;
+    private bool micMutedInCall;
+    private readonly Button answerButton;
+    private readonly Button searchButton;
+    private readonly Button devicesButton;
+    private readonly TextBlock heardOnText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+    private IntPtr handle;
+    private bool isHotkeyRegistered;
+
+    public MeetingPanelWindow(MeetingPanelActions actions) : this(actions, RegisterAnswerHotkey, UnregisterAnswerHotkey)
+    {
+    }
+
+    /// <summary>Takes the hotkey calls so tests don't claim ctrl+shift+space on the user's desktop.</summary>
+    internal MeetingPanelWindow(MeetingPanelActions actions, Func<IntPtr, bool> registerHotkey, Action<IntPtr> unregisterHotkey)
+    {
+        this.actions = actions;
+        this.registerHotkey = registerHotkey;
+        this.unregisterHotkey = unregisterHotkey;
+        Title = "Clicky meeting notes";
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        Topmost = true;
+        SizeToContent = SizeToContent.Height;
+        Width = 400;
+
+        TextBlock title = new() { Text = "● Meeting notes", Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0x6D, 0x6D)), FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        stopButton = PanelButton("Stop & save", StopOrOpenNotes);
+        DockPanel header = new() { LastChildFill = false, Cursor = Cursors.SizeAll };
+        header.Children.Add(title);
+        header.Children.Add(elapsedText);
+        header.Children.Add(SourceButton());
+        DockPanel.SetDock(stopButton, Dock.Right);
+        header.Children.Add(stopButton);
+        header.MouseLeftButtonDown += (_, _) => DragMove();
+
+        Button consentButton = PanelButton("Copy consent note", () => { });
+        consentButton.Click += (_, _) => { if (actions.CopyText(ConsentNoteFor(CloudServiceName, ReadsNames))) SetStatus("Consent note copied: paste it in the meeting chat."); };
+        answerButton = PanelButton("Answer now (Ctrl+Shift+Space)", actions.AnswerNow);
+        searchButton = PanelButton("Search web", actions.SearchWeb);
+        ToggleButton autoToggle = new()
+        {
+            Content = "Auto answers: on", IsChecked = true, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(10, 4, 10, 4),
+            Foreground = Brushes.White, Background = Ink, BorderThickness = new Thickness(0), Cursor = Cursors.Hand
+        };
+        autoToggle.Checked += (_, _) => { autoToggle.Content = "Auto answers: on"; actions.SetAutoAnswer(true); };
+        autoToggle.Unchecked += (_, _) => { autoToggle.Content = "Auto answers: off"; actions.SetAutoAnswer(false); };
+        micToggle = new ToggleButton
+        {
+            IsChecked = true, Padding = new Thickness(10, 4, 10, 4), Foreground = Brushes.White, Background = Ink, BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand, ToolTip = "Off: nothing your microphone hears is transcribed. Clicky also leaves it out while you're muted in the call."
+        };
+        micToggle.Checked += (_, _) => { actions.SetMicTranscribed?.Invoke(true); ShowMicState(); };
+        micToggle.Unchecked += (_, _) => { actions.SetMicTranscribed?.Invoke(false); ShowMicState(); };
+        ShowMicState();
+        Button fewerPeople = PanelButton("−", () => ChangePeopleCount(peopleCount <= 2 ? 0 : peopleCount - 1));
+        Button morePeople = PanelButton("+", () => ChangePeopleCount(peopleCount == 0 ? 2 : Math.Min(peopleCount + 1, MaximumPeopleCount)));
+        AutomationProperties.SetName(fewerPeople, "Fewer people on the call");
+        AutomationProperties.SetName(morePeople, "More people on the call");
+        fewerPeople.Margin = morePeople.Margin = new Thickness(0, 0, 4, 0);
+        StackPanel people = new() { Orientation = Orientation.Horizontal, ToolTip = "People on the call, you included. Auto works it out; press + when someone joins." };
+        people.Children.Add(peopleText);
+        people.Children.Add(fewerPeople);
+        people.Children.Add(morePeople);
+        SetPeopleCount(0);
+        devicesButton = PanelButton("Devices", OpenDeviceMenu);
+        devicesButton.ToolTip = "The microphone and the output the meeting is heard from.";
+        AutomationProperties.SetName(devicesButton, "Choose the meeting's microphone and output");
+        StackPanel devices = new() { Orientation = Orientation.Horizontal };
+        devices.Children.Add(devicesButton);
+        devices.Children.Add(heardOnText);
+        WrapPanel controls = new() { Margin = new Thickness(0, 10, 0, 0) };
+        foreach (UIElement control in new UIElement[] { answerButton, searchButton, autoToggle, micToggle, consentButton, people, devices })
+        {
+            if (control is FrameworkElement element) element.Margin = new Thickness(0, 0, 8, 6);
+            controls.Children.Add(control);
+        }
+
+        StackPanel content = new();
+        content.Children.Add(header);
+        content.Children.Add(controls);
+        content.Children.Add(suggestionList);
+        content.Children.Add(new TextBlock { Text = "Transcript", Foreground = QuietText, FontSize = 11, Margin = new Thickness(0, 10, 0, 2) });
+        content.Children.Add(transcriptList);
+        content.Children.Add(liveText);
+        content.Children.Add(statusText);
+        SetStatus("Starting… Paste the consent note in the meeting chat.");
+
+        Content = new Border
+        {
+            Margin = new Thickness(16), // Room for the shadow.
+            Background = new SolidColorBrush(Color.FromArgb(0xF5, 0x17, 0x19, 0x18)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, ScreenDrawingLayer.InkColor.R, ScreenDrawingLayer.InkColor.G, ScreenDrawingLayer.InkColor.B)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(16, 12, 16, 12),
+            Child = content,
+            Effect = new DropShadowEffect { Color = Colors.Black, Opacity = 0.4, BlurRadius = 24, ShadowDepth = 6, Direction = 270 }
+        };
+        Loaded += (_, _) =>
+        {
+            Rect workArea = SystemParameters.WorkArea;
+            Left = workArea.Right - ActualWidth - 8;
+            Top = workArea.Top + 8;
+        };
+    }
+
+    private static Button PanelButton(string text, Action onClick)
+    {
+        Button button = new()
+        {
+            Content = text,
+            Padding = new Thickness(10, 4, 10, 4),
+            Foreground = Brushes.White,
+            Background = Ink,
+            BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand
+        };
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    internal IReadOnlyList<MeetingSuggestion> ShownSuggestions => suggestions;
+    internal IReadOnlyList<MeetingLine> ShownLines => lines;
+    internal string Status => statusText.Text;
+    internal bool IsHotkeyRegistered => isHotkeyRegistered;
+
+    public void SetStatus(string status) => statusText.Text = status;
+
+    /// <summary>The meeting app says the user is muted (or not): the switch shows that their mic is left out meanwhile.</summary>
+    public void SetMicMutedInCall(bool muted)
+    {
+        micMutedInCall = muted;
+        ShowMicState();
+    }
+
+    private void ShowMicState() =>
+        micToggle.Content = micToggle.IsChecked != true ? "My mic: off" : micMutedInCall ? "My mic: muted in the call" : "My mic: on";
+
+    /// <summary>People on the call, you included; 0 (or 1) shows "Auto". Set when Clicky works the number out itself.</summary>
+    public void SetPeopleCount(int count)
+    {
+        peopleCount = count < 2 ? 0 : Math.Min(count, MaximumPeopleCount);
+        peopleText.Text = peopleCount == 0 ? "People: Auto" : $"People: {peopleCount}";
+    }
+
+    internal int PeopleCount => peopleCount;
+
+    private void ChangePeopleCount(int count)
+    {
+        SetPeopleCount(count);
+        actions.SetPeopleCount?.Invoke(peopleCount);
+    }
+
+    /// <summary>
+    /// The Devices menu, listed fresh on each click (devices come and go): each channel's devices under a heading, the chosen
+    /// ones checked.
+    /// </summary>
+    private void OpenDeviceMenu()
+    {
+        ContextMenu menu = new() { PlacementTarget = devicesButton, Placement = PlacementMode.Bottom };
+        MeetingChannel? shownChannel = null;
+        foreach (MeetingDeviceOption option in actions.ListDevices?.Invoke() ?? [])
+        {
+            if (option.Channel != shownChannel)
+            {
+                if (shownChannel is not null) menu.Items.Add(new Separator());
+                menu.Items.Add(new MenuItem { Header = option.Channel == MeetingChannel.Me ? "Microphone" : "Call plays on", IsEnabled = false });
+                shownChannel = option.Channel;
+            }
+            // Doubled: a single underscore in a device's name would be taken as an access key.
+            MenuItem item = new() { Header = option.Label.Replace("_", "__"), IsChecked = option.IsChosen };
+            item.Click += (_, _) => actions.ChooseDevice?.Invoke(option);
+            menu.Items.Add(item);
+        }
+        devicesButton.ContextMenu = menu;
+        menu.IsOpen = true;
+    }
+
+    internal ContextMenu? DeviceMenu => devicesButton.ContextMenu;
+
+    /// <summary>Where the call is heard, beside the Devices button; the tooltip names the device and why headphones help.</summary>
+    public void SetCallHeardOn(MeetingCallHeardOn heardOn)
+    {
+        heardOnText.Text = HeardOnLabel(heardOn);
+        heardOnText.ToolTip = heardOn.DeviceName is null ? null : $"The call plays on \"{heardOn.DeviceName}\"." + (heardOn.Kind == MeetingOutputKind.Headphones ? ""
+            : " Your microphone may hear it there: Clicky takes the call's sound out of your microphone, but headphones keep your lines cleanest.");
+    }
+
+    internal string HeardOnText => heardOnText.Text;
+
+    internal static string HeardOnLabel(MeetingCallHeardOn heardOn) => heardOn switch
+    {
+        { DeviceName: null } => "",
+        { Kind: MeetingOutputKind.Headphones } => "Headphones",
+        { Kind: MeetingOutputKind.Speakers } => "Speakers: echo canceller on",
+        _ => "Headphones or speakers? Echo canceller on"
+    };
+
+    /// <summary>What is hearing the meeting right now, e.g. "Live: Deepgram" or "Local (Deepgram offline)".</summary>
+    public void SetSource(string source) => sourceText.Text = source;
+
+    /// <summary>The source line, as a button that lists what else can hear the meeting. Plain text: no button chrome in the header.</summary>
+    private Button SourceButton()
+    {
+        StackPanel content = new() { Orientation = Orientation.Horizontal };
+        content.Children.Add(sourceText);
+        content.Children.Add(new TextBlock { Text = " ▾", Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        Button button = new()
+        {
+            Content = content, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, ToolTip = "What hears the meeting: click to switch",
+            Template = new ControlTemplate(typeof(Button)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) }
+        };
+        AutomationProperties.SetName(button, "Switch what hears the meeting");
+        button.Click += (_, _) => ShowTranscriberMenu(button);
+        return button;
+    }
+
+    /// <summary>The list under the source line; a context menu opens without activating the panel.</summary>
+    internal ContextMenu? TranscriberMenu { get; private set; }
+
+    private void ShowTranscriberMenu(Button sourceButton)
+    {
+        if (actions.TranscriberChoices is not { } choices) return;
+        TranscriberMenu = new ContextMenu { PlacementTarget = sourceButton, Placement = PlacementMode.Bottom };
+        foreach (MeetingTranscriberChoice choice in choices())
+        {
+            MenuItem item = new() { Header = choice.Label, IsChecked = choice.IsCurrent };
+            AutomationProperties.SetName(item, choice.Label);
+            item.Click += (_, _) => actions.ChooseTranscriber?.Invoke(choice);
+            TranscriberMenu.Items.Add(item);
+        }
+        TranscriberMenu.IsOpen = true;
+    }
+
+    public void SetElapsed(TimeSpan elapsed) => elapsedText.Text = elapsed.ToString(elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss");
+
+    /// <summary>
+    /// The words being said right now, in grey under the transcript, as the service hears them; null or empty hides it. Never
+    /// saved: the finished line replaces it.
+    /// </summary>
+    public void SetLiveText(string? text)
+    {
+        liveText.Text = string.IsNullOrWhiteSpace(text) ? "" : text + " …";
+        liveText.Visibility = liveText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal string LiveText => liveText.Text;
+
+    public void AddLine(MeetingLine line)
+    {
+        SetLiveText(null); // The finished words take the place of the ones in progress.
+        lines.Add(line);
+        if (lines.Count > ShownLineCount) lines.RemoveAt(0);
+        RenderLines();
+    }
+
+    /// <summary>Lines whose speaker the user corrected: the shown ones take their new label in place.</summary>
+    public void UpdateLines(IReadOnlyList<MeetingLine> changed)
+    {
+        for (int index = 0; index < lines.Count; index++)
+            if (changed.FirstOrDefault(line => line.Id == lines[index].Id) is { } update) lines[index] = update;
+        RenderLines();
+    }
+
+    private void RenderLines()
+    {
+        transcriptList.Children.Clear();
+        foreach (MeetingLine shown in lines)
+        {
+            TextBlock text = new() { FontSize = 12, Foreground = QuietText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 1) };
+            text.Inlines.Add(SpeakerLabel(shown, text));
+            text.Inlines.Add(new System.Windows.Documents.Run(shown.Text));
+            transcriptList.Children.Add(text);
+        }
+    }
+
+    /// <summary>"Me" as it is; another speaker's label is a link to the corrections, when the controller offers them.</summary>
+    private System.Windows.Documents.Inline SpeakerLabel(MeetingLine line, FrameworkElement owner)
+    {
+        System.Windows.Documents.Run label = new(line.Speaker + ": ") { Foreground = line.Speaker == "Me" ? Ink : TextBrush, FontWeight = FontWeights.SemiBold };
+        if (line.Speaker == "Me" || actions.CorrectSpeakers is not { } corrections) return label;
+        System.Windows.Documents.Hyperlink link = new(label)
+        {
+            Foreground = TextBrush, TextDecorations = null, Cursor = Cursors.Hand, ToolTip = "Wrong speaker? Click to correct it."
+        };
+        AutomationProperties.SetName(link, $"Correct the speaker {line.Speaker}");
+        link.Click += (_, _) =>
+        {
+            SpeakerMenu = SpeakerCorrectionMenu(line, corrections);
+            SpeakerMenu.PlacementTarget = owner;
+            SpeakerMenu.IsOpen = true;
+        };
+        return link;
+    }
+
+    /// <summary>The menu the last click on a speaker label opened.</summary>
+    internal ContextMenu? SpeakerMenu { get; private set; }
+
+    /// <summary>"Same person as…" with the other speakers heard so far, and "Someone else". The choices are read when it opens.</summary>
+    private static ContextMenu SpeakerCorrectionMenu(MeetingLine line, MeetingSpeakerCorrections corrections)
+    {
+        MenuItem samePerson = new() { Header = "Same person as…" };
+        AutomationProperties.SetName(samePerson, "Same person as");
+        foreach ((int speaker, string label) in corrections.OtherSpeakers(line.Id))
+        {
+            MenuItem choice = new() { Header = label };
+            AutomationProperties.SetName(choice, $"Same person as {label}");
+            choice.Click += (_, _) => corrections.SameSpeakerAs(line.Id, speaker);
+            samePerson.Items.Add(choice);
+        }
+        samePerson.IsEnabled = samePerson.Items.Count > 0;
+        MenuItem someoneElse = new() { Header = "Someone else" };
+        AutomationProperties.SetName(someoneElse, "Someone else");
+        someoneElse.Click += (_, _) => corrections.SomeoneElse(line.Id);
+        return new ContextMenu { Items = { samePerson, someoneElse } };
+    }
+
+    /// <summary>A new or changed suggestion. A passed one (nothing worth answering) is taken away; the newest shows first.</summary>
+    public void ShowSuggestion(MeetingSuggestion suggestion)
+    {
+        suggestions.Remove(suggestion);
+        if (suggestion.State != MeetingSuggestionState.Passed) suggestions.Insert(0, suggestion);
+        if (suggestions.Count > ShownSuggestionCount) suggestions.RemoveRange(ShownSuggestionCount, suggestions.Count - ShownSuggestionCount);
+        RenderSuggestions();
+    }
+
+    private void RenderSuggestions()
+    {
+        suggestionList.Children.Clear();
+        foreach (MeetingSuggestion shown in suggestions) suggestionList.Children.Add(SuggestionCard(shown));
+    }
+
+    private UIElement SuggestionCard(MeetingSuggestion suggestion)
+    {
+        string label = suggestion.Kind switch
+        {
+            MeetingSuggestionKind.Web => "Web answer",
+            MeetingSuggestionKind.Asked => "Answer",
+            _ => "Suggested answer"
+        };
+        StackPanel card = new();
+        card.Children.Add(new TextBlock
+        {
+            Text = $"{label} · {suggestion.Question.Speaker}: {Shorten(suggestion.Question.Text, 90)}",
+            Foreground = QuietText, FontSize = 11, TextWrapping = TextWrapping.Wrap
+        });
+        string body = suggestion.State == MeetingSuggestionState.Thinking ? "Thinking…" : suggestion.Text;
+        card.Children.Add(new TextBlock { Text = body, Foreground = TextBrush, FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) });
+        DockPanel buttons = new() { LastChildFill = false };
+        Button dismiss = PanelButton("Dismiss", () => { suggestions.Remove(suggestion); RenderSuggestions(); });
+        Button copy = PanelButton("Copy", () => actions.CopyText(suggestion.Text));
+        copy.Margin = dismiss.Margin = new Thickness(0, 0, 8, 0);
+        buttons.Children.Add(copy);
+        buttons.Children.Add(dismiss);
+        card.Children.Add(buttons);
+        return new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0x33, ScreenDrawingLayer.InkColor.R, ScreenDrawingLayer.InkColor.G, ScreenDrawingLayer.InkColor.B)),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 8, 0, 0),
+            Child = card
+        };
+    }
+
+    internal static string Shorten(string text, int maxLength) => text.Length <= maxLength ? text : text[..(maxLength - 1)].TrimEnd() + "…";
+
+    private string? savedNotesPath;
+
+    /// <summary>Stops the meeting; once its notes are saved the same button opens them and closes the panel.</summary>
+    private void StopOrOpenNotes()
+    {
+        if (savedNotesPath is { } notesFilePath)
+        {
+            actions.OpenFile(notesFilePath);
+            Close();
+            return;
+        }
+        stopButton.IsEnabled = answerButton.IsEnabled = searchButton.IsEnabled = false;
+        SetStatus("Saving the transcript and writing the notes…");
+        actions.Stop();
+    }
+
+    /// <summary>The meeting has ended and its notes are saved: the panel offers them.</summary>
+    public void ShowSaved(string notesFilePath)
+    {
+        savedNotesPath = notesFilePath;
+        SetStatus($"Notes saved: {notesFilePath}");
+        stopButton.Content = "Open notes";
+        stopButton.IsEnabled = true;
+    }
+
+    /// <summary>Saving failed (a full disk, a locked folder): Stop can be tried again, and saves the same notes.</summary>
+    public void ShowSaveFailed(string message)
+    {
+        SetStatus($"Couldn't save the notes: {message.TrimEnd('.')}. Press Stop & save to try again.");
+        stopButton.IsEnabled = true;
+    }
+
+    protected override void OnSourceInitialized(EventArgs eventArgs)
+    {
+        base.OnSourceInitialized(eventArgs);
+        handle = new WindowInteropHelper(this).Handle;
+        SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+        SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE); // Best effort: older Windows simply shows it in captures.
+        HwndSource.FromHwnd(handle).AddHook(OnWindowMessage); // A shown WPF window always has its source.
+        isHotkeyRegistered = registerHotkey(handle);
+        if (!isHotkeyRegistered) SetStatus("Ctrl+Shift+Space is taken by another app: use the Answer now button.");
+    }
+
+    protected override void OnClosed(EventArgs eventArgs)
+    {
+        if (isHotkeyRegistered) unregisterHotkey(handle);
+        isHotkeyRegistered = false;
+        base.OnClosed(eventArgs);
+    }
+
+    internal IntPtr OnWindowMessage(IntPtr windowHandle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message != WmHotkey || wParam.ToInt32() != HotkeyId) return IntPtr.Zero;
+        handled = true;
+        actions.AnswerNow();
+        return IntPtr.Zero;
+    }
+
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Claims ctrl+shift+space for the whole desktop; tests pass a fake.")]
+    private static bool RegisterAnswerHotkey(IntPtr windowHandle) => RegisterHotKey(windowHandle, HotkeyId, ModControl | ModShift | ModNoRepeat, VirtualKeySpace);
+
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Releases the real hotkey; tests pass a fake.")]
+    private static void UnregisterAnswerHotkey(IntPtr windowHandle) => UnregisterHotKey(windowHandle, HotkeyId);
+
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+
+    [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowLong(IntPtr windowHandle, int index);
+    [DllImport("user32.dll", SetLastError = true)] private static extern int SetWindowLong(IntPtr windowHandle, int index, int newLong);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowDisplayAffinity(IntPtr windowHandle, uint affinity);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr windowHandle, int id, uint modifiers, uint virtualKey);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr windowHandle, int id);
+}

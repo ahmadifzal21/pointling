@@ -89,6 +89,14 @@ public partial class App : Application
         parts.DisplayMonitorCatalog = displayMonitorCatalog;
         parts.CompanionPanelWindow = companionPanelWindow;
         companionPanelWindow.QuitRequested += Shutdown;
+        // The key tester is set where the meeting services are built; while it is null, Settings and the key dialog hide Test.
+        // "Test key" in Settings and the key dialog: one cheap authenticated read against the service the key is for.
+        Settings.ApiKeyTester? apiKeyTester = [ExcludeFromCodeCoverage] async (slot, plainKey, configuration, cancellationToken) =>
+        {
+            (bool works, string message) = await ApiKeyCheck.CheckAsync(slot.SettingName, plainKey, configuration, cancellationToken);
+            return new Settings.ApiKeyCheckResult(works, message);
+        };
+        companionPanelWindow.SettingsRequested += [ExcludeFromCodeCoverage] () => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester);
         CursorOverlayManager cursorOverlayManager = new(displayMonitorCatalog,
             clickyConfigurationStore.CurrentConfiguration.IsClickyCursorAlwaysVisible);
         parts.CursorOverlayManager = cursorOverlayManager;
@@ -204,10 +212,18 @@ public partial class App : Application
         clickyConfigurationStore.ConfigurationChanged += parts.ApplyDictationSettings;
 
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
+        Action<string?> openSettings = [ExcludeFromCodeCoverage] (pageName) => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester, pageName);
+        Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,
+            openSettings);
+        parts.MeetingController = meetingController;
         trayContextMenu = new TrayContextMenu(clickyConfigurationStore, askAboutScreenRequested: typedScreenQuestionRunner.Run,
             testPointingRequested: pointingTestTour.Run, speakTestLineRequested: parts.SpeakTestLine,
             saveDebugScreenshotsRequested: parts.SaveDebugScreenshots, quitRequested: Shutdown,
-            showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory);
+            showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory,
+            meetingRequested: meetingController.Toggle,
+            settingsRequested: openSettings,
+            meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester));
+        meetingController.RunningChanged += trayContextMenu.SetMeetingRunning;
         trayIconManager = new TrayIconManager(trayContextMenu.ContextMenuStrip);
         trayIconManager.TrayIconLeftClicked += companionPanelWindow.TogglePanel;
         Console.WriteLine($"tray ready +{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:F0} ms from process start");
@@ -283,6 +299,7 @@ internal sealed class ClickyAppParts
     public HighlightGesture? HighlightGesture { get; set; }
     public Clicky.Windows.Agents.AgentJobManager? AgentJobManager { get; set; }
     public ConversationLog? ConversationLog { get; set; }
+    public Meeting.MeetingController? MeetingController { get; set; }
     public HistoryPeekWindow? HistoryPeekWindow { get; set; }
 
     internal bool IsHandsFreeCapTimerRunning => handsFreeCapTimer.IsEnabled;
@@ -568,6 +585,8 @@ internal sealed class ClickyAppParts
     /// <summary>Clicky is quitting: stop the hooks, child processes and models, and close the windows.</summary>
     public void Shutdown()
     {
+        // First, while the config and Claude are still there: a running meeting's transcript (and notes, if quick) is saved.
+        MeetingController?.StopForExit();
         if (ClickyConfigurationStore is not null)
         {
             ClickyConfigurationStore.ConfigurationChanged -= ApplyShowClickySetting;

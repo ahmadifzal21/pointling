@@ -101,7 +101,7 @@ public partial class CompanionPanelWindow : Window
     {
         Style segmentButtonStyle = (Style)FindResource("DS.SegmentButton");
 
-        foreach (BackendRoutingPickerRow pickerRow in BackendRoutingPickerRows.All)
+        foreach (BackendRoutingPickerRow pickerRow in BackendRoutingPickerRows.All.Where(pickerRow => pickerRow.ShownInPanel))
         {
             System.Windows.Controls.Grid pickerRowGrid = new() { Margin = new Thickness(0, 0, 0, 6) };
             pickerRowGrid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(64) });
@@ -175,6 +175,15 @@ public partial class CompanionPanelWindow : Window
     {
         HidePanel();
         BackendRoutingPickerRows.OpenConfigurationFileInEditor(clickyConfigurationStore.ConfigurationFilePath);
+    }
+
+    /// <summary>Raised by the Settings button; the app opens the Settings window (a normal window, so text can be typed).</summary>
+    public event Action? SettingsRequested;
+
+    private void HandleSettingsButtonClick(object sender, RoutedEventArgs routedEventArgs)
+    {
+        HidePanel();
+        SettingsRequested?.Invoke();
     }
 
     /// <summary>Raised by "Stop running jobs".</summary>

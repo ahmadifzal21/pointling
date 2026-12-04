@@ -376,6 +376,21 @@ public sealed class TrayCompanionPanelWindowCoverageTests
     });
 
     [Fact]
+    public void SettingsButton_HidesThePanel_AndAsksForTheSettingsWindow() => RunWithPanel(rig =>
+    {
+        rig.Panel.TogglePanel(new System.Drawing.Point(100, 100));
+        ClickButton(PanelButton(rig.Panel, "Settings")); // Nobody listening yet: nothing happens but the hide.
+        Assert.False(rig.Panel.IsVisible);
+        int settingsRequestCount = 0;
+        rig.Panel.SettingsRequested += () => settingsRequestCount++;
+
+        ClickButton(PanelButton(rig.Panel, "Settings"));
+
+        Assert.Equal(1, settingsRequestCount);
+        Assert.DoesNotContain(rig.Panel.BackendPickersSection.Children.OfType<Grid>(), row => row.Children.OfType<TextBlock>().First().Text == "Meetings"); // Tray only.
+    });
+
+    [Fact]
     public void OpenMemoryFile_CreatesItOnce_ThenOpensIt() => RunWithPanel(rig =>
     {
         string memoryFilePath = Path.Combine(rig.ConfigurationFolder, "memory.md");
@@ -654,7 +669,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
     /// per process, so it lives on its own background thread, with every brush frozen and style sealed for use from the
     /// tests' threads.
     /// </summary>
-    private static class DesignSystemApplication
+    internal static class DesignSystemApplication
     {
         private static readonly Lazy<Exception?> StartFailure = new(StartApplicationThread);
 

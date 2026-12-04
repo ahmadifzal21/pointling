@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Windows.Graphics.Capture;
 using Windows.Security.Authorization.AppCapabilityAccess;
@@ -38,12 +39,25 @@ internal sealed class WindowsGraphicsMonitorCapture : IDisposable
     /// Captures the monitor's current contents without the mouse pointer, and without the yellow capture border where
     /// Windows allows it (Windows 11 / Server 2022+; Windows 10 always draws it).
     /// </summary>
-    public async Task<SoftwareBitmap> CaptureMonitorAsync(IntPtr monitorHandle, CancellationToken cancellationToken)
+    public Task<SoftwareBitmap> CaptureMonitorAsync(IntPtr monitorHandle, CancellationToken cancellationToken) =>
+        CaptureItemAsync(CreateCaptureItem((IGraphicsCaptureItemInterop captureItemInterop, ref Guid interfaceId) =>
+            captureItemInterop.CreateForMonitor(monitorHandle, ref interfaceId)), cancellationToken);
+
+    /// <summary>
+    /// One frame of a single top-level window (the meeting app's), even when other windows cover it. A minimized window
+    /// sends no frames (this then times out), so callers check IsIconic first.
+    /// </summary>
+    [ExcludeFromCodeCoverage(Justification = "Captures a real top-level window; the monitor path through the same CaptureItemAsync is tested for real.")]
+    public Task<SoftwareBitmap> CaptureWindowAsync(IntPtr windowHandle, CancellationToken cancellationToken) =>
+        CaptureItemAsync(CreateCaptureItem([ExcludeFromCodeCoverage(Justification = "Part of CaptureWindowAsync.")]
+            (IGraphicsCaptureItemInterop captureItemInterop, ref Guid interfaceId) =>
+            captureItemInterop.CreateForWindow(windowHandle, ref interfaceId)), cancellationToken);
+
+    private async Task<SoftwareBitmap> CaptureItemAsync(GraphicsCaptureItem captureItem, CancellationToken cancellationToken)
     {
-        GraphicsCaptureItem monitorCaptureItem = CreateCaptureItemForMonitor(monitorHandle);
         using Direct3D11CaptureFramePool framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
-            direct3DDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, numberOfBuffers: 1, monitorCaptureItem.Size);
-        using GraphicsCaptureSession captureSession = framePool.CreateCaptureSession(monitorCaptureItem);
+            direct3DDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, numberOfBuffers: 1, captureItem.Size);
+        using GraphicsCaptureSession captureSession = framePool.CreateCaptureSession(captureItem);
         captureSession.IsCursorCaptureEnabled = false;
         // If access was denied, Windows ignores this and keeps the border; it never fails the capture.
         if (await BorderlessAccess.Value) captureSession.IsBorderRequired = false;
@@ -85,13 +99,16 @@ internal sealed class WindowsGraphicsMonitorCapture : IDisposable
         }
     }
 
-    private static GraphicsCaptureItem CreateCaptureItemForMonitor(IntPtr monitorHandle)
+    /// <summary>CreateForMonitor or CreateForWindow on the interop interface.</summary>
+    private delegate IntPtr CaptureItemPointerFactory(IGraphicsCaptureItemInterop captureItemInterop, ref Guid interfaceId);
+
+    private static GraphicsCaptureItem CreateCaptureItem(CaptureItemPointerFactory createCaptureItemPointer)
     {
         IObjectReference activationFactory = ActivationFactory.Get("Windows.Graphics.Capture.GraphicsCaptureItem");
         IGraphicsCaptureItemInterop captureItemInterop =
             (IGraphicsCaptureItemInterop)Marshal.GetObjectForIUnknown(activationFactory.ThisPtr);
         Guid graphicsCaptureItemInterfaceId = GraphicsCaptureItemInterfaceId;
-        IntPtr captureItemPointer = captureItemInterop.CreateForMonitor(monitorHandle, ref graphicsCaptureItemInterfaceId);
+        IntPtr captureItemPointer = createCaptureItemPointer(captureItemInterop, ref graphicsCaptureItemInterfaceId);
         try
         {
             return GraphicsCaptureItem.FromAbi(captureItemPointer);
