@@ -108,6 +108,22 @@ public sealed class AppShellConfigurationCoverageTests : IDisposable
         Assert.False(WindowsStartupRegistration.IsEnabled(userKey, executablePath));
     }
 
+    [Fact]
+    public void Uninstall_RemovesTheRunValueOnlyWhenItStartsThisCopy()
+    {
+        const string installedPath = @"C:\Users\someone\AppData\Local\ClickyApp\current\Clicky.exe";
+        const string otherCopyPath = @"D:\Projects\clicky\windows\publish\abc1234\Clicky.exe";
+        using RegistryKey userKey = PrivateRegistryHive.Load(Path.Combine(temporaryFolderPath, "uninstall.hive"));
+
+        WindowsStartupRegistration.SetEnabled(userKey, isEnabled: true, otherCopyPath);
+        WindowsStartupRegistration.RemoveForUninstall(userKey, installedPath);
+        Assert.True(WindowsStartupRegistration.IsEnabled(userKey, otherCopyPath)); // Another copy's: kept.
+
+        WindowsStartupRegistration.SetEnabled(userKey, isEnabled: true, installedPath);
+        WindowsStartupRegistration.RemoveForUninstall(userKey, installedPath);
+        Assert.False(WindowsStartupRegistration.IsEnabled(userKey, installedPath));
+    }
+
     /// <summary>A registry hive in a file that only this process sees (RegLoadAppKey), so tests never touch HKCU.</summary>
     private static class PrivateRegistryHive
     {

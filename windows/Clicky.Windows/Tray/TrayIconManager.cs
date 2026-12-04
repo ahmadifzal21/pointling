@@ -24,14 +24,15 @@ internal sealed class TrayIconManager : IDisposable
     /// </summary>
     public event Action<System.Drawing.Point>? TrayIconLeftClicked;
 
-    public TrayIconManager(System.Windows.Forms.ContextMenuStrip trayContextMenu)
+    /// <param name="toolTipText">"Clicky", or "Clicky 1.2.3" for an installed copy (Updates/ClickyUpdater.DescribeTrayToolTip).</param>
+    public TrayIconManager(System.Windows.Forms.ContextMenuStrip trayContextMenu, string toolTipText = "Clicky")
     {
         (clickyTrayIcon, clickyTrayIconHandle) = CreateClickyTrayIcon(System.Windows.Forms.SystemInformation.SmallIconSize.Width);
 
         notifyIcon = new System.Windows.Forms.NotifyIcon
         {
             Icon = clickyTrayIcon,
-            Text = "Clicky",
+            Text = toolTipText,
             // NotifyIcon shows this on right-click by itself; left-click is ours.
             ContextMenuStrip = trayContextMenu,
             Visible = IsShownInTray
@@ -50,6 +51,10 @@ internal sealed class TrayIconManager : IDisposable
         // click point (physical pixels, because the process is PerMonitorV2 DPI aware).
         TrayIconLeftClicked?.Invoke(System.Windows.Forms.Cursor.Position);
     }
+
+    /// <summary>One Windows notification from the tray icon (Windows closes it on its own); used once per downloaded update.</summary>
+    public void ShowNotification(string title, string text) =>
+        notifyIcon.ShowBalloonTip(10_000, title, text, System.Windows.Forms.ToolTipIcon.None);
 
     public void Dispose()
     {

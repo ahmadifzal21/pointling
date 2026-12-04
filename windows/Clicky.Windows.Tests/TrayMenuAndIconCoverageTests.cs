@@ -107,6 +107,11 @@ public sealed class TrayMenuAndIconCoverageTests
 
             trayIconManager.Dispose();
             Assert.False(trayIconManager.notifyIcon.Visible);
+
+            // An installed copy names its version; the update notification needs no visible icon to be asked for.
+            using TrayIconManager installedTrayIcon = new(contextMenu, "Clicky 1.2.3");
+            Assert.Equal("Clicky 1.2.3", installedTrayIcon.notifyIcon.Text);
+            installedTrayIcon.ShowNotification("Clicky 1.2.3 is ready", "It installs the next time Clicky starts.");
         }
         finally
         {
@@ -175,6 +180,24 @@ public sealed class TrayMenuAndIconCoverageTests
 
         Assert.Equal("Start meeting notes", menu.MeetingMenuText);
         Assert.Equal(2, toggles);
+    }
+
+    [Fact]
+    public void RestartToUpdate_IsFirst_HiddenUntilAnUpdateIsReady_AndOnlyThereWhenWired()
+    {
+        using MenuRig rig = new(null);
+        Assert.DoesNotContain(rig.Menu.RestartToUpdateMenuItem, rig.Menu.ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripItem>());
+        int restarts = 0;
+        using TrayContextMenu menu = new(rig.Store, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { },
+            restartToUpdateRequested: () => restarts++);
+
+        Assert.Same(menu.RestartToUpdateMenuItem, menu.ContextMenuStrip.Items[0]);
+        Assert.False(menu.RestartToUpdateMenuItem.Available);
+        menu.ShowUpdateReady("1.2.3");
+        Assert.Equal(("Restart to update to 1.2.3", true), (menu.RestartToUpdateMenuItem.Text, menu.RestartToUpdateMenuItem.Available));
+        menu.RestartToUpdateMenuItem.PerformClick();
+
+        Assert.Equal(1, restarts);
     }
 
     [Fact]

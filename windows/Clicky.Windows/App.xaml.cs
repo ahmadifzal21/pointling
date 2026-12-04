@@ -32,6 +32,22 @@ public partial class App : Application
     private ClickyAppParts? clickyAppParts;
     private bool isExiting; // Set when OnExit starts; the dispatcher's HasShutdownStarted only turns true after OnExit.
 
+    /// <summary>
+    /// Our own Main (Velopack's WPF sample; the csproj makes App.xaml a Page so WPF doesn't generate one): Velopack's start-up
+    /// comes first, before WPF, because Setup, updates and uninstall run Clicky.exe with hook arguments and expect it to exit.
+    /// </summary>
+    [STAThread]
+    [ExcludeFromCodeCoverage(Justification = "The process entry point: runs Velopack's real start-up and the real WPF Application.")]
+    public static void Main()
+    {
+        bool isAnotherClickyRunning = Mutex.TryOpenExisting(SingleInstanceMutexName, out Mutex? runningClickyMutex);
+        runningClickyMutex?.Dispose();
+        Updates.VelopackUpdateChannel.RunAtStartup(isAnotherClickyRunning);
+        App app = new();
+        app.InitializeComponent();
+        app.Run();
+    }
+
     [ExcludeFromCodeCoverage(Justification = "Composition root: needs the real WPF Application, its resources, the tray icon, " +
         "global keyboard and mouse hooks, the microphone and the voice models. The logic it wires up lives in ClickyAppParts.")]
     protected override void OnStartup(StartupEventArgs startupEventArgs)
@@ -242,6 +258,15 @@ public partial class App : Application
         Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,
             openSettings);
         parts.MeetingController = meetingController;
+        // Automatic updates (Velopack): checked quietly, installed at the next start, or now by Restart once Clicky is free.
+        Updates.IUpdateChannel updateChannel = Updates.VelopackUpdateChannel.Create();
+        Updates.ClickyUpdater updater = new(updateChannel, [ExcludeFromCodeCoverage] () => Updates.ClickyUpdater.DescribeBusy(
+            companionInteractionStateMachine.CurrentState, textToSpeechSpeaker.IsSpeaking, parts.DictationNotepadSession!.IsListening,
+            meetingController.IsRunning, agentJobManager.Jobs.Any([ExcludeFromCodeCoverage] (job) => job.Status == Clicky.Windows.Agents.AgentJobStatus.Working)),
+            Shutdown);
+        Action restartToUpdate = [ExcludeFromCodeCoverage] () => _ = updater.RestartWhenIdleAsync(parts.AppExitCancellation.Token);
+        companionPanelWindow.RestartToUpdateRequested += restartToUpdate;
+        updater.RestartWaiting += companionPanelWindow.ShowUpdateWaiting;
         trayContextMenu = new TrayContextMenu(clickyConfigurationStore, askAboutScreenRequested: typedScreenQuestionRunner.Run,
             testPointingRequested: pointingTestTour.Run, speakTestLineRequested: parts.SpeakTestLine,
             saveDebugScreenshotsRequested: parts.SaveDebugScreenshots, quitRequested: Shutdown,
@@ -249,10 +274,19 @@ public partial class App : Application
             meetingRequested: meetingController.Toggle,
             settingsRequested: openSettings,
             meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester),
-            guideRequested: guide.ShowMeAround);
+            guideRequested: guide.ShowMeAround, restartToUpdateRequested: restartToUpdate);
         meetingController.RunningChanged += trayContextMenu.SetMeetingRunning;
         meetingController.RunningChanged += Guide.GuideMeetingPanel.Follow([ExcludeFromCodeCoverage] () => meetingController.Panel, guide.Signals.Publish, Dispatcher);
-        trayIconManager = new TrayIconManager(trayContextMenu.ContextMenuStrip);
+        trayIconManager = new TrayIconManager(trayContextMenu.ContextMenuStrip, Updates.ClickyUpdater.DescribeTrayToolTip(updateChannel.CurrentVersion));
+        TrayContextMenu readyMenu = trayContextMenu;
+        TrayIconManager readyTrayIcon = trayIconManager;
+        updater.UpdateReady += [ExcludeFromCodeCoverage] (version) =>
+        {
+            companionPanelWindow.ShowUpdateReady(version);
+            readyMenu.ShowUpdateReady(version);
+            (string title, string text) = Updates.ClickyUpdater.DescribeNotification(version);
+            readyTrayIcon.ShowNotification(title, text);
+        };
         trayIconManager.TrayIconLeftClicked += companionPanelWindow.TogglePanel;
         trayIconManager.TrayIconLeftClicked += guide.PublishTrayClick;
         Console.WriteLine($"tray ready +{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:F0} ms from process start");
@@ -261,6 +295,8 @@ public partial class App : Application
         Dispatcher.BeginInvoke(async () => await StartupWarmUp.RunAsync(cursorOverlayManager, displayMonitorCatalog, microphoneRecorder),
             DispatcherPriority.ApplicationIdle);
         Dispatcher.BeginInvoke([ExcludeFromCodeCoverage] () => guide.OfferFirstRun(history), DispatcherPriority.ApplicationIdle); // First launch only.
+        // After the warm-up, at idle; runs on this dispatcher, so UpdateReady and the Restart check are on the UI thread.
+        Dispatcher.BeginInvoke([ExcludeFromCodeCoverage] () => updater.RunAsync(parts.AppExitCancellation.Token), DispatcherPriority.ApplicationIdle);
     }
 
     [ExcludeFromCodeCoverage(Justification = "Runs only when the real WPF Application exits; the tray icon it removes can't exist in a test. " +

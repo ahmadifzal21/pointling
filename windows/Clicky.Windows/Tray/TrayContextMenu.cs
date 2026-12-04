@@ -19,6 +19,7 @@ internal sealed class TrayContextMenu : IDisposable
     private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Forms.ToolStripMenuItem Submenu)> pickerSubmenus = [];
 
     private readonly System.Windows.Forms.ToolStripMenuItem meetingMenuItem = new("Start meeting notes");
+    private readonly System.Windows.Forms.ToolStripMenuItem restartToUpdateMenuItem = new() { Visible = false };
 
     public System.Windows.Forms.ContextMenuStrip ContextMenuStrip { get; } = new();
 
@@ -27,18 +28,35 @@ internal sealed class TrayContextMenu : IDisposable
 
     internal string? MeetingMenuText => meetingMenuItem.Text;
 
+    /// <summary>A downloaded update: the menu's first item restarts Clicky into it (Updates/ClickyUpdater).</summary>
+    public void ShowUpdateReady(string version)
+    {
+        restartToUpdateMenuItem.Text = Updates.ClickyUpdater.DescribeTrayMenuItem(version);
+        restartToUpdateMenuItem.Visible = true;
+    }
+
+    internal System.Windows.Forms.ToolStripMenuItem RestartToUpdateMenuItem => restartToUpdateMenuItem;
+
     /// <param name="settingsRequested">Opens the Settings window at a page (null: the first); null leaves the Settings items out.</param>
     /// <param name="guideRequested">Opens the "Show me around" guide; null leaves the item out.</param>
+    /// <param name="restartToUpdateRequested">Restarts into a downloaded update; null leaves the item out.</param>
     /// <param name="meetingServiceKeyRequested">
     /// Asks for the key of a meeting service picked without one (the provider is passed); null switches to it anyway.
     /// </param>
     public TrayContextMenu(ClickyConfigurationStore clickyConfigurationStore, Action askAboutScreenRequested, Action testPointingRequested,
         Action speakTestLineRequested, Action saveDebugScreenshotsRequested, Action quitRequested,
         Action showConversationRequested, Action clearConversationHistoryRequested, Action? meetingRequested = null,
-        Action<string?>? settingsRequested = null, Action<string>? meetingServiceKeyRequested = null, Action? guideRequested = null)
+        Action<string?>? settingsRequested = null, Action<string>? meetingServiceKeyRequested = null, Action? guideRequested = null,
+        Action? restartToUpdateRequested = null)
     {
         this.clickyConfigurationStore = clickyConfigurationStore;
         this.meetingServiceKeyRequested = meetingServiceKeyRequested;
+        if (restartToUpdateRequested is not null)
+        {
+            // Hidden until an update has downloaded (ShowUpdateReady).
+            restartToUpdateMenuItem.Click += (_, _) => restartToUpdateRequested();
+            ContextMenuStrip.Items.Add(restartToUpdateMenuItem);
+        }
 
         foreach (BackendRoutingPickerRow pickerRow in BackendRoutingPickerRows.All)
         {

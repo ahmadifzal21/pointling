@@ -54,6 +54,24 @@
 
             <Rectangle Height="1" Fill="{StaticResource DS.BorderSubtle}" />
 
+            <!-- A downloaded update (Updates/ClickyUpdater): shown only once one is ready to install. -->
+            <Border x:Name="UpdateRow" Visibility="Collapsed" Margin="16,14,16,0" Padding="12,6,6,6"
+                    Background="{StaticResource DS.Surface1}" CornerRadius="{StaticResource DS.CornerRadius.Large}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="UpdateTextBlock" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12"
+                               Foreground="{StaticResource DS.TextSecondary}" />
+                    <Button x:Name="RestartToUpdateButton" Grid.Column="1" Margin="8,0,0,0" Style="{StaticResource DS.PanelButton}"
+                            Foreground="{StaticResource DS.AccentText}" AutomationProperties.AutomationId="Panel.RestartToUpdate"
+                            Click="HandleRestartToUpdateButtonClick">
+                        <TextBlock Text="Restart" FontWeight="SemiBold" />
+                    </Button>
+                </Grid>
+            </Border>
+
             <!-- Push-to-talk hint. -->
             <Border Margin="16,14,16,0" Padding="12,10" Background="{StaticResource DS.Surface1}"
                     CornerRadius="{StaticResource DS.CornerRadius.Large}">
