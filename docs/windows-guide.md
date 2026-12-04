@@ -75,6 +75,13 @@ Keep the previous zip until the new build has run for a day: it is the way back.
    icon). Until the voice is ready, replies use the built-in Windows voice.
 4. Windows may ask for microphone access. If Clicky only ever hears silence, check **Settings > Privacy & security >
    Microphone > Let desktop apps access your microphone**.
+5. A small card opens beside the tray icon and offers **Show me around**: a short tour that has you actually do each
+   thing. The chapters are talking (hold the shortcut, watch Clicky point, or type a question), dictating into another
+   app, a practice run of meeting notes, adding a service key, and signing in to Claude Code or Codex. Every card has
+   **Next** and **Back**, **Skip chapter** and **×**. A step you complete for real gets a tick and moves on; nothing
+   moves on by itself otherwise. The tour never speaks. **Later** closes it, and the tray's **Show me around…** reopens
+   it at the first chapter you haven't finished. It only opens by itself on a first launch (no conversation history
+   yet); its progress is in `guide.json` next to the settings file.
 
 Only one Clicky runs at a time; starting it again does nothing.
 
@@ -342,6 +349,7 @@ lines. What you said and what Clicky answered go there only with `logText` on. R
 | `%APPDATA%\Clicky\clicky.config.json` | Settings. A `clicky.config.json` next to `Clicky.exe` takes precedence (handy for a portable copy). |
 | `%APPDATA%\Clicky\memory.md` | What you asked Clicky to remember (next to the config file in use). |
 | `%APPDATA%\Clicky\history` | Your conversations, one file per conversation, encrypted for your Windows account; text only, never screenshots. Kept 30 days. Tray menu > **Clear conversation history…** deletes them all. |
+| `%APPDATA%\Clicky\guide.json` | Whether the first-run tour was offered and which chapters you finished (next to the config file in use). Delete it, with no conversation history, to see the tour again on the next start. |
 | `%LOCALAPPDATA%\Clicky\models` | Speech models (Foundry Local, Whisper, Kokoro). Delete to re-download. |
 | `%LOCALAPPDATA%\Clicky\logs` | Daily logs, 7 days. |
 | `%LOCALAPPDATA%\Clicky\turns` | Saved turns, only if `saveTurns` is on. |
