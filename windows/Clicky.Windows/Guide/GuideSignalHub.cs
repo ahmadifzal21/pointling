@@ -34,6 +34,7 @@ internal sealed class GuideSignalHub
     {
         switch (turnEvent.Kind)
         {
+            case CompanionTurnEventKind.TurnStarted when turnEvent.Text == "question": return new GuideSignal.TypedTurnStarted();
             case CompanionTurnEventKind.TranscriptReady: return new GuideSignal.TranscriptReady(turnEvent.Text);
             case CompanionTurnEventKind.PointerLanded: return new GuideSignal.PointerLanded();
             case CompanionTurnEventKind.ReplyReady:

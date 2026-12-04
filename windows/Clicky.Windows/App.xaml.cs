@@ -93,11 +93,11 @@ public partial class App : Application
         companionPanelWindow.QuitRequested += Shutdown;
         // The key tester is set where the meeting services are built; while it is null, Settings and the key dialog hide Test.
         // "Test key" in Settings and the key dialog: one cheap authenticated read against the service the key is for.
-        Settings.ApiKeyTester? apiKeyTester = [ExcludeFromCodeCoverage] async (slot, plainKey, configuration, cancellationToken) =>
+        Settings.ApiKeyTester? apiKeyTester = parts.ReportKeyChecks([ExcludeFromCodeCoverage] async (slot, plainKey, configuration, cancellationToken) =>
         {
             (bool works, string message) = await ApiKeyCheck.CheckAsync(slot.SettingName, plainKey, configuration, cancellationToken);
             return new Settings.ApiKeyCheckResult(works, message);
-        };
+        });
         companionPanelWindow.SettingsRequested += [ExcludeFromCodeCoverage] () => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester);
         CursorOverlayManager cursorOverlayManager = new(displayMonitorCatalog,
             clickyConfigurationStore.CurrentConfiguration.IsClickyCursorAlwaysVisible);
@@ -110,6 +110,7 @@ public partial class App : Application
         ISpeechToTextTranscriber speechToTextTranscriber = SpeechToTextTranscriberFactory.Create(clickyConfigurationStore.CurrentConfiguration.Voice);
         parts.SpeechToTextTranscriber = speechToTextTranscriber;
         speechToTextTranscriber.StatusChanged += parts.ShowVoiceNoteFromAnyThread;
+        speechToTextTranscriber.StatusChanged += parts.PublishSpeechModelStatus;
         speechToTextTranscriber.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
         WoofSpeaker textToSpeechSpeaker = new(new KokoroLocalSpeaker { PrerenderedLines = SpokenFillers.Phrases }, SpokenFillers.Phrases);
         textToSpeechSpeaker.LicenseNeeded += parts.AskWoofLicenseSoon;
@@ -228,6 +229,11 @@ public partial class App : Application
 
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
         Action<string?> openSettings = [ExcludeFromCodeCoverage] (pageName) => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester, pageName);
+        // The guide's Talk, Keys and Sign in chapters: their card buttons, and the probing and timing their steps wait on.
+        AI.CliSignInProbe cliSignInProbe = new([ExcludeFromCodeCoverage] () => configurationStore.CurrentConfiguration);
+        _ = new Guide.GuideStepWatcher(guide.Runner, guide.Signals, cliSignInProbe, [ExcludeFromCodeCoverage] () => configurationStore.CurrentConfiguration);
+        Guide.GuideSetupActions.Register(guide.RegisterAction, guide.Signals, Dispatcher, openSettings,
+            guide.Presenter.MarkTargetAgain, [ExcludeFromCodeCoverage] (text) => Clipboard.SetText(text), cliSignInProbe.LaunchSignIn);
         Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,
             openSettings);
         parts.MeetingController = meetingController;
@@ -327,6 +333,18 @@ internal sealed class ClickyAppParts
 
     /// <summary>For status raised on a model's or the microphone's own thread.</summary>
     public void ShowVoiceNoteFromAnyThread(string status) => dispatcher.BeginInvoke(() => ShowVoiceNote(status));
+
+    /// <summary>The speech model's status ("Downloading live speech model: 42%"), for the guide's hold-to-talk step.</summary>
+    public void PublishSpeechModelStatus(string status) =>
+        dispatcher.BeginInvoke(() => GuideSignals?.Publish(new Guide.GuideSignal.ModelProgress(status)));
+
+    /// <summary>The key tester, also telling the guide how each check came out (whether it works and the row's message, never the key).</summary>
+    public Settings.ApiKeyTester ReportKeyChecks(Settings.ApiKeyTester apiKeyTester) => async (slot, plainKey, configuration, cancellationToken) =>
+    {
+        Settings.ApiKeyCheckResult checkResult = await apiKeyTester(slot, plainKey, configuration, cancellationToken);
+        _ = dispatcher.BeginInvoke(() => GuideSignals?.Publish(new Guide.GuideSignal.KeyChecked(slot.SettingName, checkResult.Works, checkResult.Message)));
+        return checkResult;
+    };
 
     public static TimeSpan? GetWaitingPhraseDelay(VoiceSettings voiceSettings) =>
         voiceSettings.WaitingPhraseDelaySeconds is > 0 and var seconds ? TimeSpan.FromSeconds(seconds) : null;
