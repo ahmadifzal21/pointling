@@ -266,6 +266,8 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         public System.Collections.Concurrent.ConcurrentQueue<float> Speeds { get; } = new();
         public Func<int, bool> FailsOnCall { get; init; } = _ => false;
         public TimeSpan TimePerChunk { get; init; } = TimeSpan.Zero;
+        /// <summary>Once assigned (after the speaker is ready), each synthesis waits for it, so a test decides when synthesis ends.</summary>
+        public ManualResetEventSlim? HoldSynthesisUntilSet { get; set; }
         public int SynthesizeCallCount => Volatile.Read(ref synthesizeCallCount);
         private int releaseCount;
         public int ReleaseCount => Volatile.Read(ref releaseCount);
@@ -284,6 +286,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
             int callNumber = Interlocked.Increment(ref synthesizeCallCount); // Call 1 is the warm-up at load.
             Speeds.Enqueue(speed);
             Thread.Sleep(TimePerChunk);
+            HoldSynthesisUntilSet?.Wait(TimeSpan.FromSeconds(30));
             if (FailsOnCall(callNumber)) throw new InvalidOperationException($"ONNX run {callNumber} failed");
             return VoiceTestAudio.Tone(0.05, 0.5f);
         }
@@ -464,8 +467,11 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
     [Fact]
     public async Task CancellingDuringAWaitingPhrase_DropsTheQueuedAnswer()
     {
-        FakeKokoroModel fakeKokoroModel = new() { TimePerChunk = TimeSpan.FromMilliseconds(300) };
+        // The answer's synthesis is held until after the cancel: timing alone flaked on a slow CI runner (5 Dec 2026).
+        using ManualResetEventSlim answerSynthesis = new();
+        FakeKokoroModel fakeKokoroModel = new();
         (KokoroLocalSpeaker kokoroLocalSpeaker, _) = await CreateReadySpeakerAsync(fakeKokoroModel, prerenderedLines: ["One moment."]);
+        fakeKokoroModel.HoldSynthesisUntilSet = answerSynthesis; // After the warm-up and the pre-rendered phrase.
         System.Threading.Channels.Channel<SpokenLine> spokenLines = System.Threading.Channels.Channel.CreateUnbounded<SpokenLine>();
         using CancellationTokenSource speechCancellation = new();
         bool answerStarted = false;
@@ -476,7 +482,8 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         await Task.Delay(50); // The phrase is playing; the answer is still being synthesized.
         speechCancellation.Cancel();
         await speech.WaitAsync(TimeSpan.FromSeconds(5));
-        await Task.Delay(400); // Long enough for the answer's synthesis to have finished.
+        answerSynthesis.Set(); // The answer's synthesis finishes only now, after the cancel.
+        await Task.Delay(400);
 
         Assert.False(answerStarted);
         Assert.False(kokoroLocalSpeaker.IsSpeaking);
