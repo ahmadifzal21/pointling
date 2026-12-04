@@ -205,7 +205,8 @@ internal sealed class MeetingLiveStream
                 Disconnected?.Invoke(rejected.Message, true);
                 return;
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            // A cancellation the stream didn't ask for is the socket's own connect timeout: a failure like any other.
+            catch (Exception exception) when (exception is not OperationCanceledException || !stopping.IsCancellationRequested)
             {
                 Disconnected?.Invoke($"couldn't connect ({exception.Message})", false);
                 await delay(RetryDelays[Math.Min(attempt, RetryDelays.Length - 1)], stopping.Token).ConfigureAwait(false);
@@ -365,6 +366,10 @@ internal sealed class ClientMeetingSocket : IMeetingSocket
         catch (WebSocketException exception) when (socket.HttpStatusCode != 0)
         {
             throw new WebSocketException($"HTTP {(int)socket.HttpStatusCode} from {uri.Host}", exception);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"no answer from {uri.Host} in 10 s", exception);
         }
     }
 

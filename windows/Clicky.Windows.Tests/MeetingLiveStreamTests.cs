@@ -209,6 +209,22 @@ public sealed class MeetingLiveStreamTests
     }
 
     [Fact]
+    public async Task AConnectionThatTimesOut_CountsAsAFailedConnection_AndIsRetried()
+    {
+        // The real socket cancels its own 10 s connect timeout, which surfaces as a cancellation the stream didn't ask for.
+        ScriptedSocket hangs = new() { ConnectFailure = new TaskCanceledException("no answer") };
+        ScriptedSocket working = new();
+        working.ConnectGate.SetResult();
+        Rig rig = new(script: [hangs, working]);
+        rig.Stream.Start();
+        await WaitForAsync(() => rig.Count(rig.Connections) == 1);
+        await rig.Stream.FinishAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal([("couldn't connect (no answer)", false)], rig.Drops);
+        Assert.Equal([TimeSpan.FromSeconds(1)], rig.Delays);
+    }
+
+    [Fact]
     public async Task AConnectionThatFailsSoonAfterOpening_KeepsBackingOff_InsteadOfReconnectingEverySecond()
     {
         ScriptedSocket[] script = [.. Enumerable.Range(0, 4).Select(_ => new ScriptedSocket())];
