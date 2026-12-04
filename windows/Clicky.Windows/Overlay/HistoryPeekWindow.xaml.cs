@@ -404,22 +404,12 @@ internal sealed partial class HistoryPeekWindow : Window
         EmptyHint.Inlines.Add(new Run("Hold "));
         foreach (string key in keys)
         {
-            EmptyHint.Inlines.Add(new InlineUIContainer(KeyCap(key)) { BaselineAlignment = BaselineAlignment.Center });
+            EmptyHint.Inlines.Add(new InlineUIContainer(KeyCapVisual.Create(key, this)) { BaselineAlignment = BaselineAlignment.Center });
             EmptyHint.Inlines.Add(new Run(" "));
         }
         EmptyHint.Inlines.Add(new Run("and ask about your screen."));
         AutomationProperties.SetName(EmptyTitle, $"No questions yet. Hold {string.Join(" ", keys)} and ask about your screen.");
     }
-
-    private Border KeyCap(string key) => new()
-    {
-        Background = Token("DS.Surface2"),
-        BorderBrush = Token("DS.BorderSubtle"),
-        BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(4),
-        Padding = new Thickness(6, 2, 6, 2),
-        Child = new TextBlock { Text = key, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 11, Foreground = Token("DS.TextSecondary") }
-    };
 
     /// <summary>
     /// One turn: a time stamp when the clock moved on, the question in a chip on the right, the reply as plain text on the left,
