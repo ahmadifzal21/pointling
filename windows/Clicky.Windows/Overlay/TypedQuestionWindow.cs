@@ -19,9 +19,9 @@ internal sealed class TypedQuestionWindow : Window
     internal const string Hint = "Shift + Enter to send · Enter for a new line";
     internal const string Placeholder = "Ask about anything on your screen…";
     private const double BoxLineHeight = 20; // 14 px text at about 1.45x.
-    private static readonly Duration MotionDuration = TimeSpan.FromMilliseconds(250);
+    private static readonly Duration MotionDuration = Guide.CriticalSpringEase.Duration;
     private static readonly Duration FadeOnlyDuration = TimeSpan.FromMilliseconds(150);
-    private static IEasingFunction SettleEase => new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 6 }; // No overshoot.
+    private static IEasingFunction SettleEase => new Guide.CriticalSpringEase(); // The guide card's spring: no overshoot.
 
     internal readonly TextBox QuestionBox;
     internal readonly TextBlock PlaceholderText;
