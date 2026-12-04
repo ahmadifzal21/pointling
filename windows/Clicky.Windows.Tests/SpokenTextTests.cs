@@ -50,6 +50,7 @@ public class SpokenTextTests
     [InlineData("Ticket #4471 beats #1.", "Ticket number four four seven one beats number one.")]
     [InlineData("Your booking reference is AB-4471-Z.", "Your booking reference is A B four four seven one Z.")]
     [InlineData("Gate B12, seat 14C, code SAVE-20, part 07-X.", "Gate B twelve, seat fourteen C, code SAVE twenty, part zero seven X.")]
+    [InlineData("Your 6.1-inch model.", "Your six point one-inch model.")] // A decimal's tail isn't a code.
     [InlineData("A 1,000,000,000,000,000 row table.", "A one thousand trillion row table.")]
     [InlineData("A 12345678901234567 digit id.", "A one two three four five six seven eight nine zero one two three four five six seven digit id.")]
     // Versions, IP addresses, files, web addresses, paths.

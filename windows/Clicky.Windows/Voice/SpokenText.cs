@@ -365,7 +365,7 @@ internal static partial class SpokenText
     private static partial Regex HashNumberRegex();
 
     // A code mixing letters and digits: "AB-4471-Z", "B12", "MP4", "COVID-19".
-    [GeneratedRegex(@"(?<![\w-])(?=[A-Za-z0-9-]*\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?![\w-])")]
+    [GeneratedRegex(@"(?<![\w.-])(?=[A-Za-z0-9-]*\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?![\w-])")]
     private static partial Regex CodeRegex();
 
     [GeneratedRegex(@"[A-Za-z]+|\d+")]
