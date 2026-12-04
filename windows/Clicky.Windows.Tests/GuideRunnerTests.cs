@@ -1,3 +1,4 @@
+using Clicky.Windows.Configuration;
 using Clicky.Windows.Guide;
 
 namespace Clicky.Windows.Tests;
@@ -25,12 +26,13 @@ public sealed class GuideRunnerTests
         public readonly List<string> Events = [];
         public GuideStep? Finish = new("done", "All set", "body");
         public DateTimeOffset Now = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
+        public GuideContext Context = new(new ClickyConfiguration(), null);
         public readonly GuideRunner Runner;
 
         public Rig()
         {
             Runner = new GuideRunner(chapter => Chapters.TryGetValue(chapter, out IReadOnlyList<GuideStep>? steps) ? steps : [],
-                target => FoundTargets.Contains(target.Name!), () => Finish, () => Now);
+                target => FoundTargets.Contains(target.Name!), () => Finish, () => Now, () => Context);
             Runner.Shown += (chapter, trigger) => Events.Add($"shown {chapter} {trigger}");
             Runner.StepViewed += (chapter, step) => Events.Add($"viewed {chapter} {step.Id}");
             Runner.StepCompleted += (step, method) => Events.Add($"left {step.Id} {method}");
@@ -42,6 +44,35 @@ public sealed class GuideRunnerTests
         public string Current => Runner.CurrentStep?.Id ?? "closed";
 
         public void Do(string name) => Runner.Handle(new GuideSignal.ButtonClicked(name));
+    }
+
+    [Fact]
+    public void ShowWhen_IsReadLive_SoAChoiceReplansTheStepsAfterIt_AndBackSkipsTheHiddenOnes()
+    {
+        Rig rig = new();
+        rig.Chapters[GuideChapterId.Talk] =
+        [
+            Step("t1") with { IsDone = signal => signal is GuideSignal.ChoiceMade { StepId: "t1" } },
+            Step("t2") with { ShowWhen = context => context.Choices.TryGetValue("t1", out string? choice) && choice == "b" },
+            Step("t3") with { ShowWhen = context => context.Configuration.ModelsFolder is null }
+        ];
+        rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
+        Assert.Equal(2, rig.Runner.StepCount); // t2 waits for its choice.
+
+        rig.Runner.Handle(new GuideSignal.ChoiceMade("t1", "a"));
+        Assert.Equal("t3", rig.Current);
+        rig.Runner.Back();
+        Assert.Equal("t1", rig.Current);
+        rig.Runner.Handle(new GuideSignal.ChoiceMade("t1", "b")); // A new choice: t2 now shows.
+        Assert.Equal(("t2", "b"), (rig.Current, rig.Runner.Context.Choices["t1"]));
+
+        rig.Context = new GuideContext(new ClickyConfiguration { ModelsFolder = "D:\\models" }, null);
+        rig.Runner.Next(); // t3 no longer shows: on to the next chapter.
+        Assert.Equal("m1", rig.Current);
+
+        rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray); // A fresh start forgets the choices.
+        Assert.Empty(rig.Runner.Context.Choices);
+        Assert.Equal(1, rig.Runner.StepCount);
     }
 
     [Fact]
@@ -268,7 +299,7 @@ public sealed class GuideRunnerTests
             StuckHint = _ => "Hint."
         }, Step("t2", requiresTarget: true), Step("t3")];
         GuideRunner runner = new(chapter => rig.Chapters.TryGetValue(chapter, out IReadOnlyList<GuideStep>? steps) ? steps : [], _ => false,
-            () => null, () => DateTimeOffset.Now);
+            () => null, () => DateTimeOffset.Now, () => rig.Context);
 
         runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
         runner.Handle(new GuideSignal.ReplyReady());

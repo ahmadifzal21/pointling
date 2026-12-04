@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Clicky.Windows.AI;
 using Clicky.Windows.Companion;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Settings;
@@ -16,7 +17,20 @@ internal sealed class GuideSignalHub
 
     public event Action<GuideSignal>? Published;
 
-    public void Publish(GuideSignal signal) => Published?.Invoke(signal);
+    /// <summary>The CLI probe's last report, each poll's status folded in (null until the first report); kept before steps see the signal.</summary>
+    public CliSignInReport? LatestCliReport { get; private set; }
+
+    public void Publish(GuideSignal signal)
+    {
+        LatestCliReport = signal switch
+        {
+            GuideSignal.CliReportReady ready => ready.Report,
+            GuideSignal.CliStatusChanged { Status: var status } when LatestCliReport is { } report =>
+                status.Tool == CliTool.ClaudeCode ? report with { ClaudeCode = status } : report with { Codex = status },
+            _ => LatestCliReport
+        };
+        Published?.Invoke(signal);
+    }
 
     /// <summary>
     /// Follows the turn log until it completes (the follow's cancellation completes it); started on the UI thread, so each

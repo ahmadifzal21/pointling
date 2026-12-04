@@ -32,12 +32,12 @@ internal static class TalkChapter
             new("1.2", "Watch it point", "Clicky answers out loud and flies to what it means.")
             {
                 IsDone = signal => signal is GuideSignal.PointerLanded or GuideSignal.TurnEnded { Answered: true },
-                // A missing or signed-out CLI can't answer: sign in first, then come back and ask again. The pre-flight probe
-                // finds that out before the question fails.
+                // A main AI that can't answer (a missing or signed-out CLI, an API without an address or model): choose and set
+                // it up first, then come back and ask again. The pre-flight probe finds that out before the question fails.
                 DivertTo = signal => signal switch
                 {
                     GuideSignal.TurnFailed failed when IsSignInProblem(failed.Text) => GuideChapterId.SignIn,
-                    GuideSignal.CliReportReady ready when !SignInChapter.CanAnyAnswer(ready.Report) => GuideChapterId.SignIn,
+                    GuideSignal.CliReportReady ready when !SignInChapter.IsReady(configuration.JobRouting.Answer, configuration, ready.Report) => GuideChapterId.SignIn,
                     _ => null
                 },
                 StuckHint = signal => (signal as GuideSignal.TurnFailed)?.Text

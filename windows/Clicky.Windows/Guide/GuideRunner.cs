@@ -4,7 +4,7 @@ namespace Clicky.Windows.Guide;
 /// The guide's state machine: which chapter and step is showing, and how signals, Next, Back, Skip chapter and Close move
 /// it. No WPF and no timers (the clock is passed in), so every transition is tested. Nothing advances or expires by itself
 /// (WCAG 2.2.1): a step ends only when the user does the thing or presses a button. Empty chapters and steps whose required
-/// target can't be found are skipped. A divert (e.g. a failed first answer sending the user to sign in) runs another
+/// target can't be found, or whose <see cref="GuideStep.ShowWhen"/> doesn't hold, are skipped. A divert (e.g. a failed first answer sending the user to sign in) runs another
 /// chapter and then comes back to the step that diverted.
 /// </summary>
 internal sealed class GuideRunner
@@ -13,6 +13,8 @@ internal sealed class GuideRunner
     private readonly Func<GuideTarget, bool> canFindTarget;
     private readonly Func<GuideStep?> finishStep;
     private readonly Func<DateTimeOffset> clock;
+    private readonly Func<GuideContext> context;
+    private readonly Dictionary<string, string> choices = [];
     private readonly Stack<(GuideChapterId Chapter, int StepIndex)> diverts = new();
     private IReadOnlyList<GuideStep> steps = [];
     private int stepIndex;
@@ -21,13 +23,15 @@ internal sealed class GuideRunner
     /// <param name="chapterSteps">A chapter's steps, read each time the runner enters it.</param>
     /// <param name="canFindTarget">Whether a <see cref="GuideStep.RequiresTarget"/> step's target is on screen now.</param>
     /// <param name="finishStep">The card after the last chapter (null: the guide just closes).</param>
+    /// <param name="context">The configuration and CLI report now, for <see cref="GuideStep.ShowWhen"/> and choice states.</param>
     public GuideRunner(Func<GuideChapterId, IReadOnlyList<GuideStep>> chapterSteps, Func<GuideTarget, bool> canFindTarget,
-        Func<GuideStep?> finishStep, Func<DateTimeOffset> clock)
+        Func<GuideStep?> finishStep, Func<DateTimeOffset> clock, Func<GuideContext> context)
     {
         this.chapterSteps = chapterSteps;
         this.canFindTarget = canFindTarget;
         this.finishStep = finishStep;
         this.clock = clock;
+        this.context = context;
     }
 
     /// <summary>The guide (or a diverted chapter) started.</summary>
@@ -55,6 +59,9 @@ internal sealed class GuideRunner
     public string? CurrentHint { get; private set; }
     public bool IsDiverted => diverts.Count > 0;
 
+    /// <summary>What the steps are read against now, with the choices clicked since the guide started.</summary>
+    public GuideContext Context => context() with { Choices = choices };
+
     /// <summary>"Step n of N" within the chapter, counting only the steps that will show.</summary>
     public int StepNumber => IsOnFinishStep ? 1 : Enumerable.Range(0, stepIndex + 1).Count(index => IsShowable(steps[index]));
     public int StepCount => IsOnFinishStep ? 1 : steps.Count(IsShowable);
@@ -67,6 +74,7 @@ internal sealed class GuideRunner
     public void Start(GuideChapterId chapter, GuideTrigger trigger)
     {
         diverts.Clear();
+        choices.Clear();
         Shown?.Invoke(chapter, trigger);
         if (!EnterFirstChapterFrom(chapter)) ShowFinishOrClose();
     }
@@ -74,6 +82,7 @@ internal sealed class GuideRunner
     public void Handle(GuideSignal signal)
     {
         if (CurrentStep is not { } step) return;
+        if (signal is GuideSignal.ChoiceMade made) choices[made.StepId] = made.ChoiceId;
         if (step.IsDone(signal))
         {
             Leave(step, GuideCompletionMethod.Action);
@@ -211,7 +220,7 @@ internal sealed class GuideRunner
 
     private IReadOnlyList<GuideStep> StepsOf(GuideChapterId chapter) => chapterSteps(chapter);
 
-    private bool IsShowable(GuideStep step) => !step.RequiresTarget || canFindTarget(step.Target);
+    private bool IsShowable(GuideStep step) => (!step.RequiresTarget || canFindTarget(step.Target)) && step.ShowWhen(Context);
 
     private int FirstShowable(IReadOnlyList<GuideStep> chapterStepList)
     {

@@ -24,6 +24,9 @@ internal sealed record GuideCardLook(bool AreAnimationsOn, bool IsHighContrast, 
 internal sealed record GuideCardContent(string ChapterName, GuideStep Step, string? Hint, int StepNumber, int StepCount, bool CanGoBack)
 {
     public string ProgressLabel => $"Step {StepNumber} of {StepCount}";
+
+    /// <summary>Each of the step's choices' state, in order (a missing one is a plain, enabled choice).</summary>
+    public IReadOnlyList<GuideChoiceState> ChoiceStates { get; init; } = [];
 }
 
 /// <summary>
@@ -45,6 +48,7 @@ internal sealed partial class GuideCardWindow : Window
 
     private readonly GuideCardLook look;
     private readonly List<Border> keyCaps = [];
+    private readonly List<(Button Button, TextBlock Detail, GuideChoice Choice)> choiceRows = [];
     private Ellipse? currentDot;
     private bool areKeysLit;
     private string? closeLabel;
@@ -73,6 +77,9 @@ internal sealed partial class GuideCardWindow : Window
     /// <summary>The step's action button was clicked, with its <see cref="GuideAction.Id"/>.</summary>
     public event Action<string>? ActionRequested;
 
+    /// <summary>One of the step's choice buttons was clicked, with its <see cref="GuideChoice.Id"/>.</summary>
+    public event Action<string>? ChoiceRequested;
+
     /// <summary>Has been placed on screen (and shown) at least once.</summary>
     public bool IsPlaced { get; private set; }
 
@@ -80,6 +87,8 @@ internal sealed partial class GuideCardWindow : Window
     public (int Left, int Top) ScreenPosition { get; private set; }
 
     internal IReadOnlyList<Border> KeyCaps => keyCaps;
+
+    internal IReadOnlyList<Button> ChoiceButtons => [.. choiceRows.Select(row => row.Button)];
 
     /// <summary>The visible card's size once its height has eased to the current content, in DIPs: what placement must leave room for.</summary>
     public Size CardSize => new(CardShell.Width, MeasureShellHeight());
@@ -96,6 +105,7 @@ internal sealed partial class GuideCardWindow : Window
         HintText.Text = content.Hint ?? "";
         HintText.Visibility = content.Hint is null ? Visibility.Collapsed : Visibility.Visible;
         ShowKeys(content.Step.Keys);
+        ShowChoices(content.Step.Choices, content.ChoiceStates);
         ShowProgress(content);
         BackButton.IsEnabled = content.CanGoBack;
         BackButton.Visibility = content.CanGoBack ? Visibility.Visible : Visibility.Collapsed; // Only the very first card can't go back.
@@ -119,6 +129,13 @@ internal sealed partial class GuideCardWindow : Window
         HintText.Text = hint ?? "";
         HintText.Visibility = hint is null ? Visibility.Collapsed : Visibility.Visible;
         if (hint is not null) Announce(HintText);
+        EaseHeight();
+    }
+
+    /// <summary>The choices' second lines and enabled states changed (a CLI report came in, a setting was saved); the step stays.</summary>
+    public void SetChoiceStates(IReadOnlyList<GuideChoiceState> states)
+    {
+        ApplyChoiceStates(states);
         EaseHeight();
     }
 
@@ -189,6 +206,42 @@ internal sealed partial class GuideCardWindow : Window
             KeysPanel.Children.Add(keyCap);
         }
         KeysPanel.Visibility = keys.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>One full-width button per choice: its label, and its state on a quieter second line.</summary>
+    private void ShowChoices(IReadOnlyList<GuideChoice> choices, IReadOnlyList<GuideChoiceState> states)
+    {
+        ChoicesPanel.Children.Clear();
+        choiceRows.Clear();
+        foreach (GuideChoice choice in choices)
+        {
+            TextBlock detail = new() { FontSize = 12, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("DS.TextSecondary") };
+            Button button = new()
+            {
+                Style = (Style)FindResource("Guide.ChoiceButton"),
+                Content = new StackPanel { Children = { new TextBlock { Text = choice.Label, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap }, detail } }
+            };
+            AutomationProperties.SetAutomationId(button, "Guide.Choice." + choice.Id);
+            button.Click += (_, _) => ChoiceRequested?.Invoke(choice.Id);
+            choiceRows.Add((button, detail, choice));
+            ChoicesPanel.Children.Add(button);
+        }
+        ApplyChoiceStates(states);
+        ChoicesPanel.Visibility = choices.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Narrator reads the state with the label ("Codex, Not installed"); a greyed choice is disabled.</summary>
+    private void ApplyChoiceStates(IReadOnlyList<GuideChoiceState> states)
+    {
+        for (int index = 0; index < choiceRows.Count; index++)
+        {
+            (Button button, TextBlock detail, GuideChoice choice) = choiceRows[index];
+            GuideChoiceState state = index < states.Count ? states[index] : new GuideChoiceState();
+            detail.Text = state.Detail ?? "";
+            detail.Visibility = state.Detail is null ? Visibility.Collapsed : Visibility.Visible;
+            button.IsEnabled = state.IsEnabled;
+            AutomationProperties.SetName(button, state.Detail is null ? choice.Label : $"{choice.Label}, {state.Detail}");
+        }
     }
 
     private void ShowProgress(GuideCardContent content)

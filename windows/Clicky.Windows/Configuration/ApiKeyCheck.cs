@@ -91,7 +91,7 @@ internal static class ApiKeyCheck
     {
         string modelName = model.Trim();
         int code = (int)statusCode;
-        if (code is >= 200 and < 300)
+        if (code / 100 == 2)
             return (true, modelName.Length > 0 ? $"Works: {modelName} answered ({host})." : $"Works: the model loaded on {host} answered.");
         string details = Details(body, plainKey);
         if (details.Contains("image", StringComparison.OrdinalIgnoreCase) || details.Contains("vision", StringComparison.OrdinalIgnoreCase))

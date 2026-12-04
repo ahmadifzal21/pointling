@@ -29,6 +29,7 @@ internal sealed class GuidePresenter
     private readonly DispatcherTimer redrawTimer;
     private GuideTargetSpot? spot;
     private string? shownHint;
+    private IReadOnlyList<GuideChoiceState> shownChoiceStates = [];
     private bool celebrateNextStep;
 
     public GuidePresenter(GuideRunner runner, GuideTargetResolver resolver, GuideOverlay overlay, Func<GuideCardWindow> createCard,
@@ -49,6 +50,9 @@ internal sealed class GuidePresenter
     /// <summary>The card's action button was clicked, with the step's action id.</summary>
     public event Action<string>? ActionRequested;
 
+    /// <summary>One of the step's choices was clicked, with its id.</summary>
+    public event Action<string>? ChoiceRequested;
+
     internal GuideCardWindow? Card { get; private set; }
     internal bool IsRedrawing => redrawTimer.IsEnabled;
 
@@ -59,21 +63,36 @@ internal sealed class GuidePresenter
         set => redrawTimer.Interval = value;
     }
 
-    /// <summary>Every signal comes through here: the resolver learns where the tray icon is, key caps follow the shortcut, then the runner.</summary>
+    /// <summary>
+    /// Every signal comes through here: the resolver learns where the tray icon is, key caps follow the shortcut, then the
+    /// runner; a step still showing gets its choices' states again (a CLI report or a saved setting may have changed them).
+    /// </summary>
     public void HandleSignal(GuideSignal signal)
     {
         resolver.Observe(signal);
         if (signal is GuideSignal.ShortcutHeld shortcutHeld) Card?.SetKeysLit(shortcutHeld.IsHeld);
         runner.Handle(signal);
+        if (!runner.IsOpen) return;
+        IReadOnlyList<GuideChoiceState> states = ChoiceStates(runner.CurrentStep!);
+        if (states.SequenceEqual(shownChoiceStates)) return;
+        shownChoiceStates = states;
+        Card!.SetChoiceStates(states); // Open means a step was shown, which made the card.
+    }
+
+    private IReadOnlyList<GuideChoiceState> ChoiceStates(GuideStep step)
+    {
+        GuideContext context = runner.Context;
+        return [.. step.Choices.Select(choice => step.ChoiceState(choice.Id, context))];
     }
 
     /// <summary>
-    /// Finds the target again now (an action just opened the window it is in) and rings it; the buddy flies there only if the
+    /// Finds the target again now (an action just opened the window it is in), scrolls it into view and rings it; the buddy flies there only if the
     /// step's target wasn't found before.
     /// </summary>
     public void MarkTargetAgain()
     {
         if (!runner.IsOpen) return;
+        resolver.BringIntoView(runner.CurrentStep!.Target);
         MarkTarget(flyThere: spot is null && areAnimationsOn());
         PlaceCard();
     }
@@ -93,10 +112,13 @@ internal sealed class GuidePresenter
             Card.SkipRequested += runner.SkipChapter;
             Card.CloseRequested += runner.Close;
             Card.ActionRequested += id => ActionRequested?.Invoke(id);
+            Card.ChoiceRequested += id => ChoiceRequested?.Invoke(id);
         }
         shownHint = runner.CurrentHint;
+        shownChoiceStates = ChoiceStates(step);
         string chapterName = runner.IsOnFinishStep ? "Finished" : GuideChapters.Name(runner.CurrentChapter);
-        Card.ShowStep(new GuideCardContent(chapterName, step, shownHint, runner.StepNumber, runner.StepCount, runner.CanGoBack), celebrateNextStep);
+        Card.ShowStep(new GuideCardContent(chapterName, step, shownHint, runner.StepNumber, runner.StepCount, runner.CanGoBack) { ChoiceStates = shownChoiceStates },
+            celebrateNextStep);
         celebrateNextStep = false;
         PlaceCard();
     }

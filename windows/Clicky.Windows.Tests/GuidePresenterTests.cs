@@ -125,6 +125,7 @@ public sealed class GuidePresenterTests
             ]
         };
         public List<DisplayMonitor> Monitors = [OffScreenMonitor()];
+        public readonly ClickyConfiguration Configuration = new();
         public bool AreAnimationsOn = true;
         public readonly GuideRunner Runner;
         public readonly GuideTargetResolver Resolver;
@@ -134,7 +135,7 @@ public sealed class GuidePresenterTests
         {
             Resolver = new GuideTargetResolver(() => [], () => Monitors);
             Runner = new GuideRunner(chapter => Chapters.TryGetValue(chapter, out IReadOnlyList<GuideStep>? steps) ? steps : [], _ => true,
-                () => new GuideStep("done", "All set", "Bye."), () => DateTimeOffset.Now);
+                () => new GuideStep("done", "All set", "Bye."), () => DateTimeOffset.Now, () => new GuideContext(Configuration, null));
             GuideOverlay overlay = new(() => OverlayCalls.Add("show"), (x, y, bubble) => OverlayCalls.Add($"point {x},{y} {bubble}"),
                 mark => OverlayCalls.Add($"draw {mark.Kind} {mark.Radius}"), kind => OverlayCalls.Add($"remove {kind}"),
                 () => OverlayCalls.Add("clear"), () => OverlayCalls.Add("hide later"));
@@ -264,6 +265,95 @@ public sealed class GuidePresenterTests
         Assert.Equal(-28080 - 18, cardRight);
         Assert.Equal(-30000 + 1032 - 18, top + 36 + (int)Math.Ceiling(rig.Card.CardSize.Height * 1.5));
         rig.Runner.Close();
+    });
+
+    [Fact]
+    public void AStepsChoices_ShowTheirStateFromTheContext_FollowItsChanges_AndAskForTheClickedOne() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        rig.Chapters[GuideChapterId.Talk] =
+        [
+            new GuideStep("c1", "Pick one", "Which?")
+            {
+                Choices = [new GuideChoice("a", "A"), new GuideChoice("b", "B")],
+                ChoiceState = (choice, context) => new GuideChoiceState(choice == "a" ? context.Configuration.ModelsFolder : null, IsEnabled: choice == "a")
+            }
+        ];
+        rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
+        Assert.Equal(["A", "B"], rig.Card.ChoiceButtons.Select(AutomationProperties.GetName));
+        Assert.Equal([true, false], rig.Card.ChoiceButtons.Select(button => button.IsEnabled));
+        ClickButton(rig.Card.ChoiceButtons[0]); // Nobody listening yet: nothing happens.
+
+        rig.Configuration.ModelsFolder = "Ready";
+        rig.Presenter.HandleSignal(new GuideSignal.ReplyReady());
+        Assert.Equal("A, Ready", AutomationProperties.GetName(rig.Card.ChoiceButtons[0]));
+        rig.Presenter.HandleSignal(new GuideSignal.ReplyReady()); // Nothing changed: the buttons stay as they are.
+
+        List<string> asked = [];
+        rig.Presenter.ChoiceRequested += asked.Add;
+        ClickButton(rig.Card.ChoiceButtons[0]);
+        Assert.Equal(["a"], asked);
+        rig.Runner.Close();
+        rig.Presenter.HandleSignal(new GuideSignal.ReplyReady()); // Closed: no card to update.
+    });
+
+    private static void ClickButton(Button button) => button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+    [Fact]
+    public void BringIntoView_ScrollsAnOwnRowIntoView_AndIgnoresOtherTargets() => StaTestThread.Run(() =>
+    {
+        StackPanel rows = new();
+        for (int index = 0; index < 20; index++) rows.Children.Add(new Border { Height = 50 });
+        Button row = new() { Content = "Row", Height = 30 };
+        AutomationProperties.SetAutomationId(row, "Guide.Test.Far");
+        rows.Children.Add(row);
+        ScrollViewer scroller = new() { Content = rows };
+        Window hidden = new() { Content = new Button() };
+        Window window = ShowTestWindow(scroller);
+        try
+        {
+            GuideTargetResolver resolver = new(() => [hidden, window], () => [OffScreenMonitor()]);
+            resolver.BringIntoView(GuideTarget.TrayIcon); // Not an element: nothing to scroll.
+            resolver.BringIntoView(GuideTarget.Element("Guide.Test.Missing"));
+            Assert.Equal(0, scroller.VerticalOffset);
+            resolver.BringIntoView(GuideTarget.Element("Guide.Test.Far"));
+            Assert.True(scroller.VerticalOffset > 0);
+        }
+        finally
+        {
+            window.Close();
+            hidden.Close();
+        }
+    });
+
+    [Fact]
+    public void TheAppsGuide_SavesAChoiceThroughTheStore_ThenTellsTheStep() => StaTestThread.Run(() =>
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "clicky-guide-choice-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            using ClickyConfigurationStore store = ClickyConfigurationStore.LoadOrCreate(Path.Combine(folder, ClickyConfigurationStore.ConfigurationFileName));
+            GuideOverlay overlay = new(() => { }, (_, _, _) => { }, _ => { }, _ => { }, () => { }, () => { });
+            ClickyGuide guide = new(store, new GuideTargetResolver(() => [], () => [OffScreenMonitor()]), overlay, () => new GuideCardWindow(Animated),
+                () => true, System.Windows.Threading.Dispatcher.CurrentDispatcher, () => DateTimeOffset.Now, eventLog: null);
+            List<GuideSignal> signals = [];
+            guide.Signals.Published += signals.Add;
+            guide.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+
+            ClickButton(guide.Presenter.Card!.ChoiceButtons.Single(button => AutomationProperties.GetAutomationId(button) == "Guide.Choice.codex"));
+            Assert.Equal(ChatBackendKind.CodexCli, store.CurrentConfiguration.JobRouting.Answer);
+            Assert.Equal([new GuideSignal.ConfigChanged("jobRouting.answer"), new GuideSignal.ChoiceMade("5.1", "codex")], signals);
+            Assert.Equal("5.3", guide.Runner.CurrentStep!.Id); // Install Codex: nothing has been probed here.
+
+            guide.Runner.Close();
+            guide.MakeChoice("claude"); // A click as the card fades out: nothing.
+            Assert.Equal(ChatBackendKind.CodexCli, store.CurrentConfiguration.JobRouting.Answer);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     });
 
     [Fact]
