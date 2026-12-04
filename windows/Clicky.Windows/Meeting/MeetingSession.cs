@@ -388,8 +388,20 @@ internal sealed class MeetingSession
     /// <summary>
     /// The call has ended: the pieces still waiting are transcribed, then the notes pass runs and the notes file is written
     /// into <paramref name="meetingsFolder"/>. The transcript is saved even when the notes pass fails. Returns the file's path.
+    /// Called again after the file couldn't be written, it only writes the same notes again.
     /// </summary>
     public async Task<string> FinishAsync(string meetingsFolder, DateTime startedAt, TimeSpan duration, CancellationToken cancellationToken)
+    {
+        string markdown = await (finishedNotes ??= WriteNotesAsync(startedAt, duration, cancellationToken)).ConfigureAwait(false);
+        Directory.CreateDirectory(meetingsFolder);
+        string filePath = UniquePath(meetingsFolder, $"{startedAt:yyyy-MM-dd HHmm} meeting");
+        await File.WriteAllTextAsync(filePath, markdown, cancellationToken).ConfigureAwait(false);
+        return filePath;
+    }
+
+    private Task<string>? finishedNotes;
+
+    private async Task<string> WriteNotesAsync(DateTime startedAt, TimeSpan duration, CancellationToken cancellationToken)
     {
         pieces.Writer.TryComplete();
         await decoding.ConfigureAwait(false);
@@ -410,11 +422,7 @@ internal sealed class MeetingSession
             }
         }
         MeetingNotes? notes = notesJson is null ? null : MeetingNotes.Parse(notesJson, lines);
-        string markdown = MeetingNotes.RenderMarkdown(notes, lines, startedAt, duration);
-        Directory.CreateDirectory(meetingsFolder);
-        string filePath = UniquePath(meetingsFolder, $"{startedAt:yyyy-MM-dd HHmm} meeting");
-        await File.WriteAllTextAsync(filePath, markdown, cancellationToken).ConfigureAwait(false);
-        return filePath;
+        return MeetingNotes.RenderMarkdown(notes, lines, startedAt, duration);
     }
 
     /// <summary>

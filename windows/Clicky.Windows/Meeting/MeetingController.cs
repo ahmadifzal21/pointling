@@ -56,6 +56,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     {
         ClickyConfiguration configuration = configurationStore.CurrentConfiguration;
         MeetingRun meeting = new(configuration, DateTime.Now);
+        meeting.Stop = new MeetingStop(() => StopListeningAsync(meeting), () => SaveNotesAsync(meeting));
         run = meeting;
         RunningChanged?.Invoke(true);
         meeting.Panel = new MeetingPanelWindow(new MeetingPanelActions(
@@ -242,50 +243,75 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         }
     }
 
+    /// <summary>
+    /// Stop &amp; save, from the panel or the tray (UI thread). The meeting stops once. A failed save keeps the meeting, so the
+    /// next press saves the same notes again; what the meeting holds is let go once they are saved.
+    /// </summary>
     private async Task StopAsync(MeetingRun meeting)
     {
-        if (meeting.IsStopping) return;
-        meeting.IsStopping = true;
-        meeting.Timer?.Stop();
-        configurationStore.ConfigurationChanged -= meeting.FollowDeviceSettings;
-        meeting.Capture?.Dispose();
-        foreach (MeetingChannelSegmenter segmenter in meeting.Segmenters.Values) segmenter.Flush();
-        TimeSpan duration = DateTime.Now - meeting.StartedAt;
         try
         {
-            MeetingTranscriberRoute? route;
-            lock (meeting) route = meeting.Route;
-            if (route is not null)
+            string? notesFilePath = await meeting.Stop.RunAsync().ConfigureAwait(false);
+            dispatcher.BeginInvoke(() =>
             {
-                if (route.IsStreaming) ShowStatus(meeting, $"Getting the last words from {meeting.CloudName}…");
-                // Whatever the services never covered (a switched-away one's too) is decoded here, before the notes.
-                await route.FinishAsync(LastWordsTimeout);
-            }
-            if (meeting.Session is not { } session)
-            {
-                meeting.Panel?.Close();
-                return;
-            }
-            ShowStatus(meeting, "Saving the transcript and writing the notes…");
-            string notesFilePath = await Task.Run(() => session.FinishAsync(MeetingsFolder(meeting.Configuration.Meeting), meeting.StartedAt, duration, CancellationToken.None));
-            Console.WriteLine($"Meeting notes saved ({session.Transcript.Snapshot().Count} lines, {duration.TotalMinutes:F0} min).");
-            await dispatcher.InvokeAsync(() => meeting.Panel?.ShowSaved(notesFilePath));
+                if (notesFilePath is null) meeting.Panel?.Close();
+                else meeting.Panel?.ShowSaved(notesFilePath);
+            });
+            Release(meeting);
         }
         catch (Exception exception)
         {
             Console.WriteLine($"Meeting notes couldn't be saved: {exception}");
-            await dispatcher.InvokeAsync(() => meeting.Panel?.ShowSaveFailed(exception.Message));
+            dispatcher.BeginInvoke(() => meeting.Panel?.ShowSaveFailed(exception.Message));
         }
-        finally
+    }
+
+    /// <summary>Stops hearing the meeting: the capture closes, the last pieces are cut and the services send their last words.</summary>
+    private async Task StopListeningAsync(MeetingRun meeting)
+    {
+        meeting.IsStopping = true;
+        meeting.Duration = DateTime.Now - meeting.StartedAt;
+        meeting.Timer?.Stop();
+        configurationStore.ConfigurationChanged -= meeting.FollowDeviceSettings;
+        meeting.Capture?.Dispose();
+        foreach (MeetingChannelSegmenter segmenter in meeting.Segmenters.Values) segmenter.Flush();
+        MeetingTranscriberRoute? route;
+        lock (meeting) route = meeting.Route;
+        if (route is null) return;
+        if (route.IsStreaming) ShowStatus(meeting, $"Getting the last words from {meeting.CloudName}…");
+        // Whatever the services never covered (a switched-away one's too) is decoded here, before the notes.
+        await route.FinishAsync(LastWordsTimeout).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Writes the notes file; null when the meeting never got going. The folder is read from the settings now, so one fixed in
+    /// Settings after a failed save is used for the next try.
+    /// </summary>
+    private async Task<string?> SaveNotesAsync(MeetingRun meeting)
+    {
+        if (meeting.Session is not { } session) return null;
+        ShowStatus(meeting, "Saving the transcript and writing the notes…");
+        string notesFilePath = await Task.Run(() => session.FinishAsync(MeetingsFolder(configurationStore.CurrentConfiguration.Meeting),
+            meeting.StartedAt, meeting.Duration, CancellationToken.None)).ConfigureAwait(false);
+        Console.WriteLine($"Meeting notes saved ({session.Transcript.Snapshot().Count} lines, {meeting.Duration.TotalMinutes:F0} min).");
+        return notesFilePath;
+    }
+
+    /// <summary>Lets go of everything the meeting held, once: the voices' fingerprints, the Claude processes and the models.</summary>
+    private void Release(MeetingRun meeting)
+    {
+        lock (meeting)
         {
-            meeting.Speakers.Clear(); // The voices' fingerprints never outlive the meeting; the route already cleared its audio.
-            foreach (ICompanionChatBackend backend in meeting.Backends) backend.Shutdown();
-            meeting.Embedder?.Dispose();
-            meeting.VoiceDetector?.Dispose();
-            meeting.LocalEngine?.Dispose();
-            run = null;
-            await dispatcher.InvokeAsync(() => RunningChanged?.Invoke(false));
+            if (meeting.IsReleased) return;
+            meeting.IsReleased = true;
         }
+        meeting.Speakers.Clear(); // The voices' fingerprints never outlive the meeting; the route already cleared its audio.
+        foreach (ICompanionChatBackend backend in meeting.Backends) backend.Shutdown();
+        meeting.Embedder?.Dispose();
+        meeting.VoiceDetector?.Dispose();
+        meeting.LocalEngine?.Dispose();
+        run = null;
+        dispatcher.BeginInvoke(() => RunningChanged?.Invoke(false));
     }
 
     private void ShowStatus(MeetingRun meeting, string status) => dispatcher.BeginInvoke(() => meeting.Panel?.SetStatus(status));
@@ -550,5 +576,11 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         /// <summary>Hands a device picked mid-meeting (panel or Settings) to the capture.</summary>
         public Action<ClickyConfiguration>? FollowDeviceSettings { get; set; }
         public volatile bool IsStopping;
+        /// <summary>Stop &amp; save: stops once, and saves again after a failed save.</summary>
+        public MeetingStop Stop { get; set; } = null!;
+        /// <summary>From the start to the first Stop press.</summary>
+        public TimeSpan Duration { get; set; }
+        /// <summary>The notes are saved (or Clicky quit) and the models, processes and fingerprints let go.</summary>
+        public bool IsReleased { get; set; }
     }
 }

@@ -490,10 +490,10 @@ internal sealed class MeetingPanelWindow : Window
         stopButton.IsEnabled = true;
     }
 
-    /// <summary>Saving failed (a full disk, a locked folder): Stop can be tried again.</summary>
+    /// <summary>Saving failed (a full disk, a locked folder): Stop can be tried again, and saves the same notes.</summary>
     public void ShowSaveFailed(string message)
     {
-        SetStatus($"Couldn't save the notes: {message}");
+        SetStatus($"Couldn't save the notes: {message.TrimEnd('.')}. Press Stop & save to try again.");
         stopButton.IsEnabled = true;
     }
 

@@ -552,6 +552,25 @@ public sealed class MeetingSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task Finish_AfterTheFileCouldntBeWritten_WritesTheSameNotesAgain_WithoutASecondNotesPass()
+    {
+        Rig rig = new();
+        rig.Say(MeetingChannel.Them, "Friday works.");
+        Directory.CreateDirectory(folder);
+        string blocked = Path.Combine(folder, "not a folder");
+        await File.WriteAllTextAsync(blocked, "");
+
+        await Assert.ThrowsAnyAsync<IOException>(() =>
+            rig.Session.FinishAsync(blocked, new DateTime(2026, 12, 3, 9, 30, 0), TimeSpan.FromMinutes(5), CancellationToken.None));
+        string notesPath = await rig.Session.FinishAsync(folder, new DateTime(2026, 12, 3, 9, 30, 0), TimeSpan.FromMinutes(5), CancellationToken.None);
+
+        string notes = await File.ReadAllTextAsync(notesPath);
+        Assert.Contains("We agreed the launch date", notes);
+        Assert.Contains("Friday works.", notes);
+        Assert.Single(rig.Notes.Requests);
+    }
+
+    [Fact]
     public async Task Finish_StopsWhenCancelled()
     {
         Rig rig = new(notesReply: _ => throw new OperationCanceledException());
