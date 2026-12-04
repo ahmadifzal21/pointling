@@ -298,7 +298,7 @@ public sealed class WoofSpeakerTests
 
         public async Task PrepareWoofAsync()
         {
-            Speaker.Prepare(new VoiceSettings { TextToSpeech = TextToSpeechEngineKind.WoofJuno, WoofLicenseAccepted = true });
+            Speaker.Prepare(new VoiceSettings { VoiceEngine = TextToSpeechEngineKind.WoofJuno, WoofLicenseAccepted = true });
             for (int wait = 0; !Speaker.IsWoofReady && wait < 500; wait++) await Task.Delay(10);
         }
     }
@@ -327,7 +327,7 @@ public sealed class WoofSpeakerTests
     public async Task PickingWoofWithoutItsLicence_AsksForIt_AndSetsNothingUp()
     {
         Rig rig = new();
-        rig.Speaker.Prepare(new VoiceSettings { TextToSpeech = TextToSpeechEngineKind.WoofJuno });
+        rig.Speaker.Prepare(new VoiceSettings { VoiceEngine = TextToSpeechEngineKind.WoofJuno });
         Assert.Equal(1, rig.LicenseAsks);
         Assert.Equal(0, rig.StartCount);
         Task speaking = rig.Speaker.SpeakLinesAsync(Lines(new SpokenLine("Still Kokoro.")), CancellationToken.None);
@@ -342,7 +342,7 @@ public sealed class WoofSpeakerTests
     {
         Rig rig = new();
         rig.StartGate = new TaskCompletionSource<IWoofVoice>(TaskCreationOptions.RunContinuationsAsynchronously);
-        VoiceSettings woofSettings = new() { TextToSpeech = TextToSpeechEngineKind.WoofJuno, WoofLicenseAccepted = true };
+        VoiceSettings woofSettings = new() { VoiceEngine = TextToSpeechEngineKind.WoofJuno, WoofLicenseAccepted = true };
         rig.Speaker.Prepare(woofSettings);
         rig.Speaker.Prepare(woofSettings); // Still starting: not started twice.
         Assert.Equal(1, rig.StartCount);
@@ -364,6 +364,9 @@ public sealed class WoofSpeakerTests
         Assert.Empty(rig.Kokoro.SpokenTexts);
         Assert.False(rig.Speaker.IsSpeaking);
 
+        rig.Speaker.Prepare(new VoiceSettings { VoiceEngine = TextToSpeechEngineKind.WoofJuno }); // Licence withdrawn: Kokoro, and ask again.
+        Assert.False(rig.Speaker.IsWoofReady);
+        Assert.Equal(1, rig.LicenseAsks);
         rig.Speaker.Prepare(new VoiceSettings()); // Back to Kokoro: Woof stays loaded but Kokoro speaks.
         Assert.False(rig.Speaker.IsWoofReady);
         rig.Speaker.Dispose();

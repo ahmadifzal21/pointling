@@ -513,7 +513,7 @@ internal sealed class ClickyAppParts
             store.UpdateAndSave(configuration =>
             {
                 if (accepted) configuration.Voice.WoofLicenseAccepted = true;
-                else configuration.Voice.TextToSpeech = TextToSpeechEngineKind.Kokoro;
+                else configuration.Voice.VoiceEngine = TextToSpeechEngineKind.Kokoro;
             });
         });
     }

@@ -554,17 +554,17 @@ public sealed class AppShellClickyAppPartsCoverageTests
     public void WoofLicence_IsAskedOnceAtATime_YesAcceptsIt_NoPutsKokoroBack() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();
-        rig.Store.UpdateAndSave(configuration => configuration.Voice.TextToSpeech = TextToSpeechEngineKind.WoofJuno);
+        rig.Store.UpdateAndSave(configuration => configuration.Voice.VoiceEngine = TextToSpeechEngineKind.WoofJuno);
         rig.Parts.AskWoofLicenseSoon();
         rig.Parts.AskWoofLicenseSoon(); // Already asking: not asked twice.
-        PumpUntil(() => rig.WoofLicenseAsks == 1 && rig.Store.CurrentConfiguration.Voice.TextToSpeech == TextToSpeechEngineKind.Kokoro);
+        PumpUntil(() => rig.WoofLicenseAsks == 1 && rig.Store.CurrentConfiguration.Voice.VoiceEngine == TextToSpeechEngineKind.Kokoro);
         Assert.False(rig.Store.CurrentConfiguration.Voice.WoofLicenseAccepted);
 
         rig.WoofLicenseAnswer = true;
-        rig.Store.UpdateAndSave(configuration => configuration.Voice.TextToSpeech = TextToSpeechEngineKind.WoofJuno);
+        rig.Store.UpdateAndSave(configuration => configuration.Voice.VoiceEngine = TextToSpeechEngineKind.WoofJuno);
         rig.Parts.AskWoofLicenseSoon();
         PumpUntil(() => rig.Store.CurrentConfiguration.Voice.WoofLicenseAccepted);
-        Assert.Equal(TextToSpeechEngineKind.WoofJuno, rig.Store.CurrentConfiguration.Voice.TextToSpeech);
+        Assert.Equal(TextToSpeechEngineKind.WoofJuno, rig.Store.CurrentConfiguration.Voice.VoiceEngine);
         Assert.Contains("license@conway.tech", ClickyAppParts.WoofLicenseQuestion);
 
         using PartsRig withoutStore = new(withStore: false);

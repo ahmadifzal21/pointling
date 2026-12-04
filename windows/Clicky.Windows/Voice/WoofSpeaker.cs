@@ -63,13 +63,10 @@ internal sealed class WoofSpeaker : ITextToSpeechSpeaker
     public void Prepare(VoiceSettings voiceSettings)
     {
         kokoro.Prepare(voiceSettings); // The default voice, and the fallback while Woof is set up or if it fails.
-        engine = voiceSettings.TextToSpeech;
+        bool isWoofPicked = voiceSettings.VoiceEngine == TextToSpeechEngineKind.WoofJuno;
+        engine = isWoofPicked && voiceSettings.WoofLicenseAccepted ? TextToSpeechEngineKind.WoofJuno : TextToSpeechEngineKind.Kokoro;
+        if (isWoofPicked && !voiceSettings.WoofLicenseAccepted) LicenseNeeded?.Invoke(); // Never used, even if loaded, without it.
         if (engine != TextToSpeechEngineKind.WoofJuno || woof is not null || starting is { IsCompleted: false }) return;
-        if (!voiceSettings.WoofLicenseAccepted)
-        {
-            LicenseNeeded?.Invoke();
-            return;
-        }
         starting = StartWoofAsync();
     }
 

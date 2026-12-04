@@ -306,9 +306,12 @@ internal static class SettingsCatalog
 
         const string Speaking = "Speaking";
         Choice(VoicePage, Speaking, "Voice engine", "Kokoro, or Woof Juno (Voice by Underdog Woof): non-commercial licence, so a company " +
-            "or paid use needs your own licence from Underdog. Picking it asks you to accept that, then sets it up.", "voice.textToSpeech",
+            "or paid use needs your own licence from Underdog. Picking it asks you to accept that, then sets it up.", "voice.voiceEngine",
             [new("Kokoro", TextToSpeechEngineKind.Kokoro), new("Woof Juno", TextToSpeechEngineKind.WoofJuno)],
-            configuration => configuration.Voice.TextToSpeech, (configuration, value) => configuration.Voice.TextToSpeech = (TextToSpeechEngineKind)value!);
+            configuration => configuration.Voice.VoiceEngine, (configuration, value) => configuration.Voice.VoiceEngine = (TextToSpeechEngineKind)value!);
+        Toggle(VoicePage, Speaking, "Woof Juno licence accepted", "You accepted the Underdog Non-Commercial License 1.0 for Woof Juno. " +
+            "Turning it off stops Clicky using Woof until you accept again.", "voice.woofLicenseAccepted",
+            configuration => configuration.Voice.WoofLicenseAccepted, (configuration, value) => configuration.Voice.WoofLicenseAccepted = value);
         Choice(VoicePage, Speaking, "Kokoro voice", "The voice Clicky speaks with, from the voices folder.", "voice.kokoroVoice",
             kokoroVoiceNames.Select(voiceName => new SettingChoice(voiceName, voiceName)).ToArray(),
             configuration => configuration.Voice.KokoroVoice, (configuration, value) => configuration.Voice.KokoroVoice = (string)value!);

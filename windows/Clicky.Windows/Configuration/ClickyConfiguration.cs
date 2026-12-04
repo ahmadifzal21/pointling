@@ -457,11 +457,11 @@ public sealed class VoiceSettings
     /// <summary>Whisper GGML model name, downloaded on first use (for example "base.en", "small.en"); also Foundry's fallback.</summary>
     public string WhisperModel { get; set; } = "base.en";
 
-    /// <summary>Speech is always Kokoro-82M in-process (KokoroSharp, ONNX on the CPU). Its voice name, e.g. "af_heart", "am_michael", "bf_emma" (the .npy files in the voices folder).</summary>
+    /// <summary>Kokoro-82M (in-process, KokoroSharp, ONNX on the CPU) voice name, used unless Woof Juno speaks, e.g. "af_heart", "am_michael", "bf_emma" (the .npy files in the voices folder).</summary>
     public string KokoroVoice { get; set; } = "af_heart";
 
     /// <summary>Which engine speaks the replies. Kokoro unless the user picks Woof Juno (and accepts its licence).</summary>
-    public TextToSpeechEngineKind TextToSpeech { get; set; } = TextToSpeechEngineKind.Kokoro;
+    public TextToSpeechEngineKind VoiceEngine { get; set; } = TextToSpeechEngineKind.Kokoro;
 
     /// <summary>
     /// Set when the user accepted the Underdog Non-Commercial License on picking Woof Juno; until then Woof is neither set up
