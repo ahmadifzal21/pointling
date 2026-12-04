@@ -388,6 +388,9 @@ public sealed class AppShellClickyAppPartsCoverageTests
     {
         using PartsRig rig = new();
         rig.WirePushToTalk();
+        List<Clicky.Windows.Guide.GuideSignal> guideSignals = [];
+        rig.Parts.GuideSignals = new Clicky.Windows.Guide.GuideSignalHub();
+        rig.Parts.GuideSignals.Published += guideSignals.Add;
 
         rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0);
         rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 0.1);
@@ -405,6 +408,21 @@ public sealed class AppShellClickyAppPartsCoverageTests
         Assert.Equal(0, rig.Mouse.ActiveLeases);
         rig.Transition(PushToTalkShortcutTransition.Released, atSeconds: 5.1); // This release only ends the tap.
         Assert.Equal(0, rig.Mouse.ActiveLeases);
+        // The guide sees the keys go down and up, each gesture, and whether a send ended hands-free listening.
+        Assert.Equal<Clicky.Windows.Guide.GuideSignal>(
+        [
+            new Clicky.Windows.Guide.GuideSignal.ShortcutHeld(true),
+            new Clicky.Windows.Guide.GuideSignal.GestureAction(PushToTalkGestureAction.StartListening, EndsHandsFree: false),
+            new Clicky.Windows.Guide.GuideSignal.ShortcutHeld(false),
+            new Clicky.Windows.Guide.GuideSignal.GestureAction(PushToTalkGestureAction.StopAndDiscard, EndsHandsFree: false),
+            new Clicky.Windows.Guide.GuideSignal.ShortcutHeld(true),
+            new Clicky.Windows.Guide.GuideSignal.GestureAction(PushToTalkGestureAction.StartListening, EndsHandsFree: false),
+            new Clicky.Windows.Guide.GuideSignal.ShortcutHeld(false),
+            new Clicky.Windows.Guide.GuideSignal.HandsFreeStarted(),
+            new Clicky.Windows.Guide.GuideSignal.ShortcutHeld(true),
+            new Clicky.Windows.Guide.GuideSignal.GestureAction(PushToTalkGestureAction.StopAndAnswer, EndsHandsFree: true),
+            new Clicky.Windows.Guide.GuideSignal.ShortcutHeld(false)
+        ], guideSignals);
     });
 
     [Fact]

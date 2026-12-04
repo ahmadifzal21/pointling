@@ -363,7 +363,8 @@ internal sealed partial class ScreenDrawingLayer : Canvas
             Stroke = new SolidColorBrush(InkColor),
             StrokeThickness = 3,
             Fill = new SolidColorBrush(Color.FromArgb(0x1A, InkColor.R, InkColor.G, InkColor.B)),
-            Effect = new DropShadowEffect { Color = InkColor, ShadowDepth = 0, BlurRadius = 14, Opacity = 0.7 },
+            // A soft white halo: the ink alone fails 3:1 contrast on mid-grey backgrounds (WCAG 1.4.11).
+            Effect = new DropShadowEffect { Color = Colors.White, ShadowDepth = 0, BlurRadius = 10, Opacity = 0.85 },
             RenderTransformOrigin = new Point(0.5, 0.5),
             RenderTransform = new ScaleTransform(1, 1)
         };
