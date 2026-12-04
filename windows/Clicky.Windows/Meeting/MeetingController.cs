@@ -23,6 +23,14 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     /// <summary>How long a service has for its last words: when the meeting stops, and when the user switches away from it.</summary>
     private static readonly TimeSpan LastWordsTimeout = TimeSpan.FromSeconds(8);
 
+    /// <summary>
+    /// When Clicky quits mid-meeting: the services' last words, then the notes pass, are cut short so the transcript is saved
+    /// within a few seconds; past <see cref="ExitTimeout"/> quitting goes on without it.
+    /// </summary>
+    private static readonly TimeSpan ExitLastWordsTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan ExitNotesTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ExitTimeout = TimeSpan.FromSeconds(10);
+
     /// <summary>The documents' share of the warm session's prompt: about 30k tokens, under the session's 60k-token limit.</summary>
     internal const int DocumentCharacterLimit = 120_000;
 
@@ -108,7 +116,8 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             string localModel = transcription.GetLocalModel();
             string localName = MeetingTranscriptionSettings.LocalModelName(localModel);
             ShowTranscriber(meeting, MeetingTranscriberChoices.Resolve(transcription, provider));
-            await dispatcher.InvokeAsync(() => { if (meeting.Panel is { } panel) panel.ReadsNames = meeting.Configuration.Meeting.ReadNames; });
+            // Not awaited: quitting waits for start-up on the UI thread.
+            dispatcher.BeginInvoke(() => { if (meeting.Panel is { } panel) panel.ReadsNames = meeting.Configuration.Meeting.ReadNames; });
 
             ShowStatus(meeting, $"Loading the speech model ({localName})…");
             (ISpeechToTextTranscriber engine, Task loaded, Func<bool> isReady) = LocalEngine(localModel, meeting.Configuration.Voice);
@@ -282,7 +291,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         if (route is null) return;
         if (route.IsStreaming) ShowStatus(meeting, $"Getting the last words from {meeting.CloudName}…");
         // Whatever the services never covered (a switched-away one's too) is decoded here, before the notes.
-        await route.FinishAsync(LastWordsTimeout).ConfigureAwait(false);
+        await route.FinishAsync(meeting.LastWordsTimeout).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -294,9 +303,23 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         if (meeting.Session is not { } session) return null;
         ShowStatus(meeting, "Saving the transcript and writing the notes…");
         string notesFilePath = await Task.Run(() => session.FinishAsync(MeetingsFolder(configurationStore.CurrentConfiguration.Meeting),
-            meeting.StartedAt, meeting.Duration, CancellationToken.None)).ConfigureAwait(false);
+            meeting.StartedAt, meeting.Duration, meeting.NotesCancellation.Token)).ConfigureAwait(false);
         Console.WriteLine($"Meeting notes saved ({session.Transcript.Snapshot().Count} lines, {meeting.Duration.TotalMinutes:F0} min).");
         return notesFilePath;
+    }
+
+    /// <summary>
+    /// Clicky is quitting (UI thread): a running meeting is stopped and saved, or a failed save tried again, waiting
+    /// <see cref="ExitTimeout"/> at most; then everything it held is let go, saved or not.
+    /// </summary>
+    public void StopForExit()
+    {
+        if (run is not { } meeting) return;
+        if (!meeting.IsStopping) meeting.LastWordsTimeout = ExitLastWordsTimeout;
+        meeting.NotesCancellation.CancelAfter(ExitNotesTimeout); // The notes pass is cut short; the transcript is saved alone.
+        // Off the UI thread, which waits here: nothing the stop awaits can need it.
+        if (!Task.Run(() => StopAsync(meeting)).Wait(ExitTimeout)) Console.WriteLine("Meeting: Clicky quit before the meeting's notes were saved.");
+        Release(meeting);
     }
 
     /// <summary>Lets go of everything the meeting held, once: the voices' fingerprints, the Claude processes and the models.</summary>
@@ -582,6 +605,10 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         public MeetingStop Stop { get; set; } = null!;
         /// <summary>Loading the models and opening the capture; never fails (a failure is shown on the panel).</summary>
         public Task Starting { get; set; } = Task.CompletedTask;
+        /// <summary>How long the services get for their last words when the meeting stops; shorter when Clicky quits.</summary>
+        public TimeSpan LastWordsTimeout { get; set; } = MeetingController.LastWordsTimeout;
+        /// <summary>Cancelled a few seconds into quitting: the notes pass stops and the transcript is saved alone.</summary>
+        public CancellationTokenSource NotesCancellation { get; } = new();
         /// <summary>From the start to the first Stop press.</summary>
         public TimeSpan Duration { get; set; }
         /// <summary>The notes are saved (or Clicky quit) and the models, processes and fingerprints let go.</summary>

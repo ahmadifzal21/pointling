@@ -571,15 +571,18 @@ public sealed class MeetingSessionTests : IDisposable
     }
 
     [Fact]
-    public async Task Finish_StopsWhenCancelled()
+    public async Task Finish_CutShort_SavesTheTranscriptAlone()
     {
+        using ConsoleCapture console = new();
         Rig rig = new(notesReply: _ => throw new OperationCanceledException());
         rig.Say(MeetingChannel.Them, "Friday works.");
         using CancellationTokenSource cancelled = new();
         cancelled.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            rig.Session.FinishAsync(folder, DateTime.Now, TimeSpan.Zero, cancelled.Token));
+        string notesPath = await rig.Session.FinishAsync(folder, DateTime.Now, TimeSpan.Zero, cancelled.Token);
+
+        Assert.Contains("Friday works.", await File.ReadAllTextAsync(notesPath));
+        Assert.Contains("Meeting: the notes pass failed (OperationCanceledException); saving the transcript alone.", console.Text);
     }
 
     [Fact]

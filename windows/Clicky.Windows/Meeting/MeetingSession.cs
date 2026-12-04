@@ -387,15 +387,16 @@ internal sealed class MeetingSession
 
     /// <summary>
     /// The call has ended: the pieces still waiting are transcribed, then the notes pass runs and the notes file is written
-    /// into <paramref name="meetingsFolder"/>. The transcript is saved even when the notes pass fails. Returns the file's path.
-    /// Called again after the file couldn't be written, it only writes the same notes again.
+    /// into <paramref name="meetingsFolder"/>. The transcript is saved even when the notes pass fails, or is cut short by
+    /// <paramref name="cancellationToken"/> (Clicky quitting). Returns the file's path. Called again after the file couldn't be
+    /// written, it only writes the same notes again.
     /// </summary>
     public async Task<string> FinishAsync(string meetingsFolder, DateTime startedAt, TimeSpan duration, CancellationToken cancellationToken)
     {
         string markdown = await (finishedNotes ??= WriteNotesAsync(startedAt, duration, cancellationToken)).ConfigureAwait(false);
         Directory.CreateDirectory(meetingsFolder);
         string filePath = UniquePath(meetingsFolder, $"{startedAt:yyyy-MM-dd HHmm} meeting");
-        await File.WriteAllTextAsync(filePath, markdown, cancellationToken).ConfigureAwait(false);
+        await File.WriteAllTextAsync(filePath, markdown).ConfigureAwait(false);
         return filePath;
     }
 
@@ -416,7 +417,7 @@ internal sealed class MeetingSession
                     MeetingPrompts.NotesUserPrompt(lines, parts.DocumentNames.Count > 0 ? string.Join(", ", parts.DocumentNames) : null));
                 notesJson = await parts.NotesBackend.GetResponseTextAsync(request, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            catch (Exception exception)
             {
                 Console.WriteLine($"Meeting: the notes pass failed ({exception.GetType().Name}); saving the transcript alone.");
             }

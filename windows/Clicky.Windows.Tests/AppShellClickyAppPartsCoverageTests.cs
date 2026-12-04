@@ -529,6 +529,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
         rig.Store.ConfigurationChanged += rig.Parts.ApplyDictationSettings;
         rig.Store.ConfigurationChanged += rig.Parts.ApplyVoiceSettings;
         rig.Store.ConfigurationChanged += rig.Parts.ApplyHistorySettings;
+        rig.Parts.MeetingController = new Clicky.Windows.Meeting.MeetingController(rig.Store, () => false, Dispatcher.CurrentDispatcher);
 
         rig.Parts.Shutdown();
         rig.Store.UpdateAndSave(configuration =>
@@ -546,6 +547,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
         Assert.True(isCompanionPanelClosed);
         Assert.False(rig.Parts.HistoryPeekWindow!.IsVisible);
         Assert.False(rig.Parts.GlobalMouseHook.IsInstalled);
+        Assert.False(rig.Parts.MeetingController.IsRunning); // No meeting was running: quitting has nothing to save.
     });
 
     /// <summary>Pumps the dispatcher until the condition holds (timers and async continuations run meanwhile), failing after 5 s.</summary>

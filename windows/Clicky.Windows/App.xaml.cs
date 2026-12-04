@@ -215,6 +215,7 @@ public partial class App : Application
         Action<string?> openSettings = [ExcludeFromCodeCoverage] (pageName) => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester, pageName);
         Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,
             openSettings);
+        parts.MeetingController = meetingController;
         trayContextMenu = new TrayContextMenu(clickyConfigurationStore, askAboutScreenRequested: typedScreenQuestionRunner.Run,
             testPointingRequested: pointingTestTour.Run, speakTestLineRequested: parts.SpeakTestLine,
             saveDebugScreenshotsRequested: parts.SaveDebugScreenshots, quitRequested: Shutdown,
@@ -298,6 +299,7 @@ internal sealed class ClickyAppParts
     public HighlightGesture? HighlightGesture { get; set; }
     public Clicky.Windows.Agents.AgentJobManager? AgentJobManager { get; set; }
     public ConversationLog? ConversationLog { get; set; }
+    public Meeting.MeetingController? MeetingController { get; set; }
     public HistoryPeekWindow? HistoryPeekWindow { get; set; }
 
     internal bool IsHandsFreeCapTimerRunning => handsFreeCapTimer.IsEnabled;
@@ -583,6 +585,8 @@ internal sealed class ClickyAppParts
     /// <summary>Clicky is quitting: stop the hooks, child processes and models, and close the windows.</summary>
     public void Shutdown()
     {
+        // First, while the config and Claude are still there: a running meeting's transcript (and notes, if quick) is saved.
+        MeetingController?.StopForExit();
         if (ClickyConfigurationStore is not null)
         {
             ClickyConfigurationStore.ConfigurationChanged -= ApplyShowClickySetting;
