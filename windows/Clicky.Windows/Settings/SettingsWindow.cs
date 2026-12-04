@@ -393,7 +393,7 @@ internal sealed class SettingsWindow : Window
                     ShowMessage(messageText, exception.Message);
                     return;
                 }
-                if (plainKey.Length == 0)
+                if (plainKey.Length == 0 && setting.JsonPath != ApiKeyCheck.ModelCheckedSettingName) // A local answering server needs no key.
                 {
                     ShowMessage(messageText, "There is no key to test.");
                     return;

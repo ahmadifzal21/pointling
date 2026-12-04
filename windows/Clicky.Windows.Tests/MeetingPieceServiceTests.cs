@@ -236,4 +236,77 @@ public sealed class MeetingPieceServiceTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => // Clicky's own client, stopped before it sends anything.
             ApiKeyCheck.CheckAsync("dictation.api.apiKey", "k", configuration, cancelled.Token));
     }
+
+    // ---- The answering API's Test also asks the model ----
+
+    private static ClickyConfiguration AnsweringApi(string model, string format = ApiEndpointSettings.OpenAiFormat) => new()
+    {
+        ApiEndpoint = { BaseUrl = "https://chat.example.com/v1", Model = model, ApiFormat = format }
+    };
+
+    [Fact]
+    public async Task AnsweringKey_ThenOneTinyRequestToTheModel_WithAnImageAndAOneTokenCap()
+    {
+        FakeServer server = new((_, _) => Json(HttpStatusCode.OK, "{}"));
+        Assert.Equal((true, "Works: gpt-test answered (chat.example.com)."),
+            await ApiKeyCheck.CheckAsync("apiEndpoint.apiKey", " sk-secret ", AnsweringApi(" gpt-test "), CancellationToken.None, new HttpClient(server)));
+
+        Assert.Equal(2, server.Requests.Count);
+        Assert.Equal("https://chat.example.com/v1/models", server.Requests[0].Request.RequestUri!.AbsoluteUri);
+        (HttpRequestMessage chat, string body) = server.Requests[1];
+        Assert.Equal((HttpMethod.Post, "https://chat.example.com/v1/chat/completions"), (chat.Method, chat.RequestUri!.AbsoluteUri));
+        Assert.Equal("Bearer sk-secret", chat.Headers.Authorization!.ToString());
+        JsonElement request = JsonDocument.Parse(body).RootElement;
+        Assert.Equal(("gpt-test", 1), (request.GetProperty("model").GetString(), request.GetProperty("max_tokens").GetInt32()));
+        Assert.StartsWith("data:image/jpeg;base64,", request.GetProperty("messages")[1].GetProperty("content")[0].GetProperty("image_url").GetProperty("url").GetString());
+
+        // The Claude format: the Messages API, its headers, an image block.
+        FakeServer claude = new((_, _) => Json(HttpStatusCode.OK, "{}"));
+        Assert.True((await ApiKeyCheck.CheckAsync("apiEndpoint.apiKey", "sk-ant", AnsweringApi("claude-test", ApiEndpointSettings.AnthropicFormat), CancellationToken.None,
+            new HttpClient(claude))).Works);
+        (HttpRequestMessage messages, string messagesBody) = claude.Requests[1];
+        Assert.Equal("https://chat.example.com/v1/messages", messages.RequestUri!.AbsoluteUri);
+        Assert.Equal("sk-ant", messages.Headers.GetValues("x-api-key").Single());
+        JsonElement messagesRequest = JsonDocument.Parse(messagesBody).RootElement;
+        Assert.Equal(1, messagesRequest.GetProperty("max_tokens").GetInt32());
+        Assert.Equal("image", messagesRequest.GetProperty("messages")[0].GetProperty("content")[0].GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task AnsweringKey_WithNoKeyAndNoModel_AsksTheLocalServersLoadedModel()
+    {
+        FakeServer server = new((_, _) => Json(HttpStatusCode.OK, "{}"));
+        ClickyConfiguration local = AnsweringApi("");
+        local.ApiEndpoint.BaseUrl = "http://127.0.0.1:8080/v1";
+        Assert.Equal((true, "Works: the model loaded on 127.0.0.1 answered."),
+            await ApiKeyCheck.CheckAsync("apiEndpoint.apiKey", "", local, CancellationToken.None, new HttpClient(server)));
+        Assert.All(server.Requests, sent => Assert.Null(sent.Request.Headers.Authorization));
+        Assert.False(JsonDocument.Parse(server.Requests[1].Body).RootElement.TryGetProperty("model", out _));
+
+        local.ApiEndpoint.ApiFormat = ApiEndpointSettings.AnthropicFormat;
+        using HttpRequestMessage keyless = ApiKeyCheck.BuildRequest("apiEndpoint.apiKey", "", local);
+        Assert.False(keyless.Headers.Contains("x-api-key"));
+    }
+
+    [Fact]
+    public async Task AnsweringKey_ThatFailsItsOwnCheck_DoesNotAskTheModel()
+    {
+        FakeServer server = new((_, _) => Json(HttpStatusCode.Unauthorized, "{}"));
+        Assert.False((await ApiKeyCheck.CheckAsync("apiEndpoint.apiKey", "k", AnsweringApi("m"), CancellationToken.None, new HttpClient(server))).Works);
+        Assert.Single(server.Requests);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":{"message":"image input is not supported - hint: you may need to provide the mmproj"}}""", "m", "m can't read images; Clicky needs one that can.")]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":{"message":"Vision is unavailable"}}""", "", "This model can't read images; Clicky needs one that can.")]
+    [InlineData(HttpStatusCode.NotFound, """{"error":{"message":"The model `m` does not exist or you do not have access to it."}}""", "m", "chat.example.com has no model m, or your key can't use it.")]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":{"type":"invalid_request_error","message":"model: Field required"}}""", "", "chat.example.com needs a model: fill in API model.")]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":{"message":"model is busy"}}""", "m", "chat.example.com answered HTTP 400: model is busy")]
+    [InlineData(HttpStatusCode.InternalServerError, "", "m", "chat.example.com answered HTTP 500.")]
+    [InlineData(HttpStatusCode.TooManyRequests, """{"error":{"message":"Rate limit for sk-secret"}}""", "m", "chat.example.com answered HTTP 429: Rate limit for •••")]
+    public async Task AnsweringKey_SaysWhatTheModelsAnswerMeans(HttpStatusCode status, string body, string model, string message)
+    {
+        FakeServer server = new((request, _) => request.Method == HttpMethod.Get ? Json(HttpStatusCode.OK, "{}") : Json(status, body));
+        Assert.Equal((false, message), await ApiKeyCheck.CheckAsync("apiEndpoint.apiKey", "sk-secret", AnsweringApi(model), CancellationToken.None, new HttpClient(server)));
+    }
 }
