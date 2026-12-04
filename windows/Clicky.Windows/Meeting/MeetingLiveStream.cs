@@ -370,7 +370,7 @@ internal sealed class ClientMeetingSocket : IMeetingSocket
 
     public Task SendAsync(MeetingSocketMessage message, CancellationToken cancellationToken) => message.Text is { } text
         ? socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, cancellationToken)
-        : socket.SendAsync(message.Binary, WebSocketMessageType.Binary, true, cancellationToken);
+        : socket.SendAsync(message.Binary!, WebSocketMessageType.Binary, true, cancellationToken);
 
     public async Task<string?> ReceiveTextAsync(CancellationToken cancellationToken)
     {
