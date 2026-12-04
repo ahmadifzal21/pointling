@@ -91,9 +91,9 @@ public partial class App : Application
         companionPanelWindow.QuitRequested += Shutdown;
         // The key tester is set where the meeting services are built; while it is null, Settings and the key dialog hide Test.
         // "Test key" in Settings and the key dialog: one cheap authenticated read against the service the key is for.
-        Settings.ApiKeyTester? apiKeyTester = [ExcludeFromCodeCoverage] async (slot, plainKey, cancellationToken) =>
+        Settings.ApiKeyTester? apiKeyTester = [ExcludeFromCodeCoverage] async (slot, plainKey, configuration, cancellationToken) =>
         {
-            (bool works, string message) = await ApiKeyCheck.CheckAsync(slot.SettingName, plainKey, clickyConfigurationStore.CurrentConfiguration, cancellationToken);
+            (bool works, string message) = await ApiKeyCheck.CheckAsync(slot.SettingName, plainKey, configuration, cancellationToken);
             return new Settings.ApiKeyCheckResult(works, message);
         };
         companionPanelWindow.SettingsRequested += [ExcludeFromCodeCoverage] () => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester);

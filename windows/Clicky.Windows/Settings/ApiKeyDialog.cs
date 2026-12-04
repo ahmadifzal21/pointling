@@ -127,9 +127,13 @@ internal sealed class ApiKeyDialog : Window
         {
             TestAndSaveButton.IsEnabled = false;
             SettingsWindow.ShowMessage(MessageText, "Checking the key…", isError: false);
-            ApiKeySlot slot = configurationStore.CurrentConfiguration.ApiKeySlots()
+            // The key goes to the address typed here, not the saved one: a key for one host must never be sent to another.
+            ClickyConfiguration checkedConfiguration = ClickyConfigurationStore.ParseConfigurationJson(
+                ClickyConfigurationStore.SerializeConfigurationJson(configurationStore.CurrentConfiguration));
+            if (BaseUrlBox is { } baseUrlBox) checkedConfiguration.Meeting.Transcription.GetService(provider)!.BaseUrl = baseUrlBox.Text.Trim();
+            ApiKeySlot slot = checkedConfiguration.ApiKeySlots()
                 .Single(keySlot => keySlot.SettingName == $"meeting.transcription.{ClickyConfiguration.ServicePropertyName(provider)}.apiKey");
-            ApiKeyCheckResult checkResult = await SettingsWindow.CheckKeyAsync(tester, slot, plainKey);
+            ApiKeyCheckResult checkResult = await SettingsWindow.CheckKeyAsync(tester, slot, plainKey, checkedConfiguration);
             TestAndSaveButton.IsEnabled = true;
             if (!checkResult.Works)
             {

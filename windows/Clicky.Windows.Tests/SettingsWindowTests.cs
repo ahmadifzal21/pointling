@@ -166,7 +166,7 @@ public sealed class SettingsWindowTests
     {
         List<(string SettingName, string PlainKey)> checks = [];
         ApiKeyCheckResult nextResult = new(true, "Key works");
-        Task<ApiKeyCheckResult> Tester(ApiKeySlot slot, string plainKey, CancellationToken cancellationToken)
+        Task<ApiKeyCheckResult> Tester(ApiKeySlot slot, string plainKey, ClickyConfiguration configuration, CancellationToken cancellationToken)
         {
             checks.Add((slot.SettingName, plainKey));
             return plainKey == "throw" ? throw new InvalidOperationException("sk-secret in an error") : Task.FromResult(nextResult);
@@ -358,7 +358,7 @@ public sealed class SettingsWindowTests
     {
         List<(string SettingName, string PlainKey)> checks = [];
         bool keyWorks = false;
-        Task<ApiKeyCheckResult> Tester(ApiKeySlot slot, string plainKey, CancellationToken cancellationToken)
+        Task<ApiKeyCheckResult> Tester(ApiKeySlot slot, string plainKey, ClickyConfiguration configuration, CancellationToken cancellationToken)
         {
             checks.Add((slot.SettingName, plainKey));
             return Task.FromResult(new ApiKeyCheckResult(keyWorks, keyWorks ? "Key works" : "Key rejected"));
@@ -384,6 +384,31 @@ public sealed class SettingsWindowTests
             Assert.Equal(defaultBaseUrl, rig.Store.CurrentConfiguration.Meeting.Transcription.Deepgram.BaseUrl); // No address box: unchanged.
             Assert.Equal([("meeting.transcription.deepgram.apiKey", "dg-key"), ("meeting.transcription.deepgram.apiKey", "dg-key")], checks);
             Assert.False(dialog.IsVisible);
+        });
+    }
+
+    [Fact]
+    public void KeyDialog_TestsTheKeyAgainstTheTypedAddress_NotTheSavedOne()
+    {
+        List<string> checkedHosts = [];
+        Task<ApiKeyCheckResult> Tester(ApiKeySlot slot, string plainKey, ClickyConfiguration configuration, CancellationToken cancellationToken)
+        {
+            // Builds the request the way App's tester does.
+            using HttpRequestMessage request = ApiKeyCheck.BuildRequest(slot.SettingName, plainKey, configuration);
+            checkedHosts.Add(request.RequestUri!.Host);
+            return Task.FromResult(new ApiKeyCheckResult(false, "Key rejected"));
+        }
+
+        RunWithDialog(MeetingTranscriptionSettings.OpenAiCompatibleProvider, Tester, rig =>
+        {
+            string savedBaseUrl = rig.Store.CurrentConfiguration.Meeting.Transcription.OpenAiCompatible.BaseUrl;
+            rig.Dialog!.KeyBox.Password = "gsk-key";
+            rig.Dialog.BaseUrlBox!.Text = " https://api.groq.com/openai/v1 ";
+
+            StaTestThread.WaitFor(rig.Dialog.TestAndSaveAsync());
+
+            Assert.Equal(["api.groq.com"], checkedHosts);
+            Assert.Equal(savedBaseUrl, rig.Store.CurrentConfiguration.Meeting.Transcription.OpenAiCompatible.BaseUrl); // A rejected key saves nothing.
         });
     }
 

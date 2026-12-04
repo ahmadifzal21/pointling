@@ -14,8 +14,8 @@ namespace Clicky.Windows.Settings;
 /// <summary>What a key check found: whether the service took the key, and a line to show.</summary>
 internal sealed record ApiKeyCheckResult(bool Works, string Message);
 
-/// <summary>Checks a key against its service with one cheap authenticated read.</summary>
-internal delegate Task<ApiKeyCheckResult> ApiKeyTester(ApiKeySlot slot, string plainKey, CancellationToken cancellationToken);
+/// <summary>Checks a key against its service, at the address <paramref name="configuration"/> gives, with one cheap authenticated read.</summary>
+internal delegate Task<ApiKeyCheckResult> ApiKeyTester(ApiKeySlot slot, string plainKey, ClickyConfiguration configuration, CancellationToken cancellationToken);
 
 /// <summary>
 /// Every setting in clicky.config.json on one window: a page list and a search box on the left, the page's settings on the
@@ -400,7 +400,7 @@ internal sealed class SettingsWindow : Window
                 }
                 testButton.IsEnabled = false;
                 ShowMessage(messageText, "Checking the key…", isError: false);
-                ApiKeyCheckResult checkResult = await CheckKeyAsync(tester, setting.KeySlotIn(configurationStore.CurrentConfiguration), plainKey);
+                ApiKeyCheckResult checkResult = await CheckKeyAsync(tester, setting.KeySlotIn(configurationStore.CurrentConfiguration), plainKey, configurationStore.CurrentConfiguration);
                 testButton.IsEnabled = true;
                 ShowMessage(messageText, checkResult.Message, isError: !checkResult.Works);
             };
@@ -417,11 +417,11 @@ internal sealed class SettingsWindow : Window
     }
 
     /// <summary>Runs a key check; a tester that throws shows a plain line (never the exception text, which could echo the key).</summary>
-    internal static async Task<ApiKeyCheckResult> CheckKeyAsync(ApiKeyTester apiKeyTester, ApiKeySlot slot, string plainKey)
+    internal static async Task<ApiKeyCheckResult> CheckKeyAsync(ApiKeyTester apiKeyTester, ApiKeySlot slot, string plainKey, ClickyConfiguration configuration)
     {
         try
         {
-            return await apiKeyTester(slot, plainKey, CancellationToken.None);
+            return await apiKeyTester(slot, plainKey, configuration, CancellationToken.None);
         }
         catch (Exception exception)
         {
