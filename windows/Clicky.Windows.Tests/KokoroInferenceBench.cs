@@ -197,7 +197,7 @@ public sealed class KokoroInferenceBench
                 double maxDiff = 0;
                 foreach (string line in soundLines)
                 {
-                    int[] lineTokens = Tokenizer.Tokenize(KokoroLocalSpeaker.PrepareForSpeech(line), langCode);
+                    int[] lineTokens = Tokenizer.Tokenize(KokoroLocalSpeaker.PrepareForSpeech(line, voice.Name), langCode);
                     float[] on = spinOn.Synthesize(lineTokens, voice.Features, 1f), off = spinOff.Synthesize(lineTokens, voice.Features, 1f);
                     maxDiff = on.Length != off.Length ? double.PositiveInfinity : Math.Max(maxDiff, on.Zip(off, (a, b) => Math.Abs(a - b)).Max());
                 }

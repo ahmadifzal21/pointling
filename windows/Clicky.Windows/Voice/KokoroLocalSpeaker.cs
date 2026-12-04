@@ -114,14 +114,11 @@ internal sealed record KokoroInference(Func<int[], float[,,], float, float[]> Sy
 internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
 {
     /// <summary>
-    /// Text fixes before Kokoro's G2P reads a line. A dollar amount with cents loses its thousands commas: G2P reads "$1,249.50"
-    /// as "one dollar, two hundred forty nine point five zero", but "$1249.50" as "twelve forty nine dollar fifty".
+    /// Text fixes before Kokoro's G2P reads a line: an English voice gets numbers, money, dates, codes and symbols as words
+    /// (<see cref="SpokenText"/>); other languages read their own way.
     /// </summary>
-    internal static string PrepareForSpeech(string text) =>
-        DollarsWithCents().Replace(text, amount => amount.Value.Replace(",", ""));
-
-    [System.Text.RegularExpressions.GeneratedRegex(@"\$\d{1,3}(?:,\d{3})+\.\d{2}\b")]
-    private static partial System.Text.RegularExpressions.Regex DollarsWithCents();
+    internal static string PrepareForSpeech(string text, string voiceName = DefaultVoiceName) =>
+        voiceName is ['a' or 'b', _, '_', ..] ? SpokenText.Spell(text) : text;
 
     public const string DefaultVoiceName = "af_heart";
 
@@ -493,7 +490,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
                 KokoroFirstChunk firstChunk = voiceSettings.KokoroFirstChunk;
                 List<int[]> tokenChunks = await RunExclusiveInferenceAsync(() =>
                 {
-                    int[] tokens = Tokenizer.Tokenize(PrepareForSpeech(spokenLine.Text.Trim()), KokoroLangCodeHelper.GetLangCode(kokoroVoice));
+                    int[] tokens = Tokenizer.Tokenize(PrepareForSpeech(spokenLine.Text.Trim(), kokoroVoice.Name), KokoroLangCodeHelper.GetLangCode(kokoroVoice));
                     return isFirstSynthesizedLine ? SplitFirstLine(tokens, firstChunk, KokoroLangCodeHelper.GetLangCode(kokoroVoice))
                         : SegmentationSystem.SplitToSegments(tokens, new DefaultSegmentationConfig());
                 }, speechCancellationToken);

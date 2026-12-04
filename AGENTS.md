@@ -231,6 +231,7 @@ A C# / .NET 10 WPF port of the Mac app, published by `windows/publish.ps1` as a 
 | `windows/Clicky.Windows/Voice/WhisperModelFile.cs` | ~50 | Validated model name -> ggml file in %LOCALAPPDATA%\Clicky\models, downloaded through `ModelFileDownload` |
 | `windows/Clicky.Windows/Voice/ModelFileDownload.cs` | ~60 | Shared models folder + HTTP download with percent progress via a .part file (Whisper and Kokoro) |
 | `windows/Clicky.Windows/Voice/KokoroLocalSpeaker.cs` | ~330 | `ITextToSpeechSpeaker`, factory (Kokoro only), `KokoroInference` seam, Kokoro download/load/warm-up, voice lookup, own chunked synthesis + NAudio playback with stop, Windows-voice fallback |
+| `windows/Clicky.Windows/Voice/SpokenText.cs` | ~390 | Spells numbers, money, dates, times, codes, file names, abbreviations and symbols as English words before Kokoro reads a line (English voices only, via `PrepareForSpeech`); ordered regex rules, PC date order for slashed dates |
 | `windows/Clicky.Windows/Voice/WindowsBuiltInSpeaker.cs` | ~75 | Fallback voice: WinRT SpeechSynthesizer to WAV, played and stopped with NAudio WaveOutEvent |
 | `windows/Clicky.Windows/Voice/WhisperLocalTranscriber.cs` | ~140 | `ISpeechToTextTranscriber`, factory (Whisper only; AssemblyAI not built), in-process Whisper.net: load once, warm up, swap on setting change, status events |
 | `windows/Clicky.Windows/Voice/MicrophonePrivacy.cs` | ~45 | Reads the microphone ConsentStore keys (device, user, desktop apps) and the fix-it text |

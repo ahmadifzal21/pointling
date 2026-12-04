@@ -71,13 +71,3 @@ public static class KokoroVoices
 {
     public const string Collection = "Kokoro voices";
 }
-
-public class SpeechTextTests
-{
-    [Theory]
-    [InlineData("the total is $1,249.50, about 12.5% more.", "the total is $1249.50, about 12.5% more.")]
-    [InlineData("$1,234,567.89 in total", "$1234567.89 in total")]
-    [InlineData("1,249 rows and $2,000 and $12.99", "1,249 rows and $2,000 and $12.99")] // Only dollar amounts with cents change.
-    public void ADollarAmountWithCents_LosesItsThousandsCommas(string text, string spoken) =>
-        Assert.Equal(spoken, KokoroLocalSpeaker.PrepareForSpeech(text));
-}
