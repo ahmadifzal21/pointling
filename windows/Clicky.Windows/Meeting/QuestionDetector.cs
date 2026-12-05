@@ -1,7 +1,7 @@
 namespace Clicky.Windows.Meeting;
 
 /// <summary>
-/// Cheap gate in front of the automatic live answer: does a finished utterance (Parakeet punctuates, so "?" is usually there)
+/// Cheap gate in front of the automatic live answer: does a finished utterance (Whisper punctuates, so "?" is usually there)
 /// look like a question worth a suggested reply? It only has to keep obvious non-questions away from the LLM; the answer
 /// prompt can still reply PASS for anything that slips through.
 /// </summary>

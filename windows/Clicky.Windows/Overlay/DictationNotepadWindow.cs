@@ -157,7 +157,7 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
     }
 
     /// <summary>
-    /// "Nemotron · Parakeet · API": the same choice as the tray's Dictation model. Radio buttons that never take focus, so a click
+    /// "Nemotron · API": the same choice as the tray's Dictation model. Radio buttons that never take focus, so a click
     /// doesn't pull focus from the app being dictated into; the note being heard keeps its model, the next note gets the new one.
     /// </summary>
     private StackPanel ModelPicker(ClickyConfigurationStore configurationStore)

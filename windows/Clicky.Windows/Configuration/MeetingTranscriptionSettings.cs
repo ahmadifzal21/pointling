@@ -1,7 +1,7 @@
 namespace Clicky.Windows.Configuration;
 
 /// <summary>
-/// What hears a meeting: a local speech model (free, nothing leaves this PC; whisper.cpp base.en by default) or a paid service
+/// What hears a meeting: a local speech model (free, nothing leaves this PC; whisper.cpp base.en) or a paid service
 /// with the user's own key. With a service, both the microphone and the call audio are sent to it; the local model still runs
 /// and fills in when the service can't be reached. A change applies from the next meeting; the meeting panel's source line
 /// switches the running one.
@@ -21,39 +21,18 @@ public sealed class MeetingTranscriptionSettings
     public static readonly IReadOnlyList<string> Providers =
         [LocalProvider, ElevenLabsProvider, AssemblyAiProvider, DeepgramProvider, OpenAiCompatibleProvider, GeminiCompatibleProvider];
 
-    public const string WhisperBaseLocalModel = "whisper-base";
-    public const string WhisperSmallLocalModel = "whisper-small";
-    public const string ParakeetLocalModel = "parakeet";
-
-    public static readonly IReadOnlyList<string> LocalModels = [WhisperBaseLocalModel, WhisperSmallLocalModel, ParakeetLocalModel];
+    /// <summary>
+    /// The local speech model for local meetings and the gaps when a service drops: whisper.cpp base.en, always (10 % word
+    /// errors on human-captioned audio in the 3 Dec benchmark, about 0.5 s a piece). An older <c>localModel</c> key in the
+    /// file ("whisper-small", "parakeet") is ignored.
+    /// </summary>
+    public const string LocalModelName = "Whisper base.en";
 
     /// <summary>"local", "deepgram", "assemblyai", "elevenlabs", "openai-compatible" or "gemini-compatible". Anything else is local.</summary>
     public string Provider { get; set; } = LocalProvider;
 
     /// <summary>The spoken language as an ISO code ("en"), or empty to let the service detect it.</summary>
     public string Language { get; set; } = "en";
-
-    /// <summary>
-    /// The local speech model: "whisper-base" (whisper.cpp base.en, the default: 10 % word errors on human-captioned audio in the
-    /// 3 Dec benchmark, about 0.5 s a piece), "whisper-small" (small.en, about as accurate, slower) or "parakeet" (16 %, the
-    /// steadiest timing; the earlier default). Used for local meetings, and to fill gaps when a service drops.
-    /// </summary>
-    public string LocalModel { get; set; } = WhisperBaseLocalModel;
-
-    /// <summary>The local model as one of <see cref="LocalModels"/>; an unknown or empty value is whisper base.en.</summary>
-    public string GetLocalModel()
-    {
-        string model = (LocalModel ?? "").Trim().ToLowerInvariant();
-        return LocalModels.Contains(model) ? model : WhisperBaseLocalModel;
-    }
-
-    /// <summary>A local model's name for the panel and logs, e.g. "Whisper base.en".</summary>
-    public static string LocalModelName(string localModel) => localModel switch
-    {
-        WhisperSmallLocalModel => "Whisper small.en",
-        ParakeetLocalModel => "Parakeet",
-        _ => "Whisper base.en"
-    };
 
     public MeetingServiceSettings Deepgram { get; set; } = MeetingServiceSettings.DeepgramDefaults();
 

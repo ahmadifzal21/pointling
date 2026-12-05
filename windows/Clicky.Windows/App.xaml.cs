@@ -90,6 +90,8 @@ public partial class App : Application
         SessionEnding += [ExcludeFromCodeCoverage] (_, eventArgs) => Console.WriteLine($"shutdown: session-ending ({eventArgs.ReasonSessionEnding})");
         ModelFileDownload.UseModelsFolder(clickyConfigurationStore.CurrentConfiguration.ModelsFolder);
         Console.WriteLine($"Pointling models folder: {ModelFileDownload.ModelsFolderPath}");
+        string pushToTalkWhisperModel = clickyConfigurationStore.CurrentConfiguration.Voice.WhisperModel;
+        _ = Task.Run([ExcludeFromCodeCoverage] () => RemovedModelCleanup.RunOnce(ModelFileDownload.ModelsFolderPath, pushToTalkWhisperModel));
 
         CompanionPanelWindow companionPanelWindow = new(clickyConfigurationStore);
         System.Diagnostics.Stopwatch gestureClock = System.Diagnostics.Stopwatch.StartNew();
@@ -332,14 +334,21 @@ internal sealed class ClickyAppParts
     private readonly Dispatcher dispatcher;
     private readonly PushToTalkGestureRecognizer pushToTalkGestureRecognizer = new();
     private readonly DispatcherTimer handsFreeCapTimer;
-    private IDictationCorrector? dictationCorrector; // null when dictation polish is off
+    private readonly DispatcherTimer dictationCorrectorIdleTimer;
+    private string? wantedCorrectorModel; // dictation.polishModel, or null when dictation polish is off
+    private IDictationCorrector? dictationCorrector; // null when polish is off, before the first dictation, and after the idle unload
 
     public ClickyAppParts(Dispatcher dispatcher)
     {
         this.dispatcher = dispatcher;
         handsFreeCapTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher);
         handsFreeCapTimer.Tick += (_, _) => ApplyGesture(pushToTalkGestureRecognizer.HandleTimeElapsed(GetGestureTime!()));
+        dictationCorrectorIdleTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher);
+        dictationCorrectorIdleTimer.Tick += (_, _) => UnloadIdleDictationCorrector();
     }
+
+    /// <summary>The correction model is unloaded after this long without dictation; tests shorten it.</summary>
+    internal TimeSpan DictationCorrectorIdleTime { get; init; } = TimeSpan.FromMinutes(10);
 
     /// <summary>One line on the companion panel: a transcript, a model's progress, how a turn ended.</summary>
     public required Action<string> ShowVoiceNote { get; init; }
@@ -518,12 +527,49 @@ internal sealed class ClickyAppParts
         }
     }
 
-    /// <summary>The notepad's corrector, retrying a model that failed to load.</summary>
+    /// <summary>
+    /// The notepad's corrector, asked for as the notepad opens and for every phrase: built and loaded (downloaded the first
+    /// time) on the first ask, a failed load retried, and the 10-minute idle unload counted again from now.
+    /// </summary>
     public IDictationCorrector? PrepareDictationCorrector()
     {
-        dictationCorrector?.Prepare();
+        if (wantedCorrectorModel is null) return null;
+        if (dictationCorrector is null)
+        {
+            string polishModel = wantedCorrectorModel;
+            dictationCorrector = CreateDictationCorrector(polishModel);
+            // Attached before Prepare, which can report at once; the ready line also goes to the log, timed from the load's start.
+            long loadStartTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+            dictationCorrector.StatusChanged += ShowVoiceNoteFromAnyThread;
+            dictationCorrector.StatusChanged += status =>
+            {
+                if (status == "Correction model ready.")
+                    Console.WriteLine($"Correction model ready ({polishModel}) +{System.Diagnostics.Stopwatch.GetElapsedTime(loadStartTimestamp).TotalMilliseconds:F0} ms from load start");
+            };
+        }
+        dictationCorrector.Prepare();
+        dictationCorrectorIdleTimer.Stop();
+        dictationCorrectorIdleTimer.Interval = DictationCorrectorIdleTime;
+        dictationCorrectorIdleTimer.Start();
         return dictationCorrector;
     }
+
+    /// <summary>
+    /// No dictation for <see cref="DictationCorrectorIdleTime"/>: the correction model's memory is freed (Foundry's own unload,
+    /// or LLamaSharp's weights released) and it loads again when the notepad next opens. Never while the notepad listens or a
+    /// download or load is still running; the timer starts over then.
+    /// </summary>
+    internal void UnloadIdleDictationCorrector()
+    {
+        if (DictationNotepadSession?.IsListening == true || dictationCorrector is { IsReady: false }) return; // The timer keeps running.
+        dictationCorrectorIdleTimer.Stop();
+        if (dictationCorrector is null) return;
+        Console.WriteLine($"Correction model ({dictationCorrector.Name}) unloaded after {DictationCorrectorIdleTime.TotalMinutes:0.#} minutes without dictation.");
+        dictationCorrector.Dispose();
+        dictationCorrector = null;
+    }
+
+    internal bool IsDictationCorrectorIdleTimerRunning => dictationCorrectorIdleTimer.IsEnabled;
 
     public void ApplyShowClickySetting(ClickyConfiguration clickyConfiguration)
     {
@@ -662,7 +708,7 @@ internal sealed class ClickyAppParts
 
     /// <summary>
     /// The dictation shortcut (one with a non-modifier key; "" or an invalid one turns it off) and the correction model, which
-    /// is replaced when its setting changes and loads on the next dictation.
+    /// is dropped when its setting changes and loads when the notepad next opens (never at start-up).
     /// </summary>
     public void ApplyDictationSettings(ClickyConfiguration clickyConfiguration)
     {
@@ -675,25 +721,16 @@ internal sealed class ClickyAppParts
         PushToTalkKeyboardHook?.ChangeDictationShortcut(isShortcutValid ? dictationShortcut : null);
 
         string speechModel = settings.SpeechModel.Trim().ToLowerInvariant();
-        if (speechModel is not (DictationSettings.NemotronSpeechModel or DictationSettings.ParakeetSpeechModel or DictationSettings.ApiSpeechModel or ""))
-            Console.WriteLine($"Dictation speechModel \"{settings.SpeechModel}\" isn't \"nemotron\", \"parakeet\" or \"api\"; using nemotron.");
+        if (speechModel is not (DictationSettings.NemotronSpeechModel or DictationSettings.ApiSpeechModel or ""))
+            Console.WriteLine($"Dictation speechModel \"{settings.SpeechModel}\" isn't \"nemotron\" or \"api\"; using nemotron.");
         DictationSpeechToText?.Use(settings);
 
-        string? wantedModel = settings.Polish && settings.PolishModel.Trim().Length > 0 ? settings.PolishModel.Trim() : null;
-        if (wantedModel == dictationCorrector?.Name) return;
+        string? wantedModel = settings.Polish && settings.GetPolishModel().Length > 0 ? settings.GetPolishModel() : null;
+        if (wantedModel == wantedCorrectorModel) return;
+        wantedCorrectorModel = wantedModel;
         dictationCorrector?.Dispose();
-        dictationCorrector = wantedModel is null ? null : CreateDictationCorrector(wantedModel);
-        if (dictationCorrector is null) return;
-        // Attached before Prepare, which can report at once; the ready line also goes to the log, timed from the load's start.
-        long loadStartTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
-        dictationCorrector.StatusChanged += ShowVoiceNoteFromAnyThread;
-        dictationCorrector.StatusChanged += status =>
-        {
-            if (status == "Correction model ready.")
-                Console.WriteLine($"Correction model ready ({wantedModel}) +{System.Diagnostics.Stopwatch.GetElapsedTime(loadStartTimestamp).TotalMilliseconds:F0} ms from load start");
-        };
-        // Loaded now, not on the first dictation: phrases spoken while it loads can't be corrected (13 Nov test).
-        dictationCorrector.Prepare();
+        dictationCorrector = null;
+        dictationCorrectorIdleTimer.Stop();
     }
 
     /// <summary>The panel follows the turn event log (from the start, so nothing is missed) and shows how each turn ended.</summary>

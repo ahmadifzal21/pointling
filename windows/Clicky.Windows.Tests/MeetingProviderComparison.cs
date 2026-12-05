@@ -46,7 +46,7 @@ public sealed class MeetingProviderComparison
         public MeetingSession? Session { get; set; }
         public MeetingLiveStream? Live { get; set; }
 
-        // Piece-based models (Parakeet, Whisper, gpt-transcribe): Silero cuts the sound at pauses, each piece is written in turn.
+        // Piece-based models (Whisper, gpt-transcribe): Silero cuts the sound at pauses, each piece is written in turn.
         public MeetingChannelSegmenter? Segmenter { get; set; }
         public Func<float[], Task<string>>? TranscribePiece { get; set; }
         public System.Threading.Channels.Channel<MeetingAudioPiece> Pieces { get; } = System.Threading.Channels.Channel.CreateUnbounded<MeetingAudioPiece>();
@@ -255,17 +255,11 @@ public sealed class MeetingProviderComparison
         }
     }
 
-    /// <summary>A piece-based model, set up as Clicky sets it up: local Parakeet, local Whisper, or OpenAI's gpt-transcribe.</summary>
+    /// <summary>A piece-based model, set up as Clicky sets it up: local Whisper or OpenAI's gpt-transcribe.</summary>
     private static Func<float[], Task<string>> PieceTranscriber(string provider, ClickyConfiguration configuration, Func<string, string> keyOf)
     {
         switch (provider)
         {
-            case "parakeet":
-                ParakeetTranscriber parakeet = new();
-                parakeet.Prepare(configuration.Voice);
-                parakeet.LoadTask.GetAwaiter().GetResult();
-                Assert.True(parakeet.IsReady, "Parakeet didn't load.");
-                return samples => parakeet.TranscribeAsync(samples, CancellationToken.None);
             case "whisper-small" or "whisper-base":
                 WhisperLocalTranscriber whisper = new();
                 whisper.Prepare(new VoiceSettings { WhisperModel = provider == "whisper-small" ? "small.en" : "base.en" });

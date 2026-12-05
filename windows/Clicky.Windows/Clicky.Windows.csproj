@@ -69,7 +69,7 @@
          the folder its voice files come from; its own copy target is skipped because it copies every language's voices. -->
     <PackageReference Include="KokoroSharp" Version="0.8.4" GeneratePathProperty="true" ExcludeAssets="build;buildTransitive" />
     <PackageReference Include="KokoroSharp.CPU" Version="0.8.4" />
-    <!-- LLamaSharp (MIT) runs GGUF models through llama.cpp: the dictation correction model, qwen2.5-1.5b by default (E12). Vulkan reaches the GPU. -->
+    <!-- LLamaSharp (MIT) runs GGUF models through llama.cpp: the "fast PC" dictation correction model, qwen2.5-1.5b (E12). Vulkan reaches the GPU. -->
     <PackageReference Include="LLamaSharp" Version="0.30.0" />
     <PackageReference Include="LLamaSharp.Backend.Vulkan.Windows" Version="0.30.0" />
     <!-- Foundry Local (MIT, in-process): the live speech model, the default speech-to-text since E10 T10.8. -->

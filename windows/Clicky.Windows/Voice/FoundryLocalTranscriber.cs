@@ -11,14 +11,14 @@ namespace Clicky.Windows.Voice;
 /// shortcut is held so the transcript is ready about 0.3 s after the release (E10 T10.7: 284 ms median on the user's voice,
 /// 8.8% word errors, against Whisper small.en's 722 ms and 11%). The ~700 MB model downloads into Clicky's models folder on
 /// first use. <paramref name="onUnavailable"/> runs (once) when it is downloading or failed to load, so the fallback can get
-/// ready meanwhile.
+/// ready meanwhile; <paramref name="onReady"/> runs once it is loaded and warmed up, so the fallback can go again.
 /// </summary>
-internal sealed class FoundryLocalTranscriber(Action onUnavailable, Func<CancellationToken, Task<ICatalog>> getCatalogAsync,
+internal sealed class FoundryLocalTranscriber(Action onUnavailable, Action onReady, Func<CancellationToken, Task<ICatalog>> getCatalogAsync,
     Func<IModel, FoundryLocalTranscriber.IFoundryStreamingAudio> openStreamingAudio) : ISpeechToTextTranscriber
 {
     public const string ModelAlias = "nemotron-speech-streaming-en-0.6b";
 
-    public FoundryLocalTranscriber(Action onUnavailable) : this(onUnavailable, GetFoundryCatalogAsync, FoundryStreamingAudio.Open)
+    public FoundryLocalTranscriber(Action onUnavailable, Action onReady) : this(onUnavailable, onReady, GetFoundryCatalogAsync, FoundryStreamingAudio.Open)
     {
     }
 
@@ -79,6 +79,7 @@ internal sealed class FoundryLocalTranscriber(Action onUnavailable, Func<Cancell
             await TranscribeAsync(new float[SpeechClip.SampleRateHertz], cancellationToken); // Pays first-run setup now.
             Console.WriteLine($"Foundry Local {model.Id} loaded and warmed up in {loadStopwatch.ElapsedMilliseconds} ms");
             ReportStatus("Live speech model ready.");
+            onReady();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

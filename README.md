@@ -48,8 +48,8 @@ dotnet build Clicky.Windows.sln -c Release
 .\Clicky.Windows\bin\Release\net10.0-windows10.0.22000.0\Pointling.exe
 ```
 
-Pointling appears in the system tray. The first start downloads the speech models (about 0.5 to 1 GB, progress shows in the
-panel). Then hold **Ctrl + Alt**, ask "what am I looking at?", and let go.
+Pointling appears in the system tray. The first start downloads the speech models (about 1.2 GB, progress shows in the
+panel); the dictation clean-up model downloads at your first dictation. Then hold **Ctrl + Alt**, ask "what am I looking at?", and let go.
 
 To make a portable build you can copy to another PC:
 
@@ -93,14 +93,17 @@ Under `dictation` in `clicky.config.json`:
 
 - `shortcut`: default `ctrl+alt+space`. It needs a key besides the modifiers; `""` turns it off.
 - `polish`: `true` (the default) corrects phrases with the local model; `false` keeps the rule cleanup only.
-- `polishModel`: the model for corrections, downloaded the first time Pointling starts with it. To compare models on your
-  PC, run the bench (`$env:CLICKY_DICTATION_BENCH=1; dotnet test --filter DictationPolishBench` in `windows`).
-  - `qwen2.5-1.5b-gguf` (the default): 1.1 GB, through LLamaSharp and Vulkan, about 1.3 s a phrase. It was the most
-    accurate in Pointling's bench (20 of 24 phrases right).
-  - `qwen2.5-0.5b`: about 820 MB, through Foundry Local on the CPU, about 0.3 s a phrase. It's less accurate
-    (17 of 24), so choose it for a slow PC.
-  - Other GGUF names: `qwen2.5-0.5b-gguf`, `gemma-3-1b`, `gemma-3-4b`, `gemma-3-12b`, `gemma-3n-e2b`, `gemma-3n-e4b` and `quill-0.8b`.
-  - Any Foundry Local chat model's alias also works.
+- `polishModel`: the model for corrections (Settings > Dictation > **Polish model**). It downloads at your first dictation,
+  loads when the notepad opens, and is unloaded after 10 minutes without dictation; until it is ready, phrases get the rule
+  cleanup only. To compare models on your PC, run the bench (`$env:CLICKY_DICTATION_BENCH=1; dotnet test --filter DictationPolishBench` in `windows`).
+  - `qwen2.5-0.5b`, **Standard (any PC)**, the default: about 820 MB, through Foundry Local on the CPU, about 0.4 s a
+    phrase (17 of 24 phrases right in Pointling's bench).
+  - `qwen2.5-1.5b-gguf`, **Best quality (fast PC with a graphics card)**: 1.1 GB, through LLamaSharp and Vulkan, about
+    1.3 s a phrase (20 of 24). A settings file written before this change keeps it.
+  - Any Foundry Local chat model's alias also works. The Gemma, Quill and `qwen2.5-0.5b-gguf` models are gone; a settings
+    file that names one gets the default.
+- `speechModel`: `nemotron` (the default, on your PC) or `api`. Have an API key? Dictation can use your API's transcription
+  instead (Settings > Dictation): the note's audio goes to that service and your words appear when you stop.
 - To see dictated text in Pointling's log (each phrase before and after correction), set the top-level `logText` to `true`;
   `dictation.logText` is no longer read.
 
@@ -130,7 +133,7 @@ model, voice, dataset and library Pointling uses, with its license.
 ## License
 
 Pointling's code is open source under the [MIT License](LICENSE); models it downloads have their own licenses listed
-in [CREDITS.md](CREDITS.md), a few of which (Woof Juno, Gemma) restrict how you may use them.
+in [CREDITS.md](CREDITS.md), a few of which (Woof Juno) restrict how you may use them.
 
 - [LICENSE](LICENSE) carries Farza's copyright notice too, for the parts that come from his Clicky.
 - Libraries keep their own licenses as well ([CREDITS.md](CREDITS.md), [LICENSE-APACHE](LICENSE-APACHE)).

@@ -34,9 +34,9 @@ internal static class BackendRoutingPickerRows
 
     /// <summary>What hears the dictation notepad (T14.2g); the notepad shows the same choice as segments.</summary>
     public static BackendRoutingPickerRow DictationModel { get; } = new("Dictation", "Dictation model",
-        [new("Nemotron", DictationSettings.NemotronSpeechModel), new("Parakeet", DictationSettings.ParakeetSpeechModel), new("API", DictationSettings.ApiSpeechModel)],
-        configuration => configuration.Dictation.SpeechModel.Trim().ToLowerInvariant() is DictationSettings.ParakeetSpeechModel or DictationSettings.ApiSpeechModel
-            ? configuration.Dictation.SpeechModel.Trim().ToLowerInvariant() : DictationSettings.NemotronSpeechModel,
+        [new("Nemotron", DictationSettings.NemotronSpeechModel), new("API", DictationSettings.ApiSpeechModel)],
+        configuration => configuration.Dictation.SpeechModel.Trim().ToLowerInvariant() == DictationSettings.ApiSpeechModel
+            ? DictationSettings.ApiSpeechModel : DictationSettings.NemotronSpeechModel,
         (configuration, value) => configuration.Dictation.SpeechModel = (string)value!);
 
     /// <summary>What hears a meeting. Tray only: six choices are too wide for the panel's segments.</summary>
