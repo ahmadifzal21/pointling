@@ -29,12 +29,14 @@ public sealed class VoiceDictationCorrectionCoverageTests : IDisposable
     [Fact]
     public void Create_RunsAKnownGgufModelThroughLLamaSharp_AndAnyOtherAliasThroughFoundry()
     {
-        using IDictationCorrector quill = DictationCorrectors.Create("Quill-0.8B");
+        using IDictationCorrector fastPcModel = DictationCorrectors.Create("Qwen2.5-1.5B-GGUF");
         using IDictationCorrector foundry = DictationCorrectors.Create("phi-4-mini");
+        using IDictationCorrector removedGguf = DictationCorrectors.Create("gemma-3-4b"); // Not a GGUF any more: only a Foundry alias.
 
-        GgufDictationCorrector gguf = Assert.IsType<GgufDictationCorrector>(quill);
-        Assert.Equal("Quill-0.8B", gguf.Name);
-        Assert.Equal(Path.Combine(ModelFileDownload.ModelsFolderPath, "quill-0.8b-Q4_K_M.gguf"), gguf.ModelFilePath);
+        GgufDictationCorrector gguf = Assert.IsType<GgufDictationCorrector>(fastPcModel);
+        Assert.Equal("Qwen2.5-1.5B-GGUF", gguf.Name);
+        Assert.Equal(Path.Combine(ModelFileDownload.ModelsFolderPath, "qwen2.5-1.5b-instruct-q4_k_m.gguf"), gguf.ModelFilePath);
+        Assert.IsType<FoundryDictationCorrector>(removedGguf);
         Assert.False(gguf.IsReady);
         Assert.Equal("phi-4-mini", Assert.IsType<FoundryDictationCorrector>(foundry).Name);
         Assert.False(foundry.IsReady);
@@ -138,8 +140,7 @@ public sealed class VoiceDictationCorrectionCoverageTests : IDisposable
     private static readonly byte[] FakeGgufBytes = [0x47, 0x47, 0x55, 0x46, 1, 2, 3, 4];
     private static readonly string FakeGgufSha256 = Convert.ToHexString(SHA256.HashData(FakeGgufBytes)).ToLowerInvariant();
 
-    private static GgufDictationCorrector.GgufModel FakeGgufModel(bool usesQuillPrompt = false) =>
-        new("someone/tiny-GGUF", "0123abc", "tiny-Q4_K_M.gguf", FakeGgufSha256, usesQuillPrompt);
+    private static GgufDictationCorrector.GgufModel FakeGgufModel() => new("someone/tiny-GGUF", "0123abc", "tiny-Q4_K_M.gguf", FakeGgufSha256);
 
     /// <summary>A loaded model that records what it was asked and answers with <paramref name="reply"/>'s pieces.</summary>
     private sealed class FakeGgufModelRun(Func<string, CancellationToken, IAsyncEnumerable<string>> reply)
@@ -173,9 +174,8 @@ public sealed class VoiceDictationCorrectionCoverageTests : IDisposable
         }
     }
 
-    private GgufDictationCorrector CreateGgufCorrector(FakeGgufModelRun modelRun, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> serve,
-        bool usesQuillPrompt = false) =>
-        new("tiny", FakeGgufModel(usesQuillPrompt), temporaryModelsFolderPath, new HttpClient(new FakeModelServer(serve)), modelRun.LoadAsync);
+    private GgufDictationCorrector CreateGgufCorrector(FakeGgufModelRun modelRun, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> serve) =>
+        new("tiny", FakeGgufModel(), temporaryModelsFolderPath, new HttpClient(new FakeModelServer(serve)), modelRun.LoadAsync);
 
     private static Task<HttpResponseMessage> ServeFakeGguf(HttpRequestMessage request, CancellationToken cancellationToken) =>
         Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(FakeGgufBytes) });
@@ -235,21 +235,17 @@ public sealed class VoiceDictationCorrectionCoverageTests : IDisposable
     }
 
     [Fact]
-    public async Task Gguf_Quill_GetsTheExactPromptFromItsModelCard()
+    public async Task Gguf_AlreadyDownloaded_LoadsWithoutARequest()
     {
         FakeGgufModelRun modelRun = new((_, _) => Pieces("Hi."));
         File.WriteAllBytes(CreateModelsFolderFile("tiny-Q4_K_M.gguf"), FakeGgufBytes); // Already downloaded: no request.
-        using GgufDictationCorrector corrector = CreateGgufCorrector(modelRun, (_, _) => throw new InvalidOperationException("no download expected"),
-            usesQuillPrompt: true);
+        using GgufDictationCorrector corrector = CreateGgufCorrector(modelRun, (_, _) => throw new InvalidOperationException("no download expected"));
         StatusRecorder statuses = new(corrector);
 
         corrector.Prepare();
         Assert.Equal("Correction model ready.", await statuses.WaitAsync());
-        await corrector.CorrectAsync("hi", CancellationToken.None);
 
-        Assert.Equal("<|im_start|>system\nYou clean up dictated text.<|im_end|>\n<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n<think>\n</think>\n",
-            modelRun.Prompts[^1]);
-        Assert.Empty(modelRun.TemplatedMessages);
+        Assert.Equal("Hi.", await corrector.CorrectAsync("hi", CancellationToken.None));
         Assert.DoesNotContain(statuses.Statuses, status => status.StartsWith("Downloading"));
     }
 

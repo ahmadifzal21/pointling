@@ -129,85 +129,17 @@ public sealed class DictationApiTests : IDisposable
 
     // --- Choosing the model ---------------------------------------------------------------------------------------------
 
-    private sealed class FakeParakeet : ISpeechToTextTranscriber
-    {
-        public FakeLiveTranscription? Live { get; set; }
-        public int PrepareCount { get; private set; }
-        public bool IsDisposed { get; private set; }
-        public event Action<string>? StatusChanged { add { } remove { } }
-        public void Prepare(VoiceSettings voiceSettings) => PrepareCount++;
-        public Task<string> TranscribeAsync(float[] samples, CancellationToken cancellationToken) => Task.FromResult("parakeet");
-        public ILiveTranscription? BeginLiveTranscription() => Live;
-        public void Dispose() => IsDisposed = true;
-    }
-
     private static DictationSettings Picked(string speechModel, DictationApiSettings? api = null) => new() { SpeechModel = speechModel, Api = api ?? new DictationApiSettings() };
 
     [Fact]
-    public void Parakeet_LoadsOnlyWhenPicked_AndGoesWhenDropped()
-    {
-        FakeParakeet fakeParakeet = new() { Live = new FakeLiveTranscription(() => Task.FromResult("")) };
-        int created = 0;
-        using DictationSpeechToText dictation = new(new FakeSpeechToTextTranscriber(_ => Task.FromResult("nemotron")), () => { created++; return fakeParakeet; });
-
-        dictation.Use(Picked("nemotron"));
-        Assert.Equal(0, created); // Nemotron is the default: no 670 MB download for anyone who doesn't pick Parakeet.
-
-        dictation.Use(Picked("parakeet"));
-        dictation.Use(Picked("parakeet")); // Any config save: a retry, not a second model.
-        Assert.Equal(1, created);
-        Assert.Equal(2, fakeParakeet.PrepareCount);
-
-        dictation.Use(Picked("nemotron"));
-        Assert.True(fakeParakeet.IsDisposed);
-    }
-
-    [Fact]
-    public async Task SwitchingMidNote_KeepsParakeetUntilTheNoteEnds()
-    {
-        FakeLiveTranscription parakeetNote = new(() => Task.FromResult("heard by parakeet"));
-        FakeParakeet fakeParakeet = new() { Live = parakeetNote };
-        FakeLiveTranscription nemotronNote = new(() => Task.FromResult("heard by nemotron"));
-        using DictationSpeechToText dictation = new(new FakeSpeechToTextTranscriber(_ => Task.FromResult("nemotron")) { BeginLive = () => nemotronNote },
-            () => fakeParakeet);
-        dictation.Use(Picked("parakeet"));
-
-        ILiveTranscription live = dictation.BeginLiveTranscription()!;
-        dictation.Use(Picked("nemotron")); // Clicked in the notepad while talking.
-
-        Assert.False(fakeParakeet.IsDisposed);
-        Assert.Equal("heard by parakeet", await live.FinishAsync(CancellationToken.None));
-        live.Dispose();
-        Assert.True(fakeParakeet.IsDisposed);
-        Assert.Same(nemotronNote, dictation.BeginLiveTranscription()); // The next note is Nemotron's.
-    }
-
-    [Fact]
-    public void PickedBackMidNote_ReusesTheLoadedParakeet()
-    {
-        FakeParakeet fakeParakeet = new() { Live = new FakeLiveTranscription(() => Task.FromResult("")) };
-        int created = 0;
-        using DictationSpeechToText dictation = new(new FakeSpeechToTextTranscriber(_ => Task.FromResult("nemotron")), () => { created++; return fakeParakeet; });
-        dictation.Use(Picked("parakeet"));
-        ILiveTranscription live = dictation.BeginLiveTranscription()!;
-
-        dictation.Use(Picked("nemotron"));
-        dictation.Use(Picked("parakeet"));
-        live.Dispose();
-
-        Assert.Equal(1, created);
-        Assert.False(fakeParakeet.IsDisposed);
-    }
-
-    [Fact]
-    public void ParakeetStillLoading_MeansNemotronHearsTheNote()
+    public void AnOldParakeetChoice_MeansNemotronHearsTheNote()
     {
         FakeLiveTranscription nemotronNote = new(() => Task.FromResult(""));
-        using DictationSpeechToText dictation = new(new FakeSpeechToTextTranscriber(_ => Task.FromResult("nemotron")) { BeginLive = () => nemotronNote },
-            () => new FakeParakeet()); // No live session yet: still downloading.
-        dictation.Use(Picked("parakeet"));
+        using DictationSpeechToText dictation = new(new FakeSpeechToTextTranscriber(_ => Task.FromResult("nemotron")) { BeginLive = () => nemotronNote });
+        dictation.Use(Picked("parakeet")); // Parakeet is gone: a config that still names it gets Nemotron.
 
         Assert.Same(nemotronNote, dictation.BeginLiveTranscription());
+        Assert.Null(dictation.ListeningNotice);
     }
 
     [Fact]
@@ -318,18 +250,18 @@ public sealed class DictationApiTests : IDisposable
         notepad.SetStatus("Listening…");
         List<RadioButton> segments = Descendants<RadioButton>(notepad).ToList();
 
-        Assert.Equal(["Nemotron", "Parakeet", "API"], segments.Select(segment => (string)segment.Content));
+        Assert.Equal(["Nemotron", "API"], segments.Select(segment => (string)segment.Content));
         Assert.All(segments, segment => Assert.False(segment.Focusable));
-        Assert.Equal([true, false, false], segments.Select(segment => segment.IsChecked == true));
+        Assert.Equal([true, false], segments.Select(segment => segment.IsChecked == true));
 
         // As Narrator (and a mouse click, through the radio button's own toggle) selects it.
         ((System.Windows.Automation.Provider.ISelectionItemProvider)new System.Windows.Automation.Peers.RadioButtonAutomationPeer(segments[1])).Select();
-        Assert.Equal("parakeet", store.CurrentConfiguration.Dictation.SpeechModel);
-        Assert.Contains("\"speechModel\": \"parakeet\"", File.ReadAllText(ConfigPath));
-        Assert.Contains(Descendants<TextBlock>(notepad), text => text.Text == "Parakeet hears your next note.");
+        Assert.Equal("api", store.CurrentConfiguration.Dictation.SpeechModel);
+        Assert.Contains("\"speechModel\": \"api\"", File.ReadAllText(ConfigPath));
+        Assert.Contains(Descendants<TextBlock>(notepad), text => text.Text == "API hears your next note.");
 
-        store.UpdateAndSave(configuration => configuration.Dictation.SpeechModel = "api"); // The tray menu.
-        Assert.Equal([false, false, true], segments.Select(segment => segment.IsChecked == true));
+        store.UpdateAndSave(configuration => configuration.Dictation.SpeechModel = "nemotron"); // The tray menu.
+        Assert.Equal([true, false], segments.Select(segment => segment.IsChecked == true));
         notepad.Close();
     });
 

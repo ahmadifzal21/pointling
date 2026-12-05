@@ -7,7 +7,7 @@ using NAudio.Wave;
 namespace Clicky.Windows.Meeting;
 
 /// <summary>
-/// Turns one capture device's buffers into the 16 kHz mono floats Parakeet wants: channels averaged, then resampled with
+/// Turns one capture device's buffers into the 16 kHz mono floats the speech models want: channels averaged, then resampled with
 /// NAudio's WDL resampler. WASAPI shared mode hands over the device's mix format (usually 48 kHz stereo 32-bit float, often
 /// WAVE_FORMAT_EXTENSIBLE), so float and 16/24/32-bit PCM are read. One converter per open device: the resampler keeps state
 /// between buffers, so pieces join without clicks.

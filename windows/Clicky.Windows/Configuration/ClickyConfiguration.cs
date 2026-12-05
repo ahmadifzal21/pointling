@@ -294,7 +294,7 @@ public sealed class MeetingSettings
     /// </summary>
     public bool ReadNames { get; set; } = true;
 
-    /// <summary>What hears the meeting: local Parakeet, or a paid service with your own key.</summary>
+    /// <summary>What hears the meeting: local Whisper base.en, or a paid service with your own key.</summary>
     public MeetingTranscriptionSettings Transcription { get; set; } = new();
 
     /// <summary>
@@ -389,11 +389,26 @@ public sealed class DictationSettings
     public bool Polish { get; set; } = true;
 
     /// <summary>
-    /// The correction model: a GGUF name Clicky knows (run by LLamaSharp) or a Foundry Local alias. qwen2.5-1.5b-gguf was the most
-    /// accurate in the 13 Nov bench (20 of 24 phrases right, 1 refused by the guard) at 1.3 s a phrase (p95 1.6 s), which fits
-    /// the 2 s the stop allows for the last phrase. "qwen2.5-0.5b" (Foundry, 17 of 24, 0.3 s) is the choice for a slow PC.
+    /// The correction model: "qwen2.5-0.5b" (Foundry Local on the CPU, the default: 17 of 24 phrases right in the 13 Nov bench,
+    /// 0.38 s a phrase) or "qwen2.5-1.5b-gguf" (LLamaSharp on the GPU through Vulkan, for a fast PC: 20 of 24 at 1.3 s). Another
+    /// Foundry Local alias works too. It downloads at the first dictation, loads when the notepad opens and is unloaded after
+    /// 10 minutes without dictation. A config written before keeps the model it names.
     /// </summary>
-    public string PolishModel { get; set; } = "qwen2.5-1.5b-gguf";
+    public string PolishModel { get; set; } = StandardPolishModel;
+
+    public const string StandardPolishModel = "qwen2.5-0.5b";
+    public const string FastPcPolishModel = "qwen2.5-1.5b-gguf";
+
+    /// <summary>Correction models Pointling no longer offers; a config naming one gets <see cref="StandardPolishModel"/>.</summary>
+    public static readonly IReadOnlyList<string> RemovedPolishModels =
+        ["gemma-3-1b", "gemma-3-4b", "gemma-3-12b", "gemma-3n-e2b", "gemma-3n-e4b", "quill-0.8b", "qwen2.5-0.5b-gguf"];
+
+    /// <summary>The trimmed <see cref="PolishModel"/>, with a removed model read as <see cref="StandardPolishModel"/>.</summary>
+    public string GetPolishModel()
+    {
+        string polishModel = PolishModel.Trim();
+        return RemovedPolishModels.Contains(polishModel, StringComparer.OrdinalIgnoreCase) ? StandardPolishModel : polishModel;
+    }
 
     /// <summary>A pause this long in speaking ends a phrase, which is then corrected (0.3 to 5 seconds).</summary>
     public double PauseBeforePolishSeconds { get; set; } = 1.2;
@@ -405,14 +420,12 @@ public sealed class DictationSettings
         TimeSpan.FromSeconds(Math.Clamp(PauseBeforePolishSeconds, MinimumPauseBeforePolishSeconds, MaximumPauseBeforePolishSeconds));
 
     public const string NemotronSpeechModel = "nemotron";
-    public const string ParakeetSpeechModel = "parakeet";
     public const string ApiSpeechModel = "api";
 
     /// <summary>
-    /// What hears the dictation: "nemotron" (the default, the same live model as push-to-talk: words appear as you speak),
-    /// "parakeet" (NVIDIA Parakeet TDT 0.6B v3, about 670 MB downloaded on first use: more accurate and it punctuates, but
-    /// words appear phrase by phrase, at each pause), or "api" (the transcription API in <see cref="Api"/>: the audio leaves
-    /// this PC and the words appear when you stop). Until Parakeet has loaded, or when the API fails, dictation uses Nemotron.
+    /// What hears the dictation: "nemotron" (the default, the same live model as push-to-talk: words appear as you speak) or
+    /// "api" (the transcription API in <see cref="Api"/>: the audio leaves this PC and the words appear when you stop). Any
+    /// other value (an older "parakeet" too) is Nemotron; when the API fails, Nemotron hears the note.
     /// </summary>
     public string SpeechModel { get; set; } = NemotronSpeechModel;
 

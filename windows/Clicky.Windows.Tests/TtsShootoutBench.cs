@@ -18,8 +18,8 @@ namespace Clicky.Windows.Tests;
 /// <item>CLICKY_TTS_SHOOTOUT_RENDER=&lt;set folder&gt; (with sentences.json: [{id, text}]): renders every sentence the way Clicky speaks a
 /// reply's first line (Kokoro v1.1-zh, the configured voice, PrepareForSpeech, the "phrase" first chunk, Clicky's pauses) into
 /// &lt;set&gt;/kokoro/*.wav, and the timings into &lt;set&gt;/kokoro/timings.json. CLICKY_TTS_SHOOTOUT_ROUNDS repeats the timing (default 1).</item>
-/// <item>CLICKY_TTS_SHOOTOUT_ASR=&lt;set folder&gt;: transcribes each &lt;set&gt;/&lt;system&gt;/*.wav with Parakeet TDT 0.6B v3 and Whisper small.en
-/// (the app's two local recognizers) into &lt;set&gt;/&lt;system&gt;/asr.json. A system that has asr.json already is skipped.</item>
+/// <item>CLICKY_TTS_SHOOTOUT_ASR=&lt;set folder&gt;: transcribes each &lt;set&gt;/&lt;system&gt;/*.wav with Whisper small.en
+/// into &lt;set&gt;/&lt;system&gt;/asr.json. A system that has asr.json already is skipped.</item>
 /// </list>
 /// CLICKY_MODELS_FOLDER points at the models (default: the app's default folder).
 /// </summary>
@@ -104,7 +104,6 @@ public sealed class TtsShootoutBench
     {
         if (Environment.GetEnvironmentVariable("CLICKY_TTS_SHOOTOUT_ASR") is not { Length: > 0 } setFolder) return;
         ModelFileDownload.UseModelsFolder(Environment.GetEnvironmentVariable("CLICKY_MODELS_FOLDER"));
-        using ParakeetTdtModel parakeet = new(ParakeetTranscriber.ModelFolderPath);
         using WhisperFactory whisperFactory = WhisperFactory.FromPath(Path.Combine(ModelFileDownload.ModelsFolderPath, "ggml-small.en.bin"));
         foreach (string systemFolder in Directory.GetDirectories(setFolder))
         {
@@ -114,13 +113,12 @@ public sealed class TtsShootoutBench
             foreach (string wavFile in Directory.GetFiles(systemFolder, "*.wav").Order())
             {
                 float[] samples = Read16kMono(wavFile);
-                string parakeetText = parakeet.TextOf(parakeet.Transcribe(samples).Select(token => token.Token));
                 // As WhisperLocalTranscriber runs it: a fresh English processor, the clip padded with silence.
                 List<string> segments = [];
                 await using (WhisperProcessor processor = whisperFactory.CreateBuilder().WithLanguage("en").Build())
                     await foreach (SegmentData segment in processor.ProcessAsync(SpeechClip.PadWithSilenceForWhisper(samples)))
                         segments.Add(segment.Text);
-                transcripts[Path.GetFileNameWithoutExtension(wavFile)] = new { parakeet = parakeetText, whisper = SpeechClip.CleanTranscript(segments) };
+                transcripts[Path.GetFileNameWithoutExtension(wavFile)] = new { whisper = SpeechClip.CleanTranscript(segments) };
             }
             File.WriteAllText(asrFile, JsonSerializer.Serialize(transcripts, Json));
             Console.WriteLine($"Transcribed {transcripts.Count} clips in {systemFolder}");

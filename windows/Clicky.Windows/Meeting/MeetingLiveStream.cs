@@ -104,7 +104,7 @@ internal sealed class MeetingStreamClock
 /// <summary>
 /// One audio source streamed live to a transcription service: audio goes out in 100 ms frames as it arrives, finished words
 /// come back as lines on the meeting clock. A dropped connection is retried after 1, 2, 5, 10, then every 30 seconds; the
-/// audio of the gap isn't sent (local Parakeet fills in, see <see cref="MeetingCloudCoverage"/>). A turned-down key stops it
+/// audio of the gap isn't sent (local Whisper fills in, see <see cref="MeetingCloudCoverage"/>). A turned-down key stops it
 /// for good. Nothing is kept: each frame is dropped once sent.
 /// </summary>
 internal sealed class MeetingLiveStream

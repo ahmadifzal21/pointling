@@ -113,14 +113,13 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
                 missingKeyNote = $" No {MeetingTranscriptionSettings.DisplayName(provider)} key is saved, so this PC transcribes it; add the key in Settings.";
                 Console.WriteLine($"Meeting: {provider} has no key; using local transcription.");
             }
-            string localModel = transcription.GetLocalModel();
-            string localName = MeetingTranscriptionSettings.LocalModelName(localModel);
+            const string localName = MeetingTranscriptionSettings.LocalModelName;
             ShowTranscriber(meeting, MeetingTranscriberChoices.Resolve(transcription, provider));
             // Not awaited: quitting waits for start-up on the UI thread.
             _ = dispatcher.BeginInvoke(() => { if (meeting.Panel is { } panel) panel.ReadsNames = meeting.Configuration.Meeting.ReadNames; });
 
             ShowStatus(meeting, $"Loading the speech model ({localName})…");
-            (ISpeechToTextTranscriber engine, Task loaded, Func<bool> isReady) = LocalEngine(localModel, meeting.Configuration.Voice);
+            (ISpeechToTextTranscriber engine, Task loaded, Func<bool> isReady) = LocalEngine();
             meeting.LocalEngine = engine;
             engine.StatusChanged += status => ShowStatus(meeting, status);
             await loaded.ConfigureAwait(false);
@@ -428,19 +427,13 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     }
 
     /// <summary>
-    /// The local speech model the settings name, starting to load: whisper.cpp base.en or small.en (on the GPU through Vulkan when it
-    /// can), or Parakeet. Each meeting gets its own instance, released when it ends.
+    /// The local speech model, starting to load: whisper.cpp base.en (on the GPU through Vulkan when it can). Each meeting gets
+    /// its own instance, released when it ends.
     /// </summary>
-    private static (ISpeechToTextTranscriber Engine, Task Loaded, Func<bool> IsReady) LocalEngine(string localModel, VoiceSettings voice)
+    private static (ISpeechToTextTranscriber Engine, Task Loaded, Func<bool> IsReady) LocalEngine()
     {
-        if (localModel == MeetingTranscriptionSettings.ParakeetLocalModel)
-        {
-            ParakeetTranscriber parakeet = new();
-            parakeet.Prepare(voice);
-            return (parakeet, parakeet.LoadTask, () => parakeet.IsReady);
-        }
         WhisperLocalTranscriber whisper = new();
-        whisper.Prepare(new VoiceSettings { WhisperModel = localModel == MeetingTranscriptionSettings.WhisperSmallLocalModel ? "small.en" : "base.en" });
+        whisper.Prepare(new VoiceSettings { WhisperModel = "base.en" });
         return (whisper, whisper.LoadTask, () => whisper.IsReady);
     }
 
@@ -597,7 +590,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         public MeetingTranscriberRoute? Route { get; set; }
         /// <summary>The provider picked for this meeting: from the settings, then from the panel's list.</summary>
         public volatile string Provider = configuration.Meeting.Transcription.GetProvider();
-        public string LocalName { get; } = MeetingTranscriptionSettings.LocalModelName(configuration.Meeting.Transcription.GetLocalModel());
+        public string LocalName { get; } = MeetingTranscriptionSettings.LocalModelName;
         public Func<float[], string>? TranscribeLocally { get; set; }
         public volatile string? CloudName;
         public volatile bool PeopleCountSetByUser;

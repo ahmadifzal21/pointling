@@ -10,7 +10,7 @@ namespace Clicky.Windows.Tests;
 
 /// <summary>
 /// Opt-in (CLICKY_MEETING_E2E=1, audible, about 2 min, calls Claude): a whole meeting through the app's own controller with
-/// the real microphone, sound output, Parakeet, the speaker model and Claude. Two synthetic voices play through the speakers
+/// the real microphone, sound output, Whisper base.en, the speaker model and Claude. Two synthetic voices play through the speakers
 /// as "the call": a greeting, then a question the meeting document answers. Checks the transcript, the live suggestion and
 /// the notes file. Uses a copy of the user's config in memory and a temporary meetings folder; saves no audio.
 /// </summary>

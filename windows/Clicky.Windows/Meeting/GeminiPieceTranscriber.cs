@@ -90,7 +90,7 @@ internal sealed class GeminiPieceTranscriber
 }
 
 /// <summary>
-/// A meeting heard piece by piece by a cloud service (OpenAI-compatible or Gemini), with local Parakeet when the service fails
+/// A meeting heard piece by piece by a cloud service (OpenAI-compatible or Gemini), with local Whisper when the service fails
 /// for a piece. A turned-down key switches the rest of the meeting to local; any other failure only affects that piece.
 /// </summary>
 internal sealed class MeetingPieceTranscriber(string serviceName, Func<float[], CancellationToken, Task<string>> transcribeInCloud,

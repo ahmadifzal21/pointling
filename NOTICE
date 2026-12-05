@@ -7,5 +7,5 @@ endorsed by Farza, Humansongs, Inc. or HeyClicky.
 
 Pointling's code is under the MIT License (LICENSE), which carries both Pointling's copyright notice and Farza's for
 the parts derived from his Clicky. The models Pointling downloads keep their own licences; some restrict use (e.g. the
-optional Woof Juno voice is non-commercial; Gemma has its own terms) - see CREDITS.md. Libraries also keep their own
+optional Woof Juno voice is non-commercial) - see CREDITS.md. Libraries also keep their own
 licences (CREDITS.md, LICENSE-APACHE).

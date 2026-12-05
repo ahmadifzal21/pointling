@@ -72,17 +72,17 @@ public sealed class BackendRoutingPickerRowsTests
 
     [Theory]
     [InlineData("nemotron", "Nemotron")]
-    [InlineData("Parakeet ", "Parakeet")]
+    [InlineData(" API ", "API")]
     [InlineData("api", "API")]
-    [InlineData("typo", "Nemotron")] // Dictation uses Nemotron for anything else, and its choice shows checked.
+    [InlineData("parakeet", "Nemotron")] // Parakeet is gone: dictation uses Nemotron for anything else, and its choice shows checked.
     public void DictationRow_ShowsAndWritesTheSpeechModel(string speechModel, string selectedLabel)
     {
         ClickyConfiguration clickyConfiguration = new() { Dictation = new DictationSettings { SpeechModel = speechModel } };
         BackendRoutingPickerRow dictationRow = BackendRoutingPickerRows.DictationModel;
 
         Assert.Equal(selectedLabel, dictationRow.Options.Single(option => dictationRow.IsSelected(clickyConfiguration, option)).Label);
-        dictationRow.SetSelectedValue(clickyConfiguration, "parakeet");
-        Assert.Equal("parakeet", clickyConfiguration.Dictation.SpeechModel);
+        dictationRow.SetSelectedValue(clickyConfiguration, "api");
+        Assert.Equal("api", clickyConfiguration.Dictation.SpeechModel);
     }
 
     [Fact]
