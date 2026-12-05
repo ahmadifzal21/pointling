@@ -181,7 +181,7 @@ internal sealed class SettingsWindow : Window
         foreach (SettingRow row in settingRows) row.Refresh(configuration);
         ConfigurationErrorText.Text = configurationStore.ConfigurationLoadErrorMessage is { } configurationLoadErrorMessage
             ? $"clicky.config.json couldn't be read, so Pointling is using defaults and won't save changes until it's fixed.\n{configurationLoadErrorMessage}"
-            : "";
+            : configurationStore.ConfigurationWarningMessage ?? "";
         ConfigurationErrorBanner.Visibility = ConfigurationErrorText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -228,17 +228,9 @@ internal sealed class SettingsWindow : Window
     /// <returns>True when the file was written (or the change is held in memory because the file has errors).</returns>
     private bool TrySave(SettingDescriptor setting, object? value, TextBlock messageText)
     {
-        try
-        {
-            configurationStore.UpdateAndSave(configuration => setting.Set(configuration, value));
-            ShowMessage(messageText, null);
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            ShowMessage(messageText, $"Couldn't save the config file: {exception.Message}");
-            return false;
-        }
+        string? saveError = configurationStore.UpdateAndSave(configuration => setting.Set(configuration, value));
+        ShowMessage(messageText, saveError is null ? null : $"Couldn't save the config file: {saveError}");
+        return saveError is null;
     }
 
     internal static void ShowMessage(TextBlock messageText, string? message, bool isError = true)

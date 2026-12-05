@@ -43,12 +43,12 @@ internal static class ClaudeCodeCliProtocol
             startInfo.ArgumentList.Add("--allowedTools");
             startInfo.ArgumentList.Add(WebToolNames);
         }
-        if (!string.IsNullOrWhiteSpace(settings.Model))
+        if (CliChatProcess.IsSafeCliValue(settings.Model))
         {
             startInfo.ArgumentList.Add("--model");
             startInfo.ArgumentList.Add(settings.Model);
         }
-        if (!string.IsNullOrWhiteSpace(settings.Effort))
+        if (CliChatProcess.IsSafeCliValue(settings.Effort))
         {
             startInfo.ArgumentList.Add("--effort");
             startInfo.ArgumentList.Add(settings.Effort);
@@ -190,6 +190,7 @@ internal static class ClaudeCodeCliProtocol
             if (authenticationErrors.Any(error => details.Contains(error, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("Claude Code is not logged in or its login has expired. Run 'claude auth login' in a terminal, then try again.");
 
+            details = ErrorText.Redact(details);
             if (details.Length > 1500) details = details[..1500] + "…";
             string reason = exitCode != 0 ? $"exited with code {exitCode}" :
                 finalResult is null ? "did not return a final result" : "could not complete the request";

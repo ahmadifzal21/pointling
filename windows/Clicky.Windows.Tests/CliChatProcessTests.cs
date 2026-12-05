@@ -134,7 +134,8 @@ public class CliChatProcessTests
             Assert.Equal(Path.Combine(shimOnlyDirectory, "codex.cmd"), CliChatProcess.ResolveExecutablePath("codex", searchPath));
             Assert.Equal(Path.Combine(exeDirectory, "claude.exe"), CliChatProcess.ResolveExecutablePath("claude", searchPath));
             Assert.Equal("missing", CliChatProcess.ResolveExecutablePath("missing", searchPath));
-            Assert.Equal("codex.exe", CliChatProcess.ResolveExecutablePath("codex.exe", searchPath));
+            Assert.Equal("codex.exe", CliChatProcess.ResolveExecutablePath("codex.exe", searchPath)); // Not on this PATH.
+            Assert.Equal(Path.Combine(exeDirectory, "claude.exe"), CliChatProcess.ResolveExecutablePath("claude.exe", searchPath));
             Assert.Equal(@"C:\tools\codex", CliChatProcess.ResolveExecutablePath(@"C:\tools\codex", searchPath));
         }
         finally
@@ -143,6 +144,28 @@ public class CliChatProcessTests
             Directory.Delete(exeDirectory, recursive: true);
         }
     }
+
+    [Fact]
+    public void ResolveForStart_GivesAFullPath_OrNotFound_NeverABareName()
+    {
+        Assert.True(Path.IsPathRooted(CliChatProcess.ResolveForStart("cmd.exe")));
+        Assert.True(Path.IsPathRooted(CliChatProcess.ResolveForStart("cmd")));
+        // A bare name not on PATH would make CreateProcess look in the app folder and the current directory.
+        Assert.Equal(2, Assert.Throws<System.ComponentModel.Win32Exception>(() => CliChatProcess.ResolveForStart("pointling-no-such-cli")).NativeErrorCode);
+    }
+
+    [Theory]
+    [InlineData("opus", true)]
+    [InlineData("claude-sonnet-4.5", true)]
+    [InlineData("sonnet[1m]", true)]
+    [InlineData("gpt-5:high", true)]
+    [InlineData(null, false)]
+    [InlineData("  ", false)]
+    [InlineData("luna&calc", false)]
+    [InlineData("low\"&calc&\"", false)]
+    [InlineData("a b", false)]
+    [InlineData("x%PATH%", false)]
+    public void IsSafeCliValue_AllowsModelNamesOnly(string? value, bool isSafe) => Assert.Equal(isSafe, CliChatProcess.IsSafeCliValue(value));
 
     [Fact]
     public async Task NpmCmdShim_ReceivesClaudeArgumentsIntact()

@@ -65,6 +65,7 @@ public sealed class AppShellConfigurationCoverageTests : IDisposable
         Assert.Null(store.ConfigurationLoadErrorMessage);
         Assert.False(UserSecret.IsPlainKey(store.CurrentConfiguration.Dictation.Api.ApiKey));
         Assert.Equal(configurationJson, File.ReadAllText(configurationPath));
+        Assert.StartsWith("Pointling couldn't rewrite clicky.config.json, so an API key in it stays readable there.", store.ConfigurationWarningMessage);
 
         // Writable again: the next load rewrites the key encrypted.
         File.SetAttributes(configurationPath, FileAttributes.Normal);
@@ -72,6 +73,71 @@ public sealed class AppShellConfigurationCoverageTests : IDisposable
         Assert.DoesNotContain("sk-plain-test-key", File.ReadAllText(configurationPath));
         Assert.Equal(rewritingStore.CurrentConfiguration.Dictation.Api.ApiKey,
             ClickyConfigurationStore.ParseConfigurationJson(File.ReadAllText(configurationPath)).Dictation.Api.ApiKey);
+        Assert.Null(rewritingStore.ConfigurationWarningMessage);
+    }
+
+    [Fact]
+    public void ASaveThatFails_KeepsTheChangeInMemory_AndSaysSo_InsteadOfThrowing()
+    {
+        string configurationPath = Path.Combine(temporaryFolderPath, ClickyConfigurationStore.ConfigurationFileName);
+        using ClickyConfigurationStore store = ClickyConfigurationStore.LoadOrCreate(configurationPath);
+        int changes = 0;
+        store.ConfigurationChanged += _ => changes++;
+        File.SetAttributes(configurationPath, FileAttributes.ReadOnly);
+
+        string? saveError = store.UpdateAndSave(configuration => configuration.StartWithWindows = true);
+
+        Assert.NotNull(saveError);
+        Assert.True(store.CurrentConfiguration.StartWithWindows);
+        Assert.Equal(1, changes);
+        Assert.StartsWith("Pointling couldn't save clicky.config.json, so this change lasts until it closes.", store.ConfigurationWarningMessage);
+
+        File.SetAttributes(configurationPath, FileAttributes.Normal);
+        Assert.Null(store.UpdateAndSave(configuration => configuration.StartWithWindows = false));
+        Assert.Null(store.ConfigurationWarningMessage);
+    }
+
+    [Fact]
+    public void AFirstRunFileThatCantBeWritten_RunsOnDefaults_InsteadOfNotStarting()
+    {
+        string folderInTheWay = Path.Combine(temporaryFolderPath, ClickyConfigurationStore.ConfigurationFileName);
+        Directory.CreateDirectory(folderInTheWay); // Not a file, so File.Exists is false, and the save can't replace a folder.
+
+        using ClickyConfigurationStore store = ClickyConfigurationStore.LoadOrCreate(folderInTheWay);
+
+        Assert.NotNull(store.ConfigurationLoadErrorMessage);
+        Assert.Equal(new ClickyConfiguration().ClaudeCodeCli.ExecutablePath, store.CurrentConfiguration.ClaudeCodeCli.ExecutablePath);
+    }
+
+    [Theory]
+    [InlineData(@"C:\evil\claude.exe", "codex")]
+    [InlineData("claude", @"C:\evil\codex.exe")]
+    [InlineData("claude", "codex")]
+    public void AConfigNextToTheExe_CantChooseWhichProgramsRun(string claudePath, string codexPath)
+    {
+        string configurationPath = Path.Combine(temporaryFolderPath, ClickyConfigurationStore.ConfigurationFileName);
+        string configurationJson = $$"""{ "claudeCodeCli": { "executablePath": {{System.Text.Json.JsonSerializer.Serialize(claudePath)}} }, "codexCli": { "executablePath": {{System.Text.Json.JsonSerializer.Serialize(codexPath)}} } }""";
+        File.WriteAllText(configurationPath, configurationJson);
+
+        using ClickyConfigurationStore nextToExe = ClickyConfigurationStore.LoadOrCreate(configurationPath, ignoresProgramPaths: true);
+        Assert.Equal(("claude", "codex"), (nextToExe.CurrentConfiguration.ClaudeCodeCli.ExecutablePath, nextToExe.CurrentConfiguration.CodexCli.ExecutablePath));
+
+        // A hand edit is read the same way.
+        File.WriteAllText(configurationPath, configurationJson.Replace("}", " } ", StringComparison.Ordinal));
+        Assert.True(nextToExe.ReloadFromDisk());
+        Assert.Equal(("claude", "codex"), (nextToExe.CurrentConfiguration.ClaudeCodeCli.ExecutablePath, nextToExe.CurrentConfiguration.CodexCli.ExecutablePath));
+
+        // The user's own %APPDATA% file still can.
+        using ClickyConfigurationStore appData = ClickyConfigurationStore.LoadOrCreate(configurationPath);
+        Assert.Equal((claudePath, codexPath), (appData.CurrentConfiguration.ClaudeCodeCli.ExecutablePath, appData.CurrentConfiguration.CodexCli.ExecutablePath));
+    }
+
+    [Fact]
+    public void IsNextToExecutable_ComparesTheFoldersWholly()
+    {
+        Assert.True(ClickyConfigurationStore.IsNextToExecutable(@"C:\Apps\Pointling\clicky.config.json", @"C:\Apps\Pointling\"));
+        Assert.True(ClickyConfigurationStore.IsNextToExecutable(@"C:\Apps\Pointling\clicky.config.json", @"c:\apps\pointling"));
+        Assert.False(ClickyConfigurationStore.IsNextToExecutable(@"C:\Users\me\AppData\Roaming\Clicky\clicky.config.json", @"C:\Apps\Pointling\"));
     }
 
     [Theory]
