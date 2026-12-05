@@ -320,8 +320,8 @@ public sealed class AppShellClickyAppPartsCoverageTests
             rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: " quill-0.8b "));
             Assert.Empty(rig.CreatedCorrectors); // Never loaded at start-up or on a settings change: only when the notepad asks.
             RecordingCorrector firstCorrector = Assert.IsType<RecordingCorrector>(rig.Parts.PrepareDictationCorrector());
-            Assert.Equal(("qwen2.5-0.5b", 1), (firstCorrector.Name, firstCorrector.PrepareCount)); // Quill is gone: the standard model.
-            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "qwen2.5-0.5b"));
+            Assert.Equal(("qwen2.5-1.5b-gguf", 1), (firstCorrector.Name, firstCorrector.PrepareCount)); // Quill is gone: the default model.
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "qwen2.5-1.5b-gguf"));
             Assert.Same(firstCorrector, rig.Parts.PrepareDictationCorrector());
             Assert.Single(rig.CreatedCorrectors);
             Assert.Equal(2, firstCorrector.PrepareCount); // Asking for it retries a failed load.
@@ -332,19 +332,19 @@ public sealed class AppShellClickyAppPartsCoverageTests
                 firstCorrector.RaiseStatus("Correction model ready.");
                 StaTestThread.DrainDispatcher();
                 Assert.Equal(["Loading correction model...", "Correction model ready."], rig.VoiceNotes);
-                Assert.Matches(@"Correction model ready \(qwen2\.5-0\.5b\) \+\d+ ms from load start", console.Text);
+                Assert.Matches(@"Correction model ready \(qwen2\.5-1\.5b-gguf\) \+\d+ ms from load start", console.Text);
                 Assert.DoesNotContain("Loading correction model", console.Text); // Only the ready line is logged.
             }
 
-            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "qwen2.5-1.5b-gguf"));
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "qwen2.5-0.5b"));
             Assert.True(firstCorrector.IsDisposed);
-            Assert.Equal("qwen2.5-1.5b-gguf", rig.Parts.PrepareDictationCorrector()!.Name);
+            Assert.Equal("qwen2.5-0.5b", rig.Parts.PrepareDictationCorrector()!.Name);
             Assert.Equal(2, rig.CreatedCorrectors.Count);
 
             using (ConsoleCapture console = new())
             {
                 rig.Parts.UnloadIdleDictationCorrector(); // No notepad at all: idle, so it goes.
-                Assert.Contains("Correction model (qwen2.5-1.5b-gguf) unloaded after 10 minutes without dictation.", console.Text);
+                Assert.Contains("Correction model (qwen2.5-0.5b) unloaded after 2 minutes without dictation.", console.Text);
             }
             Assert.True(rig.CreatedCorrectors[1].IsDisposed);
             Assert.False(rig.Parts.IsDictationCorrectorIdleTimerRunning);
@@ -364,7 +364,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
     [Fact]
     public void TheCorrectionModel_LoadsAsTheNotepadOpens_AndIsUnloadedWhenIdle_NeverWhileTheNotepadListensOrItIsStillLoading() => StaTestThread.Run(() =>
     {
-        using PartsRig rig = new(dictationCorrectorIdleTime: TimeSpan.FromMilliseconds(30)); // Instead of the real 10 minutes.
+        using PartsRig rig = new(dictationCorrectorIdleTime: TimeSpan.FromMilliseconds(30)); // Instead of the real 2 minutes.
         rig.WirePushToTalk();
         rig.WireNotepad("Note.");
         rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "qwen2.5-0.5b"));
@@ -738,7 +738,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
                 },
                 ShowResultCard = (headline, body) => ResultCards.Add((headline, body)),
                 GetGestureTime = () => GestureTime,
-                DictationCorrectorIdleTime = dictationCorrectorIdleTime ?? TimeSpan.FromMinutes(10),
+                DictationCorrectorIdleTime = dictationCorrectorIdleTime ?? TimeSpan.FromMinutes(2),
                 ClickyConfigurationStore = withStore ? Store : null
             };
         }

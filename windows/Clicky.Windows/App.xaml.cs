@@ -348,7 +348,7 @@ internal sealed class ClickyAppParts
     }
 
     /// <summary>The correction model is unloaded after this long without dictation; tests shorten it.</summary>
-    internal TimeSpan DictationCorrectorIdleTime { get; init; } = TimeSpan.FromMinutes(10);
+    internal TimeSpan DictationCorrectorIdleTime { get; init; } = TimeSpan.FromMinutes(2);
 
     /// <summary>One line on the companion panel: a transcript, a model's progress, how a turn ended.</summary>
     public required Action<string> ShowVoiceNote { get; init; }

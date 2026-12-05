@@ -94,12 +94,13 @@ Under `dictation` in `clicky.config.json`:
 - `shortcut`: default `ctrl+alt+space`. It needs a key besides the modifiers; `""` turns it off.
 - `polish`: `true` (the default) corrects phrases with the local model; `false` keeps the rule cleanup only.
 - `polishModel`: the model for corrections (Settings > Dictation > **Polish model**). It downloads at your first dictation,
-  loads when the notepad opens, and is unloaded after 10 minutes without dictation; until it is ready, phrases get the rule
+  loads when the notepad opens, and is unloaded after 2 minutes without dictation; until it is ready, phrases get the rule
   cleanup only. To compare models on your PC, run the bench (`$env:CLICKY_DICTATION_BENCH=1; dotnet test --filter DictationPolishBench` in `windows`).
-  - `qwen2.5-0.5b`, **Standard (any PC)**, the default: about 820 MB, through Foundry Local on the CPU, about 0.4 s a
-    phrase (17 of 24 phrases right in Pointling's bench).
-  - `qwen2.5-1.5b-gguf`, **Best quality (fast PC with a graphics card)**: 1.1 GB, through LLamaSharp and Vulkan, about
-    1.3 s a phrase (20 of 24). A settings file written before this change keeps it.
+  - `qwen2.5-1.5b-gguf`, **Best quality**, the default: 1.1 GB, through LLamaSharp and Vulkan on the graphics card,
+    about 0.9 s a phrase (20 of 24 phrases right, 17 exactly, in Pointling's bench).
+  - `qwen2.5-0.5b`, **Lighter**, for a PC without a usable graphics card: about 820 MB, through Foundry Local on the CPU,
+    about 1.1 s a phrase (17 of 24, 6 exactly; it often answers the phrase instead of correcting it, and those answers
+    are thrown away).
   - Any Foundry Local chat model's alias also works. The Gemma, Quill and `qwen2.5-0.5b-gguf` models are gone; a settings
     file that names one gets the default.
 - `speechModel`: `nemotron` (the default, on your PC) or `api`. Have an API key? Dictation can use your API's transcription
@@ -177,12 +178,12 @@ ready, the phrase still gets the simple clean-up ("um"s and stutters removed).
 
 | Choice | Model | Measured (24 test phrases) | Time per phrase |
 |---|---|---|---|
-| **Standard** (default, any PC) | Qwen 2.5 0.5B on the CPU (Foundry Local, ~820 MB) | 17/24 right | 0.38 s |
-| **Best quality** (fast PC with a graphics card) | Qwen 2.5 1.5B on the GPU (LLamaSharp, 1.1 GB) | 20/24 right | ~1 s |
+| **Best quality** (default; needs a graphics card) | Qwen 2.5 1.5B on the GPU (LLamaSharp, 1.1 GB) | 20/24 right, 17 exactly | 0.94 s |
+| **Lighter** (PC without a graphics card) | Qwen 2.5 0.5B on the CPU (Foundry Local, ~820 MB) | 17/24 right, 6 exactly (often answers instead of correcting; those answers are thrown away) | 1.12 s |
 | Simple clean-up only | no model | 16/24 right | instant |
 
-The clean-up model downloads on your first dictation, loads when you open the dictation notepad, and unloads after 10
-minutes without dictation.
+The clean-up model downloads on your first dictation, loads when you open the dictation notepad, and unloads after 2
+minutes without dictation (it takes about 4 s to load again).
 
 Removed after testing: Gemma 3 (1B, 4B, 12B), Gemma 3n (E2B, E4B), Quill 0.8B and a second Qwen 0.5B build. None
 beat the two kept models on quality or speed.

@@ -389,25 +389,26 @@ public sealed class DictationSettings
     public bool Polish { get; set; } = true;
 
     /// <summary>
-    /// The correction model: "qwen2.5-0.5b" (Foundry Local on the CPU, the default: 17 of 24 phrases right in the 13 Nov bench,
-    /// 0.38 s a phrase) or "qwen2.5-1.5b-gguf" (LLamaSharp on the GPU through Vulkan, for a fast PC: 20 of 24 at 1.3 s). Another
-    /// Foundry Local alias works too. It downloads at the first dictation, loads when the notepad opens and is unloaded after
-    /// 10 minutes without dictation. A config written before keeps the model it names.
+    /// The correction model: "qwen2.5-1.5b-gguf" (LLamaSharp on the GPU through Vulkan, the default: 20 of 24 phrases right,
+    /// 17 exactly, 0.94 s a phrase in the 1 Dec bench) or "qwen2.5-0.5b" (Foundry Local on the CPU, for a PC without a usable
+    /// graphics card: 17 of 24, 6 exactly; it often answers the phrase instead of correcting it, which the guard rejects).
+    /// Another Foundry Local alias works too. It downloads at the first dictation, loads when the notepad opens and is unloaded
+    /// after 2 minutes without dictation. A config written before keeps the model it names.
     /// </summary>
-    public string PolishModel { get; set; } = StandardPolishModel;
+    public string PolishModel { get; set; } = BestPolishModel;
 
-    public const string StandardPolishModel = "qwen2.5-0.5b";
-    public const string FastPcPolishModel = "qwen2.5-1.5b-gguf";
+    public const string BestPolishModel = "qwen2.5-1.5b-gguf";
+    public const string LightPolishModel = "qwen2.5-0.5b";
 
-    /// <summary>Correction models Pointling no longer offers; a config naming one gets <see cref="StandardPolishModel"/>.</summary>
+    /// <summary>Correction models Pointling no longer offers; a config naming one gets <see cref="BestPolishModel"/>.</summary>
     public static readonly IReadOnlyList<string> RemovedPolishModels =
         ["gemma-3-1b", "gemma-3-4b", "gemma-3-12b", "gemma-3n-e2b", "gemma-3n-e4b", "quill-0.8b", "qwen2.5-0.5b-gguf"];
 
-    /// <summary>The trimmed <see cref="PolishModel"/>, with a removed model read as <see cref="StandardPolishModel"/>.</summary>
+    /// <summary>The trimmed <see cref="PolishModel"/>, with a removed model read as <see cref="BestPolishModel"/>.</summary>
     public string GetPolishModel()
     {
         string polishModel = PolishModel.Trim();
-        return RemovedPolishModels.Contains(polishModel, StringComparer.OrdinalIgnoreCase) ? StandardPolishModel : polishModel;
+        return RemovedPolishModels.Contains(polishModel, StringComparer.OrdinalIgnoreCase) ? BestPolishModel : polishModel;
     }
 
     /// <summary>A pause this long in speaking ends a phrase, which is then corrected (0.3 to 5 seconds).</summary>

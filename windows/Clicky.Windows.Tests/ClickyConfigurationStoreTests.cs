@@ -140,15 +140,15 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
     }
 
     [Theory]
-    [InlineData("qwen2.5-1.5b-gguf", "qwen2.5-1.5b-gguf")] // A config written before keeps the fast-PC model it names.
-    [InlineData(" qwen2.5-0.5b ", "qwen2.5-0.5b")]
+    [InlineData("qwen2.5-1.5b-gguf", "qwen2.5-1.5b-gguf")] // The default.
+    [InlineData(" qwen2.5-0.5b ", "qwen2.5-0.5b")] // A saved lighter choice is kept.
     [InlineData("phi-4-mini", "phi-4-mini")] // Another Foundry Local alias still works.
-    [InlineData("Gemma-3-4b", "qwen2.5-0.5b")]
-    [InlineData("quill-0.8b", "qwen2.5-0.5b")]
-    [InlineData("qwen2.5-0.5b-gguf", "qwen2.5-0.5b")]
-    public void PolishModel_DefaultsToStandard_KeepsAValidSavedChoice_AndReadsARemovedModelAsStandard(string savedPolishModel, string expected)
+    [InlineData("Gemma-3-4b", "qwen2.5-1.5b-gguf")]
+    [InlineData("quill-0.8b", "qwen2.5-1.5b-gguf")]
+    [InlineData("qwen2.5-0.5b-gguf", "qwen2.5-1.5b-gguf")]
+    public void PolishModel_DefaultsToBestQuality_KeepsAValidSavedChoice_AndReadsARemovedModelAsTheDefault(string savedPolishModel, string expected)
     {
-        Assert.Equal(DictationSettings.StandardPolishModel, new DictationSettings().PolishModel);
+        Assert.Equal(DictationSettings.BestPolishModel, new DictationSettings().PolishModel);
         Assert.Equal(expected, new DictationSettings { PolishModel = savedPolishModel }.GetPolishModel());
     }
 

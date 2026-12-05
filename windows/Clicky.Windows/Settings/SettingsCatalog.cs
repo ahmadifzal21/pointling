@@ -347,8 +347,8 @@ internal static class SettingsCatalog
             "dictation.polish", configuration => configuration.Dictation.Polish, (configuration, value) => configuration.Dictation.Polish = value);
         Choice(DictationPage, Notepad, "Polish model", "The correction model on this PC; it downloads at your first dictation.", "dictation.polishModel",
             [
-                new SettingChoice("Standard (any PC)", DictationSettings.StandardPolishModel),
-                new SettingChoice("Best quality (fast PC with a graphics card)", DictationSettings.FastPcPolishModel)
+                new SettingChoice("Best quality (default; needs a graphics card)", DictationSettings.BestPolishModel),
+                new SettingChoice("Lighter (PC without a graphics card)", DictationSettings.LightPolishModel)
             ],
             configuration => configuration.Dictation.GetPolishModel(), (configuration, value) => configuration.Dictation.PolishModel = (string)value!);
         DecimalNumber(DictationPage, Notepad, "Pause before polish (seconds)", "A pause this long ends a phrase, which is then corrected.",
