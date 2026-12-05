@@ -109,12 +109,11 @@ internal sealed class WoofSetup(string woofFolder, HttpClient httpClient, Func<I
     {
         await ModelFileDownload.DownloadAsync(url, filePath, description,
             percent => report($"Setting up Woof Juno: downloading {Path.GetFileName(filePath)}: {percent}%"), httpClient, cancellationToken);
-        string actualSha256;
-        await using (FileStream file = File.OpenRead(filePath))
-            actualSha256 = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(file, cancellationToken)).ToLowerInvariant();
-        if (actualSha256 == sha256) return;
-        File.Delete(filePath);
-        throw new InvalidOperationException($"{Path.GetFileName(filePath)} from {description} didn't match its checksum, so it was deleted.");
+        try { await ModelFileDownload.VerifyAsync(filePath, sha256, cancellationToken); }
+        catch (InvalidDataException)
+        {
+            throw new InvalidOperationException($"{Path.GetFileName(filePath)} from {description} didn't match its checksum, so it was deleted.");
+        }
     }
 
     private async Task RunCheckedAsync(string executable, IReadOnlyList<string> arguments, string purpose, CancellationToken cancellationToken)

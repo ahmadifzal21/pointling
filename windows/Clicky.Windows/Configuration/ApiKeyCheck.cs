@@ -12,7 +12,11 @@ namespace Clicky.Windows.Configuration;
 internal static class ApiKeyCheck
 {
     // No redirects: the key never goes to a host it wasn't set for.
-    private static readonly HttpClient SharedHttpClient = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+    private static readonly HttpClient SharedHttpClient = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+        MaxResponseContentBufferSize = 1024 * 1024, // A transcript or a key check is far smaller; a bigger answer is refused.
+    };
 
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(15);
 

@@ -28,7 +28,7 @@ internal sealed class ClaudeSessionProcess : IDisposable
         idleSinceTimestamp = timeProvider.GetTimestamp();
         MatchKey = matchKey;
         PromptFilePath = promptFilePath;
-        startInfo.FileName = CliChatProcess.ResolveExecutablePath(startInfo.FileName, Environment.GetEnvironmentVariable("PATH"));
+        startInfo.FileName = CliChatProcess.ResolveForStart(startInfo.FileName);
         process = new Process { StartInfo = startInfo };
         process.Start();
         _ = PumpOutputAsync();
@@ -177,7 +177,7 @@ internal sealed class ClaudeSessionProcess : IDisposable
 
     private string RecentErrors()
     {
-        lock (recentErrorOutput) return recentErrorOutput.Length > 0 ? recentErrorOutput.ToString().Trim() : "no error output";
+        lock (recentErrorOutput) return recentErrorOutput.Length > 0 ? ErrorText.Redact(recentErrorOutput.ToString().Trim()) : "no error output";
     }
 
     private void Kill()

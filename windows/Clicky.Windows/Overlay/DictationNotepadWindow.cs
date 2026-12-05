@@ -385,7 +385,7 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
         base.OnSourceInitialized(eventArgs);
         IntPtr handle = new WindowInteropHelper(this).Handle;
         SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
-        SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE);
+        CaptureExclusion.Exclude(handle, "dictation notepad");
         // Esc cancels while the notepad is open, like the companion panel. A hotkey because the notepad never has focus; it
         // also keeps that Esc from reaching the app being dictated into. It fails if the panel holds Esc: the X still works.
         HwndSource.FromHwnd(handle).AddHook(HandleWindowMessage);
@@ -440,7 +440,6 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_NOACTIVATE = 0x08000000;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
-    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOACTIVATE = 0x0010;
@@ -448,7 +447,6 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
 
     [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowLong(IntPtr handle, int index);
     [DllImport("user32.dll", SetLastError = true)] private static extern int SetWindowLong(IntPtr handle, int index, int newLong);
-    [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowDisplayAffinity(IntPtr handle, uint affinity);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr handle, uint flags);
     [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);

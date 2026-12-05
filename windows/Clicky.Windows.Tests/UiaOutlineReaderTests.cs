@@ -110,13 +110,13 @@ public sealed class UiaOutlineReaderTests
     [Fact]
     public async Task WorkerAndThreadStartupFailuresReleaseTheReadSlot()
     {
-        UiaOutlineReadOperation operation = new();
-        Assert.Null(await operation.ReadAsync(() => throw new InvalidOperationException("Provider disappeared"),
+        UiaReadOperation operation = new("Control outline");
+        Assert.Null(await operation.ReadAsync<UiaOutlineSnapshot>(() => throw new InvalidOperationException("Provider disappeared"),
             TimeSpan.FromSeconds(10)));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => operation.ReadAsync(
+        await Assert.ThrowsAsync<InvalidOperationException>(() => operation.ReadAsync<UiaOutlineSnapshot>(
             () => throw new InvalidOperationException("Must not run"), TimeSpan.FromSeconds(10),
             _ => throw new InvalidOperationException("Thread startup failed")));
-        UiaOutlineSnapshot? snapshot = await operation.ReadAsync(
+        UiaOutlineSnapshot? snapshot = await operation.ReadAsync<UiaOutlineSnapshot>(
             () => new("reused", new Dictionary<string, Rect>()), TimeSpan.FromSeconds(10));
         Assert.Equal("reused", snapshot?.ContextLine);
     }
@@ -292,10 +292,10 @@ public sealed class UiaOutlineReaderTests
     [Fact]
     public async Task CompletedBackgroundReadReleasesItsSlotForTheNextTurn()
     {
-        UiaOutlineReadOperation operation = new();
-        UiaOutlineSnapshot? first = await operation.ReadAsync(
+        UiaReadOperation operation = new("Control outline");
+        UiaOutlineSnapshot? first = await operation.ReadAsync<UiaOutlineSnapshot>(
             () => new("first", new Dictionary<string, Rect>()), TimeSpan.FromSeconds(2));
-        UiaOutlineSnapshot? second = await operation.ReadAsync(
+        UiaOutlineSnapshot? second = await operation.ReadAsync<UiaOutlineSnapshot>(
             () => new("second", new Dictionary<string, Rect>()), TimeSpan.FromSeconds(2));
 
         Assert.Equal("first", first?.ContextLine);
@@ -305,13 +305,13 @@ public sealed class UiaOutlineReaderTests
     [Fact]
     public async Task HungWalkReturnsWithinCallerBudgetAndDoesNotOverlapAnotherWalk()
     {
-        UiaOutlineReadOperation operation = new();
+        UiaReadOperation operation = new("Control outline");
         using ManualResetEventSlim release = new();
         TaskCompletionSource<ApartmentState> started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int calls = 0;
         try
         {
-            Task<UiaOutlineSnapshot?> first = operation.ReadAsync(() =>
+            Task<UiaOutlineSnapshot?> first = operation.ReadAsync<UiaOutlineSnapshot>(() =>
             {
                 Interlocked.Increment(ref calls);
                 started.TrySetResult(Thread.CurrentThread.GetApartmentState());
@@ -321,7 +321,7 @@ public sealed class UiaOutlineReaderTests
             Assert.Equal(ApartmentState.MTA, await started.Task.WaitAsync(TimeSpan.FromSeconds(10)));
             Assert.Null(await first.WaitAsync(TimeSpan.FromSeconds(10)));
             Assert.False(release.IsSet);
-            Assert.Null(await operation.ReadAsync(() =>
+            Assert.Null(await operation.ReadAsync<UiaOutlineSnapshot>(() =>
             {
                 Interlocked.Increment(ref calls);
                 return new("overlap", new Dictionary<string, Rect>());

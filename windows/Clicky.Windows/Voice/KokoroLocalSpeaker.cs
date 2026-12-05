@@ -141,6 +141,8 @@ internal sealed partial class KokoroLocalSpeaker : IKokoroBackup
     private static readonly TimeSpan TrailingSilence = TimeSpan.FromMilliseconds(500);
 
     private const string KokoroModelDownloadUrl = "https://github.com/Lyrcaxis/KokoroSharpBinaries/releases/download/v2.0.0/kokoro.onnx";
+    internal const string KokoroModelSha256 = "0cfd5e79aab70a3d8c1a57dc639835110ddb32c9f5ff4fdd1f4db202ea43bb05"; // GitHub's asset digest.
+    private const long KokoroModelByteCount = 325_508_342;
 
     /// <summary>The voice name, download progress and cancellation -> the model file for that voice (v1.0, or v1.1 for its voices).</summary>
     private readonly Func<string, Action<int>, CancellationToken, Task<string>> ensureModelDownloadedAsync;
@@ -304,15 +306,18 @@ internal sealed partial class KokoroLocalSpeaker : IKokoroBackup
             ModelFileDownload.ModelsFolderPath, cancellationToken);
 
     internal static async Task<string> EnsureModelDownloadedAsync(Action<int> reportDownloadPercent,
-        System.Net.Http.HttpClient modelDownloadHttpClient, string modelsFolderPath, CancellationToken cancellationToken)
+        System.Net.Http.HttpClient modelDownloadHttpClient, string modelsFolderPath, CancellationToken cancellationToken,
+        string modelSha256 = KokoroModelSha256)
     {
         string modelFilePath = Path.Combine(modelsFolderPath, "kokoro-v1.0.onnx");
         if (!File.Exists(modelFilePath))
         {
             await ModelFileDownload.DownloadAsync(KokoroModelDownloadUrl, modelFilePath, "the Kokoro voice model",
-                reportDownloadPercent, modelDownloadHttpClient, cancellationToken);
+                reportDownloadPercent, modelDownloadHttpClient, cancellationToken, maximumByteCount: KokoroModelByteCount);
         }
 
+        // About 1 s for 325 MB, on the background load, never inside a turn.
+        await ModelFileDownload.VerifyAsync(modelFilePath, modelSha256, cancellationToken);
         return modelFilePath;
     }
 
@@ -599,10 +604,15 @@ internal sealed partial class KokoroLocalSpeaker : IKokoroBackup
                 lineInProgress = null;
             }
 
-            QueueSilence(TrailingSilence);
-            while (queuedSpeechAudio.BufferedBytes > 0)
+            // A reply with nothing to pronounce ("🙂") never started playing: queued silence would never drain, and Pointling
+            // would stay "speaking".
+            if (hasStartedPlaying)
             {
-                await Task.Delay(50, speechCancellationToken);
+                QueueSilence(TrailingSilence);
+                while (queuedSpeechAudio.BufferedBytes > 0)
+                {
+                    await Task.Delay(50, speechCancellationToken);
+                }
             }
 
             RunLineStartsThatHavePlayed(); // Everything has played, so every line has started.

@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Text.RegularExpressions;
 
 namespace Clicky.Windows.AI;
 
@@ -9,7 +11,7 @@ namespace Clicky.Windows.AI;
 /// can instead <see cref="Start"/> it at the key press (its start-up then overlaps the user's speech) and
 /// <see cref="SendAsync"/> the request after the release. Dispose kills it (whole tree) if it is still running.
 /// </summary>
-internal sealed class CliChatProcess : IDisposable
+internal sealed partial class CliChatProcess : IDisposable
 {
     private static readonly Action<Process> KillWholeTree = process => process.Kill(entireProcessTree: true);
     private readonly Process process;
@@ -23,7 +25,7 @@ internal sealed class CliChatProcess : IDisposable
     private CliChatProcess(ProcessStartInfo startInfo, bool readsOutputByLine, Action<Process>? killProcessTree = null)
     {
         this.killProcessTree = killProcessTree ?? KillWholeTree;
-        startInfo.FileName = ResolveExecutablePath(startInfo.FileName, Environment.GetEnvironmentVariable("PATH"));
+        startInfo.FileName = ResolveForStart(startInfo.FileName);
         process = new Process { StartInfo = startInfo };
         process.Start();
         standardOutput = readsOutputByLine
@@ -157,22 +159,49 @@ internal sealed class CliChatProcess : IDisposable
 
     /// <summary>
     /// CreateProcess only appends ".exe" to a bare name, but npm installs CLIs as "codex.cmd" / "claude.cmd" shims, so a bare
-    /// name is looked up on PATH as .exe, then .cmd, then .bat. Anything with a directory or extension is used as given.
+    /// name is looked up on PATH as .exe, then .cmd, then .bat, and a name with an extension as it is. Anything with a directory
+    /// is used as given; a name not on PATH comes back as given.
     /// </summary>
     // A .cmd shim runs through cmd.exe, which re-parses arguments: keep every CLI argument single-line and free of % and ^
-    // (prompts go by file or stdin).
+    // (prompts go by file or stdin), and model and effort names pass IsSafeCliValue.
     internal static string ResolveExecutablePath(string fileName, string? searchPath)
     {
-        if (fileName.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]) >= 0 || Path.HasExtension(fileName))
-            return fileName;
+        if (fileName.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]) >= 0) return fileName;
+        string[] extensions = Path.HasExtension(fileName) ? [""] : [".exe", ".cmd", ".bat"];
         foreach (string directory in (searchPath ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            foreach (string extension in (string[])[".exe", ".cmd", ".bat"])
+            foreach (string extension in extensions)
             {
                 string candidatePath = Path.Combine(directory.Trim('"'), fileName + extension);
                 if (File.Exists(candidatePath)) return candidatePath;
             }
         return fileName;
     }
+
+    /// <summary>
+    /// The full path to start, or "not found" (error 2, which the backends already report): given a bare name, CreateProcess
+    /// would also look in Pointling's own folder and the current directory, where a planted claude.exe could wait.
+    /// </summary>
+    internal static string ResolveForStart(string fileName)
+    {
+        string resolved = ResolveExecutablePath(fileName, Environment.GetEnvironmentVariable("PATH"));
+        return Path.IsPathRooted(resolved) ? resolved : throw new Win32Exception(2, $"{fileName} wasn't found on PATH.");
+    }
+
+    /// <summary>
+    /// A model or effort name a CLI may get: letters, digits and . _ : - [ ] only ("sonnet[1m]"). A .cmd shim runs through
+    /// cmd.exe, which parses its arguments again, so "luna&amp;calc" would run calc. Empty means "not set"; anything else is
+    /// dropped with a warning.
+    /// </summary>
+    internal static bool IsSafeCliValue([NotNullWhen(true)] string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        if (SafeCliValueRegex().IsMatch(value)) return true;
+        Trace.TraceWarning($"Ignored a model or effort setting a command line could run: \"{value}\".");
+        return false;
+    }
+
+    [GeneratedRegex(@"^[A-Za-z0-9._:\[\]-]+$")]
+    private static partial Regex SafeCliValueRegex();
 
     private static void KillIfRunning(Process process, Action<Process> killProcessTree)
     {

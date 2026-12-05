@@ -306,14 +306,19 @@ public sealed class AgentsJobManagerCoverageTests : IDisposable
         Assert.Equal("Codex says hi", job.LastMessage);
     }
 
-    // BUG: a field of the wrong JSON type (here a numeric session id) throws InvalidOperationException, which ReadProgress
-    // does not catch; on the process's output thread that is an unhandled exception that ends Clicky.
-    [Fact]
-    public void Progress_ThrowsOnAFieldOfTheWrongType() =>
-        Assert.Throws<InvalidOperationException>(() =>
-        {
-            string? result = null;
-            bool isError = false;
-            AgentJobManager.ReadProgress(new AgentJob("j1", "x", "t", root), """{"type":"system","session_id":5}""", ref result, ref isError);
-        });
+    // A field of the wrong JSON type skips the line instead of throwing on the process's output thread (which would end Pointling).
+    [Theory]
+    [InlineData("""{"type":"system","session_id":5}""")] // InvalidOperationException: a number read as a string.
+    [InlineData("""{"type":"assistant","message":{"content":[{"type":"text"}]}}""")] // KeyNotFoundException: no "text".
+    [InlineData("""{"type":"assistant","message":"just text"}""")] // InvalidOperationException: not an object.
+    public void Progress_SkipsALineWithAFieldOfTheWrongType(string line)
+    {
+        AgentJob job = new("j1", "x", "t", root) { LastMessage = "before" };
+        string? result = null;
+        bool isError = false;
+
+        AgentJobManager.ReadProgress(job, line, ref result, ref isError);
+
+        Assert.Equal(("before", null, null), (job.LastMessage, job.SessionId, result));
+    }
 }

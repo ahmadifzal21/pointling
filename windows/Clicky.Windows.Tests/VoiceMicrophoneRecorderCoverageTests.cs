@@ -151,10 +151,10 @@ public sealed class VoiceMicrophoneRecorderCoverageTests
         Assert.Empty(soundCard.Opened);
     }
 
-    // BUG: a release while the device is still opening (a quick tap) closes the device the next press is about to record on;
-    // the next press then gets no audio. Pinned as it behaves today.
+    // A release while the device is still opening (a quick tap) leaves the device to the next press, which records on it; the
+    // device closes at that press's release.
     [Fact]
-    public void TapThenPressWhileTheDeviceOpens_ClosesTheDeviceUnderTheSecondPress() => StaTestThread.Run(() =>
+    public void TapThenPressWhileTheDeviceOpens_LeavesTheDeviceToTheSecondPress() => StaTestThread.Run(() =>
     {
         using ManualResetEventSlim openGate = new(false);
         FakeSoundCard soundCard = new() { StartGate = openGate };
@@ -173,7 +173,8 @@ public sealed class VoiceMicrophoneRecorderCoverageTests
 
         Assert.Single(soundCard.Opened);
         Assert.True(soundCard.Opened[0].IsDisposed);
-        Assert.Empty(secondRelease.Result);
+        Assert.Empty(tapRelease.Result);
+        Assert.Equal(0.5f, Assert.Single(secondRelease.Result), 0.001f); // Through 16-bit PCM: 0.49997.
     });
 
     [Fact]

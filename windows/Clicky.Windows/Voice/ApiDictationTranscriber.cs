@@ -16,7 +16,11 @@ namespace Clicky.Windows.Voice;
 internal sealed class ApiDictationTranscriber : ISpeechToTextTranscriber
 {
     // No redirects, like the chat API backend: the key never goes to a host it wasn't set for.
-    private static readonly HttpClient SharedHttpClient = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+    private static readonly HttpClient SharedHttpClient = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+        MaxResponseContentBufferSize = 1024 * 1024, // A transcript or a key check is far smaller; a bigger answer is refused.
+    };
 
     private const string DictationApiName = "dictation API";
     private const string DictationSettingPrefix = "dictation.api";

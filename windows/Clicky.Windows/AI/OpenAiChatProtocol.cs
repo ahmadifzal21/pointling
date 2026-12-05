@@ -70,7 +70,7 @@ internal static class OpenAiChatProtocol
             if (eventPayload.TryGetProperty("error", out _))
                 throw new InvalidOperationException($"The API endpoint reported an error mid-answer: {AnthropicMessagesProtocol.DescribeApiError(eventData)}");
             if (eventPayload.TryGetProperty("choices", out JsonElement choices) && choices.ValueKind == JsonValueKind.Array &&
-                choices.GetArrayLength() > 0 && choices[0].TryGetProperty("delta", out JsonElement delta) &&
+                choices.GetArrayLength() > 0 && choices[0].ValueKind == JsonValueKind.Object && choices[0].TryGetProperty("delta", out JsonElement delta) &&
                 delta.ValueKind == JsonValueKind.Object && delta.TryGetProperty("content", out JsonElement content) &&
                 content.ValueKind == JsonValueKind.String && !content.ValueEquals(""))
             {

@@ -143,6 +143,37 @@ public sealed class InputTextInsertionCoverageTests
         Assert.Equal("Text insertion: Inserted, paste key ShiftInsert, restore skipped-no-old-content.", Assert.Single(platform.LogLines));
     }
 
+    [Fact]
+    public async Task ATerminal_GetsTheTextAsOneLine_SoNoLineRunsAsACommand()
+    {
+        FakeTextInsertionPlatform platform = new() { ClassName = "CASCADIA_HOSTING_WINDOW_CLASS" };
+
+        Assert.Equal(TextInsertionResult.Inserted, await TextInsertion.InsertAsync(platform, TargetWindow, "cd temp\r\ndel *.*\nnew note"));
+
+        Assert.Equal("cd temp del *.* new note", platform.ClipboardTextAtPaste);
+    }
+
+    [Fact]
+    public async Task WhenFocusMovesDuringThePasswordCheck_NoKeysAreSent_AndTheTextIsOnlyCopied()
+    {
+        FakeTextInsertionPlatform platform = new() { Clipboard = [Text("old text")], ForegroundAfterPasswordCheck = 9999 };
+
+        Assert.Equal(TextInsertionResult.FocusMoved, await TextInsertion.InsertAsync(platform, TargetWindow, "private note"));
+
+        Assert.Empty(platform.SentKeys);
+        Assert.Equal("private note", platform.ClipboardText);
+    }
+
+    [Fact]
+    public async Task WhenFocusMovesAndTheClipboardIsBusy_NothingIsTyped()
+    {
+        FakeTextInsertionPlatform platform = new() { SetDataFailure = new COMException("busy"), ForegroundAfterPasswordCheck = 9999 };
+
+        Assert.Equal(TextInsertionResult.FocusMoved, await TextInsertion.InsertAsync(platform, TargetWindow, "private note"));
+
+        Assert.Empty(platform.SentKeys);
+    }
+
     [Theory]
     [InlineData("copied by the user meanwhile")]
     [InlineData("dictated")] // The same text copied again is still a new copy: a text comparison would miss it.
@@ -389,7 +420,14 @@ file sealed class FakeTextInsertionPlatform : TextInsertion.ITextInsertionPlatfo
     public bool FocusIsInPasswordBox { get; init; }
     public Exception? PasswordCheckFailure { get; init; }
 
-    public bool FocusIsPassword() => PasswordCheckFailure is null ? FocusIsInPasswordBox : throw PasswordCheckFailure;
+    /// <summary>Another window comes to the front while the password box is checked (that check can take up to 500 ms).</summary>
+    public IntPtr? ForegroundAfterPasswordCheck { get; init; }
+
+    public bool FocusIsPassword()
+    {
+        if (ForegroundAfterPasswordCheck is { } movedTo) Foreground = movedTo;
+        return PasswordCheckFailure is null ? FocusIsInPasswordBox : throw PasswordCheckFailure;
+    }
     public string WindowClassName(IntPtr window) => ClassName;
 
     public IReadOnlyList<ClipboardFormatData> ClipboardFormats()

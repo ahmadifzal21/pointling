@@ -97,7 +97,7 @@ public sealed class AppShellLoggingCoverageTests : IDisposable
 
         Assert.Equal("\r\nx", console.ToString());
         Assert.Equal("\r\n03:04:05.006 x", file.ToString());
-        Assert.Equal((1, 1), (console.FlushCount, file.FlushCount));
+        Assert.Equal((1, 2), (console.FlushCount, file.FlushCount)); // The file also at the line end, not at each character.
         Assert.Equal(Encoding.Unicode, tee.Encoding);
     }
 

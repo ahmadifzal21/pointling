@@ -35,7 +35,7 @@ internal static class UnhandledExceptionHandlers
         eventArgs.SetObserved();
     }
 
-    // One Console line (the log file is AutoFlush, so it survives the crash); allocation-light because memory may be short.
+    // One Console line (the log file is flushed at each line end, so it survives the crash); allocation-light because memory may be short.
     private static void Log(string source, Exception exception) =>
         Console.WriteLine($"Unhandled exception ({source}): {exception.GetType().FullName} HResult=0x{exception.HResult:X8} " +
             $"{exception.Message}{Environment.NewLine}{exception}");

@@ -73,7 +73,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             SetAutoAnswer: isOn => { if (meeting.Session is { } session) session.AutoAnswer = isOn; },
             Stop: () => _ = StopAsync(meeting),
             CopyText: Companion.CompanionActions.Copy,
-            OpenFile: filePath => Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true }),
+            OpenFile: filePath => Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true })?.Dispose(),
             SetPeopleCount: count => SetPeopleCount(meeting, count, setByUser: true),
             SetMicTranscribed: isOn => meeting.MicTranscribedByUser = isOn,
             TranscriberChoices: () => MeetingTranscriberChoices.For(configurationStore.CurrentConfiguration.Meeting.Transcription,

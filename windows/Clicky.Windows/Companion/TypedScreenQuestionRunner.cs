@@ -237,11 +237,20 @@ internal sealed class TypedScreenQuestionRunner(
         set
         {
             memory = value;
-            if (value is not null) TurnContextSources.Add(() => value.ContextLine() is { } line ? [line] : []);
+            ReplaceContextSource(ref memoryContextSource, value is null ? null : () => value.ContextLine() is { } line ? [line] : []);
         }
     }
 
     private CompanionMemory? memory;
+    private Func<IEnumerable<string>>? memoryContextSource;
+
+    /// <summary>Set again, a source replaces its old line instead of adding a second; set to null, it's gone.</summary>
+    private void ReplaceContextSource(ref Func<IEnumerable<string>>? current, Func<IEnumerable<string>>? replacement)
+    {
+        if (current is not null) TurnContextSources.Remove(current);
+        current = replacement;
+        if (replacement is not null) TurnContextSources.Add(replacement);
+    }
 
     /// <summary>Opens the dictation notepad and starts listening (E12), for a reply's <c>dictate()</c> once it has been spoken.</summary>
     public Action? StartDictation { get; set; }
@@ -253,11 +262,12 @@ internal sealed class TypedScreenQuestionRunner(
         set
         {
             agentJobs = value;
-            if (value is not null) TurnContextSources.Add(() => value.ContextLine() is { } line ? [line] : []);
+            ReplaceContextSource(ref agentJobsContextSource, value is null ? null : () => value.ContextLine() is { } line ? [line] : []);
         }
     }
 
     private Agents.AgentJobManager? agentJobs;
+    private Func<IEnumerable<string>>? agentJobsContextSource;
 
     /// <summary>The guided walkthrough (E11 T11.12-T11.17), attached after construction since it starts this runner's follow-ups.</summary>
     public GuidedWalkthrough? Walkthrough { get; set; }
@@ -510,13 +520,17 @@ internal sealed class TypedScreenQuestionRunner(
                     Trace.WriteLine("result() card not shown: the held card stays up.");
                     break;
                 case "open" when call.Text(0) is { } link:
-                    // Settings pages open at once; a web link waits for the user's click: text on the screen, a page or the web
-                    // could have asked for it, and a link can carry data out.
+                    // Settings pages open at once, unless a page or the web was read lately; a web link waits for the user's click:
+                    // text on the screen, a page or the web could have asked for it, and a link can carry data out.
                     if (link.TrimStart().StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (OpenLink(link)) openedPage = $"The Settings page you opened ({(link.Trim() is { Length: > 60 } longLink ? longLink[..60] : link.Trim())})";
+                        if (turnHasUntrustedText)
+                            HoldForTheUsersClick(call.Name, "Open this Settings page?", CompanionTurnContext.OneLine(link), "Open",
+                                $"Open {CompanionTurnContext.OneLine(link)}", () => OpenLink(link));
+                        else if (OpenLink(link)) openedPage = $"The Settings page you opened ({(link.Trim() is { Length: > 60 } longLink ? longLink[..60] : link.Trim())})";
                     }
-                    else if (CompanionActions.IsAllowedLink(link, out Uri? webUri)) ShowResultCard("Open this link?", link, "Open", () =>
+                    // The card shows the parsed address on one line, so hidden or right-to-left characters can't disguise where it goes.
+                    else if (CompanionActions.IsAllowedLink(link, out Uri? webUri)) ShowResultCard("Open this link?", CompanionTurnContext.OneLine(webUri!.AbsoluteUri), "Open", () =>
                     {
                         if (!OpenLink(link)) return;
                         // Only the host: the rest of a link the model wrote could carry text from the page into an [App] line.

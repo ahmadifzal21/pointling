@@ -49,6 +49,48 @@ public sealed class AgentJobTests : IDisposable
         Assert.Equal("workspace-write", arguments[arguments.IndexOf("--sandbox") + 1]);
         Assert.Equal(@"C:\Jobs\x", arguments[arguments.IndexOf("-C") + 1]);
         Assert.DoesNotContain("danger-full-access", arguments);
+        Assert.Contains("--ignore-user-config", arguments); // The user's ~/.codex MCP servers and hooks don't run in a job.
+    }
+
+    [Fact]
+    public void AModelName_ACommandLineCouldRun_IsNotPassed()
+    {
+        AgentJob job = new("j1", "x", "t", @"C:\Jobs\x");
+
+        var claude = AgentJobManager.BuildClaudeStartInfo(new ClaudeCodeCliBackendSettings { Model = "luna&calc" }, new AgentSettings(), job, null);
+        var codex = AgentJobManager.BuildCodexStartInfo(new CodexCliBackendSettings { Model = "x\"&calc&\"" }, job);
+
+        Assert.DoesNotContain("--model", claude.ArgumentList);
+        Assert.DoesNotContain("--model", codex.ArgumentList);
+        var safe = AgentJobManager.BuildClaudeStartInfo(new ClaudeCodeCliBackendSettings(), new AgentSettings { Model = "sonnet[1m]" }, job, null);
+        Assert.Equal("sonnet[1m]", safe.ArgumentList[safe.ArgumentList.IndexOf("--model") + 1]);
+    }
+
+    [Fact]
+    public void AnAgentThatIsntOnPath_FailsTheJob_WithoutLookingInTheAppFolder()
+    {
+        (AgentJobManager manager, TaskCompletionSource<AgentJob> finished) = Manager("pointling-no-such-agent");
+        using (manager)
+        {
+            AgentJob job = manager.Start("x", "t");
+
+            Assert.True(finished.Task.Wait(TimeSpan.FromSeconds(5)));
+            Assert.Equal(AgentJobStatus.Failed, job.Status);
+            Assert.Contains("wasn't found on PATH", job.LastMessage);
+        }
+    }
+
+    [Fact]
+    public void TwoJobsWithOneSlug_StartedTogether_GetTheirOwnFolders()
+    {
+        (AgentJobManager manager, _) = Manager(FakeClaude("done"));
+        using (manager)
+        {
+            AgentJob first = manager.Start("Plan trip", "a");
+            AgentJob second = manager.Start("Plan trip!", "b");
+
+            Assert.NotEqual(first.Folder, second.Folder);
+        }
     }
 
     [Theory]

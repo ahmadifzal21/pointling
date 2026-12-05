@@ -270,17 +270,21 @@ public sealed class OverlayDrawingCoverageTests
         Assert.Equal(1, sphereBounds.SizeX, 3); // A unit sphere, not a speck.
     });
 
-    // BUG: a part's colour goes straight to WPF's ColorConverter, which also reads "ContextColor <uri> ..." and opens that
-    // colour profile. A reply can name any file (or a \\server\share path), and a missing one throws past the FormatException
-    // catch instead of falling back to the default colour. Pinned with a missing file in a fresh temp folder.
+    // WPF's ColorConverter also reads "ContextColor <uri> ..." and opens that colour profile (a \\server\share path would send
+    // the user's Windows login hash). Only hex and named colours are read; anything else is the default, and nothing is opened.
     [Fact]
-    public void AContextColor_OpensTheProfileItNames_AndAMissingOneThrows() => StaTestThread.Run(() =>
+    public void AContextColor_IsNeverOpened_AndFallsBackToTheDefault() => StaTestThread.Run(() =>
     {
         string missingProfile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "OverlayDrawingCoverageTests-" + Guid.NewGuid().ToString("N"), "missing.icc");
-        Dictionary<string, object?> part = new() { ["shape"] = "box", ["color"] = $"ContextColor {new Uri(missingProfile).AbsoluteUri} 1.0,0.5,0.5,0.5" };
+        Color fallback = Figure3DCard.ReadColor(null);
 
-        // WPF went to the file system for it: the error is "file not found", not "not a colour".
-        Assert.Throws<System.IO.FileNotFoundException>(() => Figure3DCard.ReadPart(part));
+        Assert.Equal(fallback, Figure3DCard.ReadPart(new() { ["shape"] = "box", ["color"] = $"ContextColor {new Uri(missingProfile).AbsoluteUri} 1.0,0.5,0.5,0.5" })!.Color);
+        Assert.Equal(fallback, Figure3DCard.ReadColor(@"ContextColor file://attacker/share/x.icc 1,0,0,0"));
+        Assert.Equal(fallback, Figure3DCard.ReadColor("sc#1,0,0,0"));
+        Assert.Equal(fallback, Figure3DCard.ReadColor("#12345")); // Five digits isn't a hex colour.
+        Assert.Equal(Colors.Red, Figure3DCard.ReadColor(" red "));
+        Assert.Equal(Color.FromArgb(0x80, 0x11, 0x22, 0x33), Figure3DCard.ReadColor("#80112233"));
+        Assert.Equal(Color.FromRgb(0xFF, 0x00, 0x00), Figure3DCard.ReadColor("#F00"));
     });
 
     private static Model3DGroup Shapes(Viewport3D viewport) =>

@@ -1,3 +1,4 @@
+using Clicky.Windows.Automation;
 using System.Windows;
 using Clicky.Windows.Companion;
 using Clicky.Windows.Display;
@@ -72,6 +73,36 @@ public sealed class CompanionHighlightCoverageTests
         Assert.Equal(new Point(250, 180), readAt);
         string? longText = await HighlightGesture.ReadTextUnderAsync(stroke, _ => new string('x', 200), TimeSpan.FromSeconds(5));
         Assert.Equal(new string('x', 160) + "…", longText);
+    }
+
+    [Theory]
+    [InlineData("482913", null)] // A one-time code.
+    [InlineData(" 1234 ", null)]
+    [InlineData("4111 1111 1111 1111", null)] // A card number, spaced...
+    [InlineData("Card 4111-1111-1111-1111 ends", null)] // ...or dashed, inside other text.
+    [InlineData("123", "123")]
+    [InlineData("123456789", "123456789")]
+    [InlineData("Order 482913 shipped", "Order 482913 shipped")]
+    [InlineData("+1 555 123 4567", "+1 555 123 4567")]
+    public async Task ACodeOrCardNumberUnderTheStroke_IsNotRead(string controlText, string? expected) =>
+        Assert.Equal(expected, await HighlightGesture.ReadTextUnderAsync(new HighlightStroke([new Point(1, 1), new Point(50, 50)], []),
+            _ => controlText, TimeSpan.FromSeconds(5)));
+
+    [Fact]
+    public async Task ARead_WhileTheLastOneStillHangs_IsSkipped()
+    {
+        UiaReadOperation operation = new("Highlight text");
+        using ManualResetEventSlim release = new();
+        HighlightStroke stroke = new([new Point(1, 1), new Point(50, 50)], []);
+        try
+        {
+            Assert.Null(await HighlightGesture.ReadTextUnderAsync(stroke, _ => { release.Wait(TimeSpan.FromSeconds(10)); return "late"; },
+                TimeSpan.FromMilliseconds(20), operation));
+            bool asked = false;
+            Assert.Null(await HighlightGesture.ReadTextUnderAsync(stroke, _ => { asked = true; return "Save"; }, TimeSpan.FromSeconds(5), operation));
+            Assert.False(asked);
+        }
+        finally { release.Set(); }
     }
 
     [Fact]

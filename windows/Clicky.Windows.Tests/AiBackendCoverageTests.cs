@@ -740,6 +740,43 @@ public sealed class AiBackendCoverageTests
         }
     }
 
+    [Fact]
+    public void DeleteOldFolders_RemovesOnlyOldMatchingFolders_AndLeavesOnesInUse()
+    {
+        string parent = Directory.CreateTempSubdirectory("clicky-sweep-test-").FullName;
+        try
+        {
+            string Folder(string name, bool isOld)
+            {
+                string folder = Directory.CreateDirectory(Path.Combine(parent, name)).FullName;
+                File.WriteAllText(Path.Combine(folder, "screen-1.jpg"), "");
+                if (isOld) Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddDays(-2));
+                return folder;
+            }
+            string old = Folder("clicky-codex-old", isOld: true);
+            string recent = Folder("clicky-codex-recent", isOld: false);
+            string other = Folder("not-ours", isOld: true);
+            string held = Folder("clicky-codex-held", isOld: true);
+            string readOnly = Folder("clicky-codex-readonly", isOld: true);
+            File.SetAttributes(Path.Combine(readOnly, "screen-1.jpg"), FileAttributes.ReadOnly);
+            Directory.SetLastWriteTimeUtc(readOnly, DateTime.UtcNow.AddDays(-2));
+
+            using (new FileStream(Path.Combine(held, "screen-1.jpg"), FileMode.Open, FileAccess.Read, FileShare.None))
+                CodexCliChatBackend.DeleteOldFolders(parent, "clicky-codex-*", DateTime.UtcNow.AddHours(-1));
+
+            Assert.False(Directory.Exists(old));
+            Assert.True(Directory.Exists(recent));
+            Assert.True(Directory.Exists(other));
+            Assert.True(Directory.Exists(held)); // IOException: in use, left for the next run.
+            Assert.True(Directory.Exists(readOnly)); // UnauthorizedAccessException: left too.
+        }
+        finally
+        {
+            foreach (string file in Directory.GetFiles(parent, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+            Directory.Delete(parent, recursive: true);
+        }
+    }
+
     // ---- CodexCliProtocol --------------------------------------------------------------------------------------------------
 
     [Fact]
@@ -927,6 +964,31 @@ public sealed class AiBackendCoverageTests
         Assert.Equal("<html>Bad Gateway</html>", AnthropicMessagesProtocol.DescribeApiError(" <html>Bad Gateway</html>\n"));
         string longBody = new('x', 2000);
         Assert.Equal(new string('x', 1500) + "…", AnthropicMessagesProtocol.DescribeApiError(longBody));
+        Assert.Equal("Incorrect API key provided: [key].", AnthropicMessagesProtocol.DescribeApiError(
+            """{"error":{"message":"Incorrect API key provided: sk-proj-abcdef123456."}}"""));
+    }
+
+    [Theory]
+    [InlineData("auth failed for sk-ant-api03-ABCDEFGHijklmnop_qr", "auth failed for [key]")]
+    [InlineData("header x-api-key: abc123secret was refused", "header x-api-key: [key] was refused")]
+    [InlineData("Authorization: Bearer eyJhbGciOi.payload.sig", "Authorization: Bearer [key]")]
+    [InlineData("sent Bearer abc.def as the token", "sent [key] as the token")]
+    [InlineData("{\"api_key\": \"abc123\", \"model\": \"x\"}", "{\"api_key\": \"[key]\", \"model\": \"x\"}")]
+    [InlineData("line one\nline\u001b[31m two\ttabbed\u0007", "line one\nline[31m two\ttabbed")]
+    [InlineData("sk-short stays: the model is gpt-4o", "sk-short stays: the model is gpt-4o")]
+    public void ErrorText_HidesKeysAndControlCharacters(string text, string expected)
+    {
+        Assert.Equal(expected, ErrorText.Redact(text));
+    }
+
+    [Fact]
+    public async Task ErrorText_ReadsOnlyTheStartOfAHugeErrorBody()
+    {
+        using StringContent huge = new(new string('e', ErrorText.MaximumBodyCharacters + 5000));
+        using StringContent small = new("bad request");
+
+        Assert.Equal(ErrorText.MaximumBodyCharacters, (await ErrorText.ReadBodyStartAsync(huge, CancellationToken.None)).Length);
+        Assert.Equal("bad request", await ErrorText.ReadBodyStartAsync(small, CancellationToken.None));
     }
 
     [Fact]
@@ -951,16 +1013,15 @@ public sealed class AiBackendCoverageTests
         Assert.Equal(["Hello"], textDeltas);
     }
 
-    // BUG: both stream readers trust the shape of what they index into: a "delta" that isn't an object (Anthropic format) or a
-    // "choices" entry that isn't one (OpenAI format) throws JsonElement's InvalidOperationException instead of being skipped like
-    // other malformed lines, so one odd chunk from the server fails the whole answer. Pinned as it is today.
+    // A "delta" that isn't an object (Anthropic format) or a "choices" entry that isn't one (OpenAI format) is skipped like other
+    // malformed lines, so one odd chunk from the server doesn't fail the whole answer.
     [Fact]
-    public async Task StreamReaders_AChunkOfTheWrongShape_Throws()
+    public async Task StreamReaders_SkipAChunkOfTheWrongShape()
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ReadAnthropic("data: {\"type\":\"content_block_delta\",\"delta\":\"text\"}\n"));
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            OpenAiChatProtocol.ReadResponseTextAsync(new StringReader("data: {\"choices\":[1]}\n"), CancellationToken.None));
+        Assert.Equal("Hi", await ReadAnthropic("data: {\"type\":\"content_block_delta\",\"delta\":\"text\"}\n" +
+            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n"));
+        Assert.Equal("Hi", await OpenAiChatProtocol.ReadResponseTextAsync(new StringReader(
+            "data: {\"choices\":[1]}\ndata: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n"), CancellationToken.None));
     }
 
     // ---- MiniLmSentenceEmbedder --------------------------------------------------------------------------------------------

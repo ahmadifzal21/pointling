@@ -66,6 +66,23 @@ public sealed class AutomationReaderSnapperCoverageTests
     }
 
     [Fact]
+    public async Task APageRead_WhileTheLastOneStillHangs_IsSkipped()
+    {
+        UiaReadOperation operation = new("Browser page read");
+        using ManualResetEventSlim releaseReader = new();
+        try
+        {
+            Assert.Null(await BrowserPageReader.ReadContextLineAsync(Chrome, () => 77,
+                (_, _) => { releaseReader.Wait(TimeSpan.FromSeconds(10)); return "[page] late"; }, TimeSpan.FromMilliseconds(20), operation));
+            bool asked = false;
+            Assert.Null(await BrowserPageReader.ReadContextLineAsync(Chrome, () => 77, (_, _) => { asked = true; return "[page] x"; },
+                TimeSpan.FromSeconds(5), operation));
+            Assert.False(asked);
+        }
+        finally { releaseReader.Set(); }
+    }
+
+    [Fact]
     public void NoWindow_IsNotRead() => Assert.Null(BrowserPageReader.Read(IntPtr.Zero, "x"));
 
     [Fact]
@@ -175,6 +192,24 @@ public sealed class AutomationReaderSnapperCoverageTests
                 releaseReader.Wait(TimeSpan.FromSeconds(10));
                 return null;
             }, -1, TimeSpan.FromMilliseconds(20)));
+        }
+        finally { releaseReader.Set(); }
+    }
+
+    [Fact]
+    public async Task ASnap_WhileTheLastOneStillHangs_KeepsTheModelsBox()
+    {
+        UiaReadOperation operation = new("Target snap");
+        Rect modelBox = new(100, 100, 60, 30);
+        using ManualResetEventSlim releaseReader = new();
+        try
+        {
+            Assert.Null(await UiaControlSnapper.SnapAsync(modelBox, EverywhereMonitor,
+                _ => { releaseReader.Wait(TimeSpan.FromSeconds(10)); return null; }, -1, TimeSpan.FromMilliseconds(20), operation));
+            bool asked = false;
+            Assert.Null(await UiaControlSnapper.SnapAsync(modelBox, EverywhereMonitor, _ => { asked = true; return null; }, -1,
+                TimeSpan.FromSeconds(5), operation));
+            Assert.False(asked);
         }
         finally { releaseReader.Set(); }
     }

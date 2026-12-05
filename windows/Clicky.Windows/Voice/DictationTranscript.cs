@@ -21,7 +21,8 @@ internal sealed partial class DictationTranscript
     public bool IsPhraseInFlight => phraseInFlightEnd >= 0;
     public bool HasPendingWords => rawWords.Length > Math.Max(settledRawWordCount, phraseInFlightEnd);
 
-    public string SettledText => string.Join(" ", settledPhrases.Select(phrase => phrase.Text)).Replace(" \n", "\n").Trim();
+    // Spaces trimmed at the end but not a line break: a "new line" spoken last stays, for the words that follow.
+    public string SettledText => string.Join(" ", settledPhrases.Select(phrase => phrase.Text)).Replace(" \n", "\n").TrimStart().TrimEnd(' ');
 
     /// <summary>The words after the settled ones (including any phrase still with the model), rule-cleaned for display.</summary>
     public string PendingText
@@ -32,16 +33,15 @@ internal sealed partial class DictationTranscript
         }
     }
 
-    // shortcut: SettledText is trimmed, so a "new line" spoken at its end is lost before the pending words (see the coverage
-    // security report); keep a trailing line break in SettledText when that is fixed.
-    public string Text => (SettledText + " " + PendingText).Trim();
+    public string Text => SettledText.EndsWith('\n') ? (SettledText + PendingText).TrimEnd(' ') : (SettledText + " " + PendingText).Trim();
 
     /// <summary>Everything heard so far, as the speech model has it now.</summary>
     public void SetHeardText(string heardText)
     {
         string[] words = heardText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         // A shorter text would cut settled phrases: keep what we have (the stream only grows; the closing transcript may re-split).
-        if (words.Length >= Math.Max(settledRawWordCount, phraseInFlightEnd)) rawWords = words;
+        // An empty one is a closing transcript that failed: it never wipes words heard live.
+        if (words.Length > 0 && words.Length >= Math.Max(settledRawWordCount, phraseInFlightEnd)) rawWords = words;
     }
 
     /// <summary>

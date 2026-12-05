@@ -253,6 +253,7 @@ internal sealed class DictationNotepadSession
         if (!isListening) return;
         bool atPause = isPauseWaiting;
         isPauseWaiting = false;
+        polishTask = Task.CompletedTask; // This task is still running until it returns: without this the waiting phrase would wait again.
         PolishNextPhrase(atPause);
     }
 

@@ -66,7 +66,9 @@ internal static class ClickyLogFile
             catch (IOException) { } // Open in another Clicky or an editor; try again at the next start or day.
             catch (UnauthorizedAccessException) { }
         }
-        return new StreamWriter(logFileStream, new UTF8Encoding(false)) { AutoFlush = true };
+        // Not AutoFlush: the tee writes one character at a time, so that would be one disk write per character. It flushes at each
+        // line end instead.
+        return new StreamWriter(logFileStream, new UTF8Encoding(false));
     }
 
     /// <summary>
@@ -139,6 +141,7 @@ internal static class ClickyLogFile
             }
             fileWriter.Write(value);
             isAtLineStart = value == '\n';
+            if (isAtLineStart) fileWriter.Flush(); // Each whole line reaches the disk, so a crash's last line survives.
         }
 
         private void MoveToDayFile(DateTime now)

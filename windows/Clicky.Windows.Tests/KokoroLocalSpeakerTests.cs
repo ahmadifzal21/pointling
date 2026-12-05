@@ -253,10 +253,11 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         }));
         List<int> reportedPercents = [];
 
+        string modelSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(modelBytes)).ToLowerInvariant();
         string modelFilePath = await KokoroLocalSpeaker.EnsureModelDownloadedAsync(reportedPercents.Add, fakeModelServer,
-            scratchModelsFolderPath, CancellationToken.None);
+            scratchModelsFolderPath, CancellationToken.None, modelSha256);
         string cachedModelFilePath = await KokoroLocalSpeaker.EnsureModelDownloadedAsync(reportedPercents.Add, fakeModelServer,
-            scratchModelsFolderPath, CancellationToken.None);
+            scratchModelsFolderPath, CancellationToken.None, modelSha256); // Checked again on this load, not downloaded.
 
         Assert.Equal(Path.Combine(scratchModelsFolderPath, "kokoro-v1.0.onnx"), modelFilePath);
         Assert.Equal(modelFilePath, cachedModelFilePath);

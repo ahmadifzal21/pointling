@@ -73,7 +73,7 @@ public sealed class TrayMenuAndIconCoverageTests
         rig.FailNextProcessStart = true;
         Item(rig.Menu, "Open config file").PerformClick();
 
-        Assert.Equal([(rig.Store.ConfigurationFilePath, "", true), ("notepad.exe", $"\"{rig.Store.ConfigurationFilePath}\"", true)], rig.StartedProcesses);
+        Assert.Equal([(rig.Store.ConfigurationFilePath, "", true), (BackendRoutingPickerRows.NotepadPath, $"\"{rig.Store.ConfigurationFilePath}\"", true)], rig.StartedProcesses);
     });
 
     [Fact]

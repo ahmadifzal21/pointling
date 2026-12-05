@@ -65,12 +65,30 @@ public sealed class VoiceDictationCorrectionCoverageTests : IDisposable
         Assert.Null(DictationCorrectionGuard.Accept(phrase, modelOutput));
     }
 
-    // BUG: the guard only checks what a correction adds, and lets any digits through: a model that drops "not" (up to half the
-    // words may go) or turns a spoken amount into another number flips the meaning and is still accepted.
+    // A correction that drops a negative or writes a number that wasn't said flips the meaning, and is refused.
     [Theory]
     [InlineData("i do not agree", "I do agree.")]
+    [InlineData("i never said that", "I said that.")]
+    [InlineData("it cannot wait", "It can wait.")]
+    [InlineData("we don't go", "We go.")]
     [InlineData("transfer ten dollars", "Transfer 1000 dollars.")]
-    public void Guard_AcceptsACorrectionThatDropsANegativeOrChangesANumber(string phrase, string modelOutput)
+    [InlineData("pay twenty dollars", "Pay 25 dollars.")]
+    [InlineData("the total was twenty eleven", "The total was 31.")] // "eleven" after a ten isn't added to it.
+    [InlineData("call nine one one", "Call 912.")] // Digits said one by one, but not these.
+    public void Guard_RefusesACorrectionThatDropsANegativeOrChangesANumber(string phrase, string modelOutput)
+    {
+        Assert.Null(DictationCorrectionGuard.Accept(phrase, modelOutput));
+    }
+
+    [Theory]
+    [InlineData("pay twenty five dollars", "Pay 25 dollars.")] // A ten and a unit.
+    [InlineData("pay twenty dollars", "Pay 20 dollars.")] // A ten before a word that isn't a number.
+    [InlineData("the score was twenty zero", "The score was 20 0.")] // "zero" after a ten stays its own number.
+    [InlineData("we were forty", "We were 40.")] // A ten at the end.
+    [InlineData("i will not go at 5", "I will not go at 5.")] // A negative kept, digits as heard.
+    [InlineData("the api returns a four oh four", "The API returns a 404.")] // Digits said one by one (bench, 5 Dec).
+    [InlineData("call nine one one", "Call 911.")]
+    public void Guard_AcceptsNumbersAsSaid_AndKeptNegatives(string phrase, string modelOutput)
     {
         Assert.Equal(modelOutput, DictationCorrectionGuard.Accept(phrase, modelOutput));
     }
@@ -479,11 +497,13 @@ public sealed class VoiceDictationCorrectionCoverageTests : IDisposable
         corrector.Prepare();
         Assert.Equal("Correction model failed to load (context too small); dictation uses rules only.", await statuses.WaitAsync());
         Assert.True(chats.Opened[0].IsReleased);
-        // BUG: the status says "rules only", but the model stays set, so the corrector still reports ready and polish keeps using it.
-        Assert.True(corrector.IsReady);
+        // The status says "rules only", and so does the corrector: not ready, and the half-loaded model is unloaded.
+        Assert.False(corrector.IsReady);
+        Assert.Equal(1, model.UnloadCount);
 
         corrector.Prepare();
         Assert.Equal("Correction model ready.", await statuses.WaitAsync());
+        Assert.True(corrector.IsReady);
     }
 
     [Fact]

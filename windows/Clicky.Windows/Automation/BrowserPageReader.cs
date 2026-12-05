@@ -21,33 +21,18 @@ internal static class BrowserPageReader
     public static bool IsBrowser(ForegroundAppInfo? frontApp) => frontApp is not null && BrowserProcessNames.Contains(frontApp.ProcessName);
 
     /// <summary>The [page] context line for the browser in front, or null.</summary>
-    public static Task<string?> ReadContextLineAsync(ForegroundAppInfo? frontApp) => ReadContextLineAsync(frontApp, GetForegroundWindow, Read, Budget);
+    public static Task<string?> ReadContextLineAsync(ForegroundAppInfo? frontApp) => ReadContextLineAsync(frontApp, GetForegroundWindow, Read, Budget, ReadOperation);
 
-    /// <summary>Tests pass their own window, reader and budget.</summary>
+    private static readonly UiaReadOperation ReadOperation = new("Browser page read");
+
+    /// <summary>Tests pass their own window, reader and budget, and their own read slot (else a fresh one).</summary>
     internal static async Task<string?> ReadContextLineAsync(ForegroundAppInfo? frontApp, Func<IntPtr> foregroundWindow,
-        Func<IntPtr, string, string?> read, TimeSpan budget)
+        Func<IntPtr, string, string?> read, TimeSpan budget, UiaReadOperation? operation = null)
     {
         if (!IsBrowser(frontApp)) return null;
         IntPtr windowHandle = foregroundWindow();
-        TaskCompletionSource<string?> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Thread reader = new(() =>
-        {
-            try { result.TrySetResult(read(windowHandle, frontApp!.WindowTitle)); }
-            catch (Exception exception)
-            {
-                Trace.WriteLine($"Browser page not read: {exception.Message}");
-                result.TrySetResult(null);
-            }
-        }) { IsBackground = true, Name = "Pointling page read" };
-        reader.SetApartmentState(ApartmentState.MTA);
         Stopwatch stopwatch = Stopwatch.StartNew();
-        reader.Start();
-        if (await Task.WhenAny(result.Task, Task.Delay(budget)) != result.Task)
-        {
-            Trace.WriteLine("Browser page read took longer than 400 ms; skipped.");
-            return null;
-        }
-        string? line = await result.Task;
+        string? line = await (operation ?? new("Browser page read")).ReadAsync(() => read(windowHandle, frontApp!.WindowTitle), budget);
         if (line is not null) Trace.WriteLine($"Browser page read in {stopwatch.ElapsedMilliseconds} ms ({line.Length} characters).");
         return line;
     }

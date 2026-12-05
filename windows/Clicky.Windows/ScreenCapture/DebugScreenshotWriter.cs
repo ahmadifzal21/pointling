@@ -18,7 +18,7 @@ internal static class DebugScreenshotWriter
     {
         string debugFolderPath = await SaveAsync(monitors, CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync,
             Path.Combine(Path.GetTempPath(), "Clicky", "debug-screenshots"));
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{debugFolderPath}\"") { UseShellExecute = true });
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{debugFolderPath}\"") { UseShellExecute = true })?.Dispose();
     }
 
     /// <summary>Captures and writes the screenshots and capture-log.txt into a new timestamped folder in <paramref name="debugFoldersPath"/>; returns it.</summary>
@@ -32,6 +32,8 @@ internal static class DebugScreenshotWriter
 
         string debugFolderPath = Path.Combine(debugFoldersPath, DateTime.Now.ToString("yyyyMMdd-HHmmss"));
         Directory.CreateDirectory(debugFolderPath);
+        // Each folder holds full, unencrypted screenshots of every monitor: only the last day's stay in %TEMP%.
+        AI.CodexCliChatBackend.DeleteOldFolders(debugFoldersPath, "????????-??????", DateTime.UtcNow - TimeSpan.FromDays(1));
 
         StringBuilder captureLog = new();
         captureLog.AppendLine($"Captured {capturedScreens.Count} of {monitors.Count} monitors in {totalStopwatch.ElapsedMilliseconds} ms (in parallel).");

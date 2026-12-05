@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -144,20 +143,17 @@ internal sealed class ApiKeyDialog : Window
 
         string model = ModelBox.Text.Trim();
         string? baseUrl = BaseUrlBox?.Text.Trim();
-        try
+        string? saveError = configurationStore.UpdateAndSave(configuration =>
         {
-            configurationStore.UpdateAndSave(configuration =>
-            {
-                MeetingServiceSettings service = configuration.Meeting.Transcription.GetService(provider)!;
-                service.ApiKey = UserSecret.ProtectKey(plainKey);
-                service.Model = model;
-                service.BaseUrl = baseUrl ?? service.BaseUrl;
-                configuration.Meeting.Transcription.Provider = provider;
-            });
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            MeetingServiceSettings service = configuration.Meeting.Transcription.GetService(provider)!;
+            service.ApiKey = UserSecret.ProtectKey(plainKey);
+            service.Model = model;
+            service.BaseUrl = baseUrl ?? service.BaseUrl;
+            configuration.Meeting.Transcription.Provider = provider;
+        });
+        if (saveError is not null)
         {
-            SettingsWindow.ShowMessage(MessageText, $"Couldn't save the config file: {exception.Message}");
+            SettingsWindow.ShowMessage(MessageText, $"Couldn't save the config file: {saveError}");
             return;
         }
 

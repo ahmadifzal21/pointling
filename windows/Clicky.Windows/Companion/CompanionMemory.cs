@@ -20,35 +20,39 @@ internal sealed class CompanionMemory(string memoryFilePath)
     public static string PathNextTo(string configurationFilePath) =>
         Path.Combine(Path.GetDirectoryName(configurationFilePath) ?? ".", "memory.md");
 
-    public IReadOnlyList<string> Facts
+    public IReadOnlyList<string> Facts => TryReadFacts(out IReadOnlyList<string> facts) ? facts : [];
+
+    /// <summary>False when the file is there but can't be read: then nothing may be saved over it, or every fact would be lost.</summary>
+    private bool TryReadFacts(out IReadOnlyList<string> facts)
     {
-        get
+        lock (fileGate)
         {
-            lock (fileGate)
+            try
             {
-                try
-                {
-                    return File.Exists(memoryFilePath)
-                        // Any line but a # heading is a fact, dash or not: the user may type one by hand, and Save rewrites the file.
-                        ? File.ReadAllLines(memoryFilePath).Select(line => line.Trim()).Where(line => !line.StartsWith('#'))
-                            .Select(line => line.StartsWith("- ") ? line[2..].Trim() : line).Where(fact => fact.Length > 0).ToArray()
-                        : [];
-                }
-                catch (IOException exception)
-                {
-                    Trace.TraceWarning($"Couldn't read the memory file: {exception.Message}");
-                    return [];
-                }
+                facts = File.Exists(memoryFilePath)
+                    // Any line but a # heading is a fact, dash or not: the user may type one by hand, and Save rewrites the file.
+                    ? File.ReadAllLines(memoryFilePath).Select(line => line.Trim()).Where(line => !line.StartsWith('#'))
+                        .Select(line => line.StartsWith("- ") ? line[2..].Trim() : line).Where(fact => fact.Length > 0).ToArray()
+                    : [];
+                return true;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning($"Couldn't read the memory file: {exception.Message}");
+                facts = [];
+                return false;
             }
         }
     }
 
     public void Remember(string fact)
     {
-        fact = fact.ReplaceLineEndings(" ").Trim();
+        // Every later turn carries the facts, so one can't hold a data marker or start like an app line ("[jobs] …").
+        fact = CompanionTurnContext.WithoutDataMarkers(fact.ReplaceLineEndings(" ")).TrimStart('[', ' ').Trim();
         if (fact.Length == 0) return;
         if (fact.Length > MaximumFactCharacters) fact = fact[..MaximumFactCharacters];
-        List<string> facts = [.. Facts];
+        if (!TryReadFacts(out IReadOnlyList<string> readFacts)) return;
+        List<string> facts = [.. readFacts];
         if (facts.Any(existing => existing.Equals(fact, StringComparison.OrdinalIgnoreCase))) return;
         facts.Add(fact);
         Save(facts);
@@ -58,8 +62,8 @@ internal sealed class CompanionMemory(string memoryFilePath)
     public void Forget(string words)
     {
         words = words.Trim();
-        if (words.Length == 0) return;
-        List<string> facts = [.. Facts];
+        if (words.Length == 0 || !TryReadFacts(out IReadOnlyList<string> readFacts)) return;
+        List<string> facts = [.. readFacts];
         int removed = facts.RemoveAll(fact => fact.Contains(words, StringComparison.OrdinalIgnoreCase));
         if (removed == 0) return;
         Save(facts);
@@ -92,7 +96,7 @@ internal sealed class CompanionMemory(string memoryFilePath)
                 File.WriteAllLines(memoryFilePath,
                     ["# What Pointling remembers about you. One fact per line; edit or delete freely.", .. facts.Select(fact => "- " + fact)]);
             }
-            catch (IOException exception)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 Trace.TraceWarning($"Couldn't save the memory file: {exception.Message}");
             }

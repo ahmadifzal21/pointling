@@ -62,12 +62,7 @@ internal static class KokoroV11Zh
         if (!File.Exists(filePath))
             await ModelFileDownload.DownloadAsync(DownloadBaseUrl + remotePath, filePath, $"the Kokoro v1.1 file {Path.GetFileName(filePath)}",
                 reportDownloadPercent, modelDownloadHttpClient, cancellationToken);
-        string actualSha256;
-        await using (FileStream file = File.OpenRead(filePath))
-            actualSha256 = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(file, cancellationToken)).ToLowerInvariant();
-        if (actualSha256 == sha256) return;
-        File.Delete(filePath); // A wrong or corrupt file is downloaded again on the next attempt.
-        throw new InvalidDataException($"{Path.GetFileName(filePath)} doesn't match its expected hash.");
+        await ModelFileDownload.VerifyAsync(filePath, sha256, cancellationToken);
     }
 
     /// <summary>v1.0 symbols v1.1 has no id for (rare in English): dropped, so their old ids can't land on a v1.1 Chinese symbol.</summary>

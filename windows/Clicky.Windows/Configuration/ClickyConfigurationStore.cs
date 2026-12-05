@@ -39,20 +39,29 @@ public sealed class ClickyConfigurationStore : IDisposable
     /// </summary>
     public string? ConfigurationLoadErrorMessage { get; private set; }
 
+    /// <summary>
+    /// Set when the file can't be written (a read-only folder, a file another program holds): the settings work, but changes
+    /// last only until Pointling closes, or an API key stays readable in the file. Cleared by the next save that works.
+    /// </summary>
+    public string? ConfigurationWarningMessage { get; private set; }
+
     /// <summary>The file text Clicky last read or wrote, so its own saves don't count as hand edits.</summary>
     private string lastKnownConfigurationJson;
     private FileSystemWatcher? configurationFileWatcher;
+    private readonly bool ignoresProgramPaths;
 
     /// <summary>Raised after the configuration changes and has been saved.</summary>
     public event Action<ClickyConfiguration>? ConfigurationChanged;
 
     private ClickyConfigurationStore(string configurationFilePath, ClickyConfiguration loadedConfiguration, string? configurationLoadErrorMessage,
-        string lastKnownConfigurationJson)
+        string lastKnownConfigurationJson, bool ignoresProgramPaths)
     {
         ConfigurationFilePath = configurationFilePath;
         CurrentConfiguration = loadedConfiguration;
         ConfigurationLoadErrorMessage = configurationLoadErrorMessage;
         this.lastKnownConfigurationJson = lastKnownConfigurationJson;
+        this.ignoresProgramPaths = ignoresProgramPaths;
+        if (ignoresProgramPaths) DropProgramPaths(loadedConfiguration);
     }
 
     /// <summary>Loads from the default location, writing a defaults file if none exists yet.</summary>
@@ -60,46 +69,85 @@ public sealed class ClickyConfigurationStore : IDisposable
         "Reads, and may write, the user's real config file; tests use LoadOrCreate and ResolveDefaultConfigurationFilePath(folders).")]
     public static ClickyConfigurationStore LoadOrCreateDefault()
     {
-        return LoadOrCreate(ResolveDefaultConfigurationFilePath());
+        string configurationFilePath = ResolveDefaultConfigurationFilePath();
+        return LoadOrCreate(configurationFilePath, IsNextToExecutable(configurationFilePath, AppContext.BaseDirectory));
     }
 
-    public static ClickyConfigurationStore LoadOrCreate(string configurationFilePath)
+    /// <param name="ignoresProgramPaths">
+    /// For the file next to Pointling.exe, which may sit in a folder other users can write (a shared tools folder): it may not
+    /// choose which programs Pointling runs, so the Claude Code and Codex paths keep their defaults, found on PATH.
+    /// </param>
+    public static ClickyConfigurationStore LoadOrCreate(string configurationFilePath, bool ignoresProgramPaths = false)
     {
-        if (!File.Exists(configurationFilePath))
-        {
-            ClickyConfiguration defaultConfiguration = new();
-            string defaultConfigurationJson = WriteConfigurationFile(configurationFilePath, defaultConfiguration);
-            return new ClickyConfigurationStore(configurationFilePath, defaultConfiguration, configurationLoadErrorMessage: null, defaultConfigurationJson);
-        }
-
         string configurationJson = "";
         try
         {
+            if (!File.Exists(configurationFilePath))
+            {
+                ClickyConfiguration defaultConfiguration = new();
+                string defaultConfigurationJson = WriteConfigurationFile(configurationFilePath, defaultConfiguration);
+                return new ClickyConfigurationStore(configurationFilePath, defaultConfiguration, configurationLoadErrorMessage: null, defaultConfigurationJson,
+                    ignoresProgramPaths);
+            }
+
             configurationJson = File.ReadAllText(configurationFilePath);
             ClickyConfiguration loadedConfiguration = ParseConfigurationJson(configurationJson);
-            ClickyConfigurationStore store = new(configurationFilePath, loadedConfiguration, configurationLoadErrorMessage: null, configurationJson);
+            ClickyConfigurationStore store = new(configurationFilePath, loadedConfiguration, configurationLoadErrorMessage: null, configurationJson,
+                ignoresProgramPaths);
             store.EncryptPlainKeys();
             return store;
         }
-        catch (Exception configurationLoadException) when (configurationLoadException is JsonException or IOException)
+        catch (Exception configurationLoadException) when (configurationLoadException is JsonException or IOException or UnauthorizedAccessException)
         {
-            return new ClickyConfigurationStore(configurationFilePath, new ClickyConfiguration(), configurationLoadException.Message, configurationJson);
+            // Unreadable, or a first-run file that can't be written: run on defaults rather than not start at all.
+            return new ClickyConfigurationStore(configurationFilePath, new ClickyConfiguration(), configurationLoadException.Message, configurationJson,
+                ignoresProgramPaths);
         }
     }
 
+    internal static bool IsNextToExecutable(string configurationFilePath, string executableDirectoryPath) =>
+        string.Equals(Path.GetDirectoryName(Path.GetFullPath(configurationFilePath)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(executableDirectoryPath)),
+            StringComparison.OrdinalIgnoreCase);
+
+    private static void DropProgramPaths(ClickyConfiguration configuration)
+    {
+        ClickyConfiguration defaults = new();
+        if (configuration.ClaudeCodeCli.ExecutablePath == defaults.ClaudeCodeCli.ExecutablePath
+            && configuration.CodexCli.ExecutablePath == defaults.CodexCli.ExecutablePath) return;
+        Console.WriteLine("The config next to Pointling.exe can't choose which programs run: its claudeCodeCli/codexCli executablePath is " +
+            "ignored (set it in %APPDATA%\\Clicky\\clicky.config.json instead).");
+        configuration.ClaudeCodeCli.ExecutablePath = defaults.ClaudeCodeCli.ExecutablePath;
+        configuration.CodexCli.ExecutablePath = defaults.CodexCli.ExecutablePath;
+    }
+
     /// <summary>Applies a change, saves the file, and notifies listeners.</summary>
-    public void UpdateAndSave(Action<ClickyConfiguration> applyConfigurationChange)
+    /// <returns>Why the file couldn't be written, or null. The change is applied either way.</returns>
+    public string? UpdateAndSave(Action<ClickyConfiguration> applyConfigurationChange)
     {
         applyConfigurationChange(CurrentConfiguration);
+        string? saveError = null;
 
         // If the file on disk is broken, saving would silently replace the user's
         // hand edits with defaults. Keep the change in memory only.
         if (ConfigurationLoadErrorMessage is null)
         {
-            lastKnownConfigurationJson = WriteConfigurationFile(ConfigurationFilePath, CurrentConfiguration);
+            try
+            {
+                lastKnownConfigurationJson = WriteConfigurationFile(ConfigurationFilePath, CurrentConfiguration);
+                ConfigurationWarningMessage = null;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Most callers are click handlers, where an escaping exception would close Pointling: keep the change in
+                // memory and say so.
+                saveError = exception.Message;
+                ConfigurationWarningMessage = $"Pointling couldn't save clicky.config.json, so this change lasts until it closes.\n{saveError}";
+                Console.WriteLine($"Couldn't save the config file: {saveError}");
+            }
         }
 
         ConfigurationChanged?.Invoke(CurrentConfiguration);
+        return saveError;
     }
 
     /// <summary>
@@ -130,6 +178,7 @@ public sealed class ClickyConfigurationStore : IDisposable
 
         lastKnownConfigurationJson = configurationJson;
         ConfigurationLoadErrorMessage = null;
+        if (ignoresProgramPaths) DropProgramPaths(reloadedConfiguration);
         CurrentConfiguration = reloadedConfiguration;
         EncryptPlainKeys();
         Console.WriteLine("Pointling config reloaded after an edit.");
@@ -184,6 +233,7 @@ public sealed class ClickyConfigurationStore : IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            ConfigurationWarningMessage = $"Pointling couldn't rewrite clicky.config.json, so an API key in it stays readable there.\n{exception.Message}";
             Console.WriteLine($"Couldn't encrypt the API keys in the config file ({exception.Message}); they stay plain text there.");
         }
     }

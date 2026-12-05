@@ -38,12 +38,12 @@ internal static class CodexCliProtocol
             "--output-last-message", lastMessageFilePath
         ];
         foreach (string argument in arguments) startInfo.ArgumentList.Add(argument);
-        if (!string.IsNullOrWhiteSpace(settings.Model))
+        if (CliChatProcess.IsSafeCliValue(settings.Model))
         {
             startInfo.ArgumentList.Add("--model");
             startInfo.ArgumentList.Add(settings.Model);
         }
-        if (!string.IsNullOrWhiteSpace(settings.ReasoningEffort))
+        if (CliChatProcess.IsSafeCliValue(settings.ReasoningEffort))
         {
             startInfo.ArgumentList.Add("-c");
             startInfo.ArgumentList.Add($"model_reasoning_effort=\"{settings.ReasoningEffort}\"");
@@ -177,6 +177,7 @@ internal static class CodexCliProtocol
             .Where(line => line.StartsWith("ERROR:", StringComparison.Ordinal)).Distinct().ToArray();
         if (errorLines.Length > 0) details = string.Join("\n", errorLines);
         // Otherwise: Codex echoes the whole prompt to stderr, so keep the tail where the error is.
+        details = ErrorText.Redact(details);
         if (details.Length > 1500) details = "…" + details[^1500..];
         string reason = exitCode != 0 ? $"exited with code {exitCode}" : "returned an empty answer";
         throw new InvalidOperationException($"Codex {reason}.{(details.Length > 0 ? " " + details : "")}");

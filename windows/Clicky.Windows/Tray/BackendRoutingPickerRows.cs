@@ -74,16 +74,20 @@ internal static class BackendRoutingPickerRows
     /// <summary>Starts the editors and folders the tray opens. A test seam: tests record the starts instead of opening windows.</summary>
     internal static Func<ProcessStartInfo, Process?> StartProcess = Process.Start;
 
+    internal static string NotepadPath => System.IO.Path.Combine(Environment.SystemDirectory, "notepad.exe");
+
     /// <summary>Opens clicky.config.json in the user's .json editor, or Notepad if none is associated.</summary>
     public static void OpenConfigurationFileInEditor(string configurationFilePath)
     {
+        // The started editor keeps running; the handle to it isn't kept.
         try
         {
-            StartProcess(new ProcessStartInfo(configurationFilePath) { UseShellExecute = true });
+            StartProcess(new ProcessStartInfo(configurationFilePath) { UseShellExecute = true })?.Dispose();
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            StartProcess(new ProcessStartInfo("notepad.exe", $"\"{configurationFilePath}\"") { UseShellExecute = true });
+            // From System32 by full path: a bare "notepad.exe" is also looked for in the current directory.
+            StartProcess(new ProcessStartInfo(NotepadPath, $"\"{configurationFilePath}\"") { UseShellExecute = true })?.Dispose();
         }
     }
 }

@@ -71,7 +71,8 @@ internal sealed partial class AgentJobManager(Func<AgentSettings> getSettings, F
         lock (jobsGate)
         {
             string id = $"j{nextJobNumber++}";
-            string folder = Path.Combine(JobsRootFolder, $"{DateTime.Now:yyyyMMdd-HHmm}-{Slug(title)}");
+            // The id keeps two jobs started together (or "Plan trip" and "Plan trip!", one slug) out of each other's folder.
+            string folder = Path.Combine(JobsRootFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}-{id}-{Slug(title)}");
             Directory.CreateDirectory(folder);
             job = new AgentJob(id, title, task.Trim(), folder);
             jobs.Add(job);
@@ -134,7 +135,6 @@ internal sealed partial class AgentJobManager(Func<AgentSettings> getSettings, F
             ? BuildCodexStartInfo(codexSettings(), job)
             : BuildClaudeStartInfo(claudeSettings(), settings, job, resume ? job.SessionId : null);
         string prompt = useCodex && resume ? $"Earlier task in this folder: {job.Task}\n\nNow: {message}" : message;
-        startInfo.FileName = CliChatProcess.ResolveExecutablePath(startInfo.FileName, Environment.GetEnvironmentVariable("PATH"));
         Process process = new() { StartInfo = startInfo, EnableRaisingEvents = true };
         StringBuilder errors = new();
         string? resultText = null;
@@ -158,6 +158,7 @@ internal sealed partial class AgentJobManager(Func<AgentSettings> getSettings, F
         };
         try
         {
+            startInfo.FileName = CliChatProcess.ResolveForStart(startInfo.FileName);
             process.Start();
             job.Process = process;
             process.BeginOutputReadLine();
@@ -203,7 +204,9 @@ internal sealed partial class AgentJobManager(Func<AgentSettings> getSettings, F
                 job.LastMessage = codexMessage.Trim();
             }
         }
-        catch (JsonException)
+        // A field of the wrong kind (a numeric session id, a text block without text) skips the line: this runs on the output
+        // thread, where an escaping exception would end Pointling.
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or KeyNotFoundException)
         {
         }
     }
@@ -237,7 +240,7 @@ internal sealed partial class AgentJobManager(Func<AgentSettings> getSettings, F
         ];
         foreach (string argument in arguments) startInfo.ArgumentList.Add(argument);
         string? model = agentSettings.Model ?? claude.Model;
-        if (!string.IsNullOrWhiteSpace(model)) { startInfo.ArgumentList.Add("--model"); startInfo.ArgumentList.Add(model); }
+        if (CliChatProcess.IsSafeCliValue(model)) { startInfo.ArgumentList.Add("--model"); startInfo.ArgumentList.Add(model); }
         if (resumeSessionId is not null) { startInfo.ArgumentList.Add("--resume"); startInfo.ArgumentList.Add(resumeSessionId); }
         startInfo.ArgumentList.Add("--append-system-prompt");
         startInfo.ArgumentList.Add($"You are a background helper started by Pointling, a desktop companion. Work only inside {job.Folder}. " +
@@ -248,9 +251,10 @@ internal sealed partial class AgentJobManager(Func<AgentSettings> getSettings, F
     internal static ProcessStartInfo BuildCodexStartInfo(CodexCliBackendSettings codex, AgentJob job)
     {
         ProcessStartInfo startInfo = NewStartInfo(codex.ExecutablePath, job.Folder);
-        string[] arguments = ["exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "-C", job.Folder, "--color", "never", "--json"];
+        // --ignore-user-config, as in chat: the user's ~/.codex config (MCP servers, hooks, notify) doesn't run inside a job.
+        string[] arguments = ["exec", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "workspace-write", "-C", job.Folder, "--color", "never", "--json"];
         foreach (string argument in arguments) startInfo.ArgumentList.Add(argument);
-        if (!string.IsNullOrWhiteSpace(codex.Model)) { startInfo.ArgumentList.Add("--model"); startInfo.ArgumentList.Add(codex.Model); }
+        if (CliChatProcess.IsSafeCliValue(codex.Model)) { startInfo.ArgumentList.Add("--model"); startInfo.ArgumentList.Add(codex.Model); }
         startInfo.ArgumentList.Add("-"); // Read the task from stdin (see Run).
         return startInfo;
     }

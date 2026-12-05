@@ -79,7 +79,8 @@ public sealed class CompanionProgramCoverageTests
     [Fact]
     public void Parser_ReadsEscapesKeywordsEmptyContainersAndATrailingSemicolonAfterATab()
     {
-        string text = "card(\"a\\tb\\r\\u0041\\x\", false, undefined, [], {}, {'quoted': 1, plain: [2]})\t;";
+        // ‮ (a right-to-left override) is an invisible format character: dropped.
+        string text = "card(\"a\\tb\\r\\u0041\\u202E\\x\", false, undefined, [], {}, {'quoted': 1, plain: [2]})\t;";
         Assert.Equal(ProgramParseOutcome.Complete, ProgramCallParser.TryParse(text, 0, out ProgramCall? call, out int end));
 
         Assert.Equal(text.Length, end);
