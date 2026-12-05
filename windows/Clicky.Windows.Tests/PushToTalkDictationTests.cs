@@ -82,11 +82,13 @@ public class PushToTalkDictationTests
         float[]? transcribedSamples = null;
         using DictationHarness harness = new(samples => { transcribedSamples = samples; return Task.FromResult("what is this button"); });
         float[] spokenSamples = VoiceTestAudio.Tone(1, 0.3f);
+        using ConsoleCapture console = new();
 
         harness.SpeakAndRelease(spokenSamples);
 
         Assert.Equal([CompanionVoiceState.Listening, CompanionVoiceState.Processing, CompanionVoiceState.Idle], harness.VoiceStates);
         Assert.Equal(["Heard: \"what is this button\""], harness.VoiceNotes);
+        Assert.DoesNotContain("Push-to-talk: Heard", console.Text); // Shown, not logged again: the transcript line decides.
         Assert.Equal(spokenSamples.Length, transcribedSamples!.Length);
         Assert.True(harness.CreatedWaveIns.Single().IsDisposed);
     });

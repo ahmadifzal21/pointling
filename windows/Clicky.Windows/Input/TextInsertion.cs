@@ -51,6 +51,10 @@ internal static class TextInsertion
         if (platform.ForegroundWindow() != targetWindow) return CopyOnly(platform, text, TextInsertionResult.FocusMoved);
         if (await FocusIsPasswordAsync(platform)) return CopyOnly(platform, text, TextInsertionResult.PasswordField);
 
+        PasteKey pasteKey = PasteKeyFor(platform.WindowClassName(targetWindow));
+        // In a terminal each pasted line runs as a command: the text goes in as one line, for the user to press Enter.
+        if (pasteKey == PasteKey.ShiftInsert) text = text.ReplaceLineEndings(" ");
+
         IReadOnlyList<ClipboardFormatData> previousClipboard;
         uint dictationSequenceNumber;
         try
@@ -62,12 +66,15 @@ internal static class TextInsertion
         catch (Exception exception) when (exception is COMException or ExternalException)
         {
             // Another app has the clipboard open: type the characters instead, which never touches the clipboard.
+            if (platform.ForegroundWindow() != targetWindow) return CopyOnly(platform, text, TextInsertionResult.FocusMoved);
             TextInsertionResult typingResult = platform.SendKeys(TypingKeys(text)) ? TextInsertionResult.Inserted : TextInsertionResult.Failed;
             platform.Log($"Text insertion: {typingResult}, typed (clipboard busy), restore not needed.");
             return typingResult;
         }
 
-        PasteKey pasteKey = PasteKeyFor(platform.WindowClassName(targetWindow));
+        // The password check and the clipboard took time: the keys go only to the window the text was meant for. The text stays
+        // on the clipboard, as when focus moved earlier.
+        if (platform.ForegroundWindow() != targetWindow) return CopyOnly(platform, text, TextInsertionResult.FocusMoved);
         if (!platform.SendKeys(PasteKeys(pasteKey)))
         {
             LogInsertion(platform, TextInsertionResult.Failed, pasteKey, RestoreClipboard(platform, previousClipboard, dictationSequenceNumber));

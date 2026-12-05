@@ -197,7 +197,8 @@ internal sealed class PushToTalkDictation
             }
             catch (Exception exception)
             {
-                Console.WriteLine($"Transcription failed: {exception}");
+                // Type and message only: a service's error body or a stack's data could carry what was said into the log file.
+                Console.WriteLine($"Transcription failed: {exception.GetType().Name}: {exception.Message}");
                 voiceNote = $"Couldn't transcribe: {exception.Message}";
             }
 
@@ -210,7 +211,8 @@ internal sealed class PushToTalkDictation
                 return;
             }
 
-            FinishWithNote(voiceNote);
+            // The transcript line above already logged the words (only with LogText on): the note isn't logged again.
+            FinishWithNote(voiceNote, isLogged: transcript.Length == 0);
         }
         finally
         {
@@ -229,11 +231,11 @@ internal sealed class PushToTalkDictation
         if (pressGeneration == dictationGeneration && microphoneRecorder.IsRecording) cursorOverlayManager.HoldListeningCue(false);
     }
 
-    private void FinishWithNote(string? voiceNote)
+    private void FinishWithNote(string? voiceNote, bool isLogged = true)
     {
         if (voiceNote is not null)
         {
-            Console.WriteLine($"Push-to-talk: {voiceNote}");
+            if (isLogged) Console.WriteLine($"Push-to-talk: {voiceNote}");
             showVoiceNote(voiceNote);
         }
 

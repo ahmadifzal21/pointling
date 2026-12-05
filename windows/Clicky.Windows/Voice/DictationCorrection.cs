@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AI.Foundry.Local;
@@ -64,13 +65,22 @@ internal static partial class DictationCorrectionGuard
         string[] inputWords = WordsOf(phrase);
         string[] outputWords = WordsOf(output);
         if (outputWords.Length < inputWords.Length * 0.5 || outputWords.Length > inputWords.Length + 2) return null;
+        // Dropping a "not" flips the meaning ("i do not agree" -> "I do agree."). "no" may go: "Tuesday, no Wednesday" is a
+        // self-correction the cleanup should apply.
+        if (outputWords.Count(IsNegative) < inputWords.Count(IsNegative)) return null;
         HashSet<string> heard = [.. inputWords];
+        HashSet<string> spokenNumbers = SpokenNumbers(inputWords);
         int insertedSmallWords = 0;
         int nextHeardIndex = 0;
         for (int index = 0; index < outputWords.Length; index++)
         {
             string word = outputWords[index];
-            if (word.All(char.IsDigit)) continue;
+            // A number only as said, in digits or words ("four" -> "4"); "ten dollars" never becomes "1000 dollars".
+            if (word.All(char.IsDigit))
+            {
+                if (spokenNumbers.Contains(word)) continue;
+                return null;
+            }
             string heardForm = IsContractionOfAHeardWord(word, heard) ? word[..word.IndexOf('\'')] : word;
             // Heard words keep their order: "that I have" -> "I have that" changes the meaning (20 Nov test).
             int heardIndex = Array.IndexOf(inputWords, heardForm, nextHeardIndex);
@@ -96,6 +106,47 @@ internal static partial class DictationCorrectionGuard
         int apostrophe = word.IndexOf('\'');
         return apostrophe > 0 && heard.Contains(word[..apostrophe]) && word[apostrophe..] is "'re" or "'s" or "'m" or "'ve" or "'ll" or "'d";
     }
+
+    private static bool IsNegative(string word) => word is "not" or "never" or "cannot" || word.EndsWith("n't", StringComparison.Ordinal);
+
+    private static readonly string[] UnitNames = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+    private static readonly string[] TensNames = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+
+    /// <summary>
+    /// The numbers the phrase said, as digits: digits as heard, 0–19, the tens, a ten with a unit ("twenty five"), and digits
+    /// said one by one ("four oh four" -> 404).
+    /// </summary>
+    // shortcut: no hundreds or thousands in words, so "one hundred" -> "100" keeps the phrase as heard; add them if the bench shows it.
+    private static HashSet<string> SpokenNumbers(string[] inputWords)
+    {
+        HashSet<string> numbers = [.. inputWords.Where(word => word.All(char.IsDigit))];
+        for (int index = 0; index < inputWords.Length; index++)
+        {
+            int unit = Array.IndexOf(UnitNames, inputWords[index]);
+            if (unit >= 0) numbers.Add(unit.ToString(CultureInfo.InvariantCulture));
+            int tens = Array.IndexOf(TensNames, inputWords[index]);
+            if (tens < 0) continue;
+            int tensValue = (tens + 2) * 10;
+            numbers.Add(tensValue.ToString(CultureInfo.InvariantCulture));
+            int nextUnit = index + 1 < inputWords.Length ? Array.IndexOf(UnitNames, inputWords[index + 1]) : -1;
+            if (nextUnit is >= 1 and <= 9) numbers.Add((tensValue + nextUnit).ToString(CultureInfo.InvariantCulture));
+        }
+
+        for (int start = 0; start < inputWords.Length; start++)
+        {
+            string digits = "";
+            for (int index = start; index < inputWords.Length && DigitSaid(inputWords[index]) is { } digit; index++)
+            {
+                digits += digit;
+                if (digits.Length > 1) numbers.Add(digits);
+            }
+        }
+        return numbers;
+    }
+
+    private static char? DigitSaid(string word) =>
+        word == "oh" ? '0' : Array.IndexOf(UnitNames, word) is >= 0 and <= 9 and int digit ? (char)('0' + digit) : null;
 
     private static string[] WordsOf(string text) =>
         [.. WordRegex().Matches(text.ToLowerInvariant()).Select(match => match.Value.Replace("’", "'"))];
@@ -246,6 +297,9 @@ internal sealed class FoundryDictationCorrector(string modelAlias, Func<string, 
         catch (Exception exception)
         {
             Interlocked.Exchange(ref isLoadStarted, 0); // The next Prepare retries.
+            // Loaded, then the warm-up failed: the status says "rules only", so nothing may use the model, and its memory goes.
+            // An unload that fails is logged as an unobserved task exception.
+            if (Interlocked.Exchange(ref loadedModel, null) is { } halfLoadedModel) _ = halfLoadedModel.UnloadAsync();
             Console.WriteLine($"Dictation correction model failed to load: {exception}");
             StatusChanged?.Invoke($"Correction model failed to load ({exception.Message}); dictation uses rules only.");
         }
