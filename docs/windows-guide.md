@@ -119,7 +119,9 @@ Keep the previous zip until the new build has run for a day: it is the way back.
 4. Windows may ask for microphone access. If Pointling only ever hears silence, check **Settings > Privacy & security >
    Microphone > Let desktop apps access your microphone**.
 5. A small card opens beside the tray icon and offers **Show me around**: a short tour that has you actually do each
-   thing. The chapters are talking (hold the shortcut, watch Pointling point, or type a question), dictating into another
+   thing. The chapters are talking (hold the shortcut, watch Pointling point, type a question, then pick Pointling's voice:
+   **Woof Juno**, the most natural voice, free for personal, non-commercial use only, so picking it accepts Underdog's
+   licence and sets it up while the card shows the progress; or **Kokoro**, for any use including work), dictating into another
    app, a practice run of meeting notes, adding a service key, and choosing the AI that answers (Claude Code, Codex or
    an API key) and an optional backup. Every card has
    **Next** and **Back**, **Skip chapter** and **×**. A step you complete for real gets a tick and moves on; nothing
@@ -342,7 +344,8 @@ file**). Edit it with Pointling closed, or restart Pointling afterwards.
 | `apiEndpoint.baseUrl` / `.model` / `.apiKey` | Where the API backend sends questions, usually ending in `/v1`. It must be `https://` unless the server is on this PC (`127.0.0.1` / `localhost`), so your key and screenshots never cross the network unencrypted; redirects aren't followed. See the provider table below. Leave `model` empty only for servers that use their loaded model. The model must accept images. |
 | `voice.speechToText` | `foundry-local` (default: Foundry Local's streaming speech model, with Whisper as fallback), or `whisper-local`. |
 | `voice.whisperModel` | `base.en` (about 140 MB) or `small.en` (about 470 MB, more accurate). |
-| `voice.kokoroVoice` | Pointling speaks with Kokoro, on your PC. The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
+| `voice.voiceEngine` / `voice.woofLicenseAccepted` | `kokoro` (until you choose) or `woof-juno`, chosen in the tour or Settings > Voice. Woof Juno (Voice by Underdog Woof) is free for personal, non-commercial use only; choosing it records that you accept its licence, then Pointling downloads it (41 MB), with numpy and, only if your PC has none, Python for your user. Only the voice in use stays in memory: with Woof Juno, Kokoro is kept on disk and loads only while Woof isn't ready or fails (the Windows voice speaks while it loads); picking Kokoro ends Woof's helper. |
+| `voice.kokoroVoice` | Kokoro's voice, e.g. `af_heart`, `am_michael`, `bf_emma`. Kokoro runs on your PC. |
 | `voice.instantListening` | Keep the microphone open while Pointling runs, so every press records at once, including the 0.3 s before it. Off by default: Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality. When off, the microphone stays open for 2 minutes after each question, so follow-ups start at once, and Pointling keeps it open for 10 seconds after it starts, so the first press of the session isn't slower (the microphone icon shows for those 10 seconds). |
 | `agents.backend` / `model` / `jobsFolder` | Which CLI runs background jobs, its model, and where job folders go. |
 | `history.keep` | Save each question and answer (text only, encrypted for your Windows account) so you can look back at earlier conversations. Off keeps only this run's, in memory. |
@@ -412,7 +415,7 @@ unchanged. Only the installed program moved (to `%LOCALAPPDATA%\PointlingApp`).
 | "Claude Code was not found" | Install Claude Code, or set `claudeCodeCli.executablePath` to the full path of `claude.exe` / `claude.cmd`. |
 | "Claude Code is not logged in" | Run `claude` in a terminal and log in, then ask again. |
 | Answers are slow | Use Claude rather than Codex for **Answer** (Codex takes about 6 to 8 s before its first word, Claude about 2). Keep `effort` at `low`. Model choice changes speed by only about 1 s. |
-| The voice sounds robotic | The Kokoro voice is still downloading; the Windows voice fills in until then. |
+| The voice sounds robotic | The voice is still downloading or loading (or Woof Juno is still setting up); the Windows voice fills in until then. |
 | The ring is in the wrong place | Use **Test pointing** in the tray menu to check pointing on each monitor, and **Save debug screenshots** to see what Pointling saw. |
 | A walkthrough step didn't move on | It moves on after a click on the ring, or after a click or scroll that visibly changes the screen. Typing alone doesn't count; ask "next?" by voice. |
 

@@ -55,6 +55,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
             return Task.FromResult(new Settings.ApiKeyCheckResult(false, "example.com turned the key down (HTTP 401). Check you copied the whole key."));
         });
         rig.Parts.PublishSpeechModelStatus("No guide yet: nothing to tell.");
+        rig.Parts.PublishVoiceStatus("No guide yet: nothing to tell.");
         Assert.False(tester(slot, "sk-secret", rig.Store.CurrentConfiguration, CancellationToken.None).Result.Works);
         Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle); // Runs the publishes queued so far.
 
@@ -63,10 +64,12 @@ public sealed class AppShellClickyAppPartsCoverageTests
         hub.Published += published.Add;
         rig.Parts.GuideSignals = hub;
         rig.Parts.PublishSpeechModelStatus("Downloading live speech model: 42%");
+        rig.Parts.PublishVoiceStatus("Setting up Woof Juno: installing numpy…");
         Settings.ApiKeyCheckResult result = tester(slot, "sk-secret", rig.Store.CurrentConfiguration, CancellationToken.None).Result;
-        PumpUntil(() => published.Count == 2);
+        PumpUntil(() => published.Count == 3);
 
         Assert.Equal([new Guide.GuideSignal.ModelProgress("Downloading live speech model: 42%"),
+            new Guide.GuideSignal.VoiceStatus("Setting up Woof Juno: installing numpy…"),
             new Guide.GuideSignal.KeyChecked(slot.SettingName, false, result.Message)], published);
         Assert.Equal([("sk-secret", slot), ("sk-secret", slot)], testedKeys);
         Assert.DoesNotContain("sk-secret", published[1].ToString());

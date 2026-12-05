@@ -14,6 +14,9 @@ internal abstract partial record GuideSignal
     /// <summary>The speech model's status line ("Downloading live speech model: 42%", "Live speech model ready.").</summary>
     public sealed record ModelProgress(string Status) : GuideSignal;
 
+    /// <summary>The speaking voice's status line ("Setting up Woof Juno: downloading…", "Woof Juno is ready. Voice by Underdog Woof.").</summary>
+    public sealed record VoiceStatus(string Status) : GuideSignal;
+
     /// <summary>Settings' Test checked a key: whether it works and the row's message (ApiKeyCheck's words; never the key).</summary>
     public sealed record KeyChecked(string SettingName, bool Works, string Message) : GuideSignal;
 

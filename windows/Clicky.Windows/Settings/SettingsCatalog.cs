@@ -305,13 +305,16 @@ internal static class SettingsCatalog
             (configuration, value) => configuration.Voice.DoubleTapGapMs = value);
 
         const string Speaking = "Speaking";
-        Choice(VoicePage, Speaking, "Voice engine", "Kokoro, or Woof Juno (Voice by Underdog Woof): non-commercial licence, so a company " +
-            "or paid use needs your own licence from Underdog. Picking it asks you to accept that, then sets it up.", "voice.voiceEngine",
-            [new("Kokoro", TextToSpeechEngineKind.Kokoro), new("Woof Juno", TextToSpeechEngineKind.WoofJuno)],
-            configuration => configuration.Voice.VoiceEngine, (configuration, value) => configuration.Voice.VoiceEngine = (TextToSpeechEngineKind)value!);
-        Toggle(VoicePage, Speaking, "Woof Juno licence accepted", "You accepted the Underdog Non-Commercial License 1.0 for Woof Juno. " +
-            "Turning it off stops Pointling using Woof until you accept again.", "voice.woofLicenseAccepted",
-            configuration => configuration.Voice.WoofLicenseAccepted, (configuration, value) => configuration.Voice.WoofLicenseAccepted = value);
+        if (Voice.WoofSpeaker.IsAvailableInThisBuild) // A build without Woof has only Kokoro: no engine to pick, no licence.
+        {
+            Choice(VoicePage, Speaking, "Voice engine", "Kokoro, or Woof Juno (Voice by Underdog Woof): non-commercial licence, so a company " +
+                "or paid use needs your own licence from Underdog. Picking it asks you to accept that, then sets it up.", "voice.voiceEngine",
+                [new("Kokoro", TextToSpeechEngineKind.Kokoro), new("Woof Juno", TextToSpeechEngineKind.WoofJuno)],
+                configuration => configuration.Voice.VoiceEngine, (configuration, value) => configuration.Voice.VoiceEngine = (TextToSpeechEngineKind)value!);
+            Toggle(VoicePage, Speaking, "Woof Juno licence accepted", "You accepted the Underdog Non-Commercial License 1.0 for Woof Juno. " +
+                "Turning it off stops Pointling using Woof until you accept again.", "voice.woofLicenseAccepted",
+                configuration => configuration.Voice.WoofLicenseAccepted, (configuration, value) => configuration.Voice.WoofLicenseAccepted = value);
+        }
         Choice(VoicePage, Speaking, "Kokoro voice", "The voice Pointling speaks with, from the voices folder.", "voice.kokoroVoice",
             kokoroVoiceNames.Select(voiceName => new SettingChoice(voiceName, voiceName)).ToArray(),
             configuration => configuration.Voice.KokoroVoice, (configuration, value) => configuration.Voice.KokoroVoice = (string)value!);

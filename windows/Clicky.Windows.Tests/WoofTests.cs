@@ -322,6 +322,7 @@ public sealed class WoofSpeakerTests
         Assert.Equal(["Hello there."], rig.Kokoro.SpokenTexts);
         Assert.Equal(0, rig.StartCount);
         Assert.False(rig.Speaker.IsWoofReady);
+        Assert.Equal(["load"], rig.Kokoro.Calls); // Loaded as the voice; never asked to load again for a reply.
     }
 
     [Fact]
@@ -364,15 +365,67 @@ public sealed class WoofSpeakerTests
         Assert.Equal(1, rig.SoundStarts);
         Assert.Empty(rig.Kokoro.SpokenTexts);
         Assert.False(rig.Speaker.IsSpeaking);
+        // Kokoro is kept on disk only: downloaded as the backup at each prepare, freed once Woof was ready and again as Woof spoke.
+        Assert.Equal((3, 2, 0), (rig.Kokoro.Calls.Count(call => call == "backup"), rig.Kokoro.Calls.Count(call => call == "release"),
+            rig.Kokoro.Calls.Count(call => call == "load")));
 
         rig.Speaker.Prepare(new VoiceSettings { VoiceEngine = TextToSpeechEngineKind.WoofJuno }); // Licence withdrawn: Kokoro, and ask again.
         Assert.False(rig.Speaker.IsWoofReady);
         Assert.Equal(1, rig.LicenseAsks);
-        rig.Speaker.Prepare(new VoiceSettings()); // Back to Kokoro: Woof stays loaded but Kokoro speaks.
+        Assert.True(rig.Woof.IsDisposed); // Woof's helper ends as soon as Kokoro is the voice.
+        Assert.Equal("load", rig.Kokoro.Calls[^1]);
+        rig.Speaker.Prepare(new VoiceSettings()); // Kokoro again: there is no Woof left to end.
         Assert.False(rig.Speaker.IsWoofReady);
         rig.Speaker.Dispose();
-        Assert.True(rig.Woof.IsDisposed);
         Assert.True(rig.Kokoro.IsDisposed);
+    }
+
+    [Fact]
+    public async Task WhileWoofSetsUp_AReplyLoadsKokoroToStandIn_AndKokoroIsFreedAtWoofsFirstReply()
+    {
+        Rig rig = new() { StartGate = new TaskCompletionSource<IWoofVoice>(TaskCreationOptions.RunContinuationsAsynchronously) };
+        rig.Speaker.Prepare(new VoiceSettings { VoiceEngine = TextToSpeechEngineKind.WoofJuno, WoofLicenseAccepted = true });
+        Assert.Equal(["backup"], rig.Kokoro.Calls); // Woof picked: Kokoro downloaded, not loaded.
+
+        Task kokoroReply = rig.Speaker.SpeakAsync("Not ready yet.", CancellationToken.None); // Kokoro "speaks" until stopped.
+        Assert.Equal(["backup", "load"], rig.Kokoro.Calls);
+        for (int wait = 0; rig.Kokoro.SpokenTexts.Count == 0 && wait < 500; wait++) await Task.Delay(10);
+        Assert.Equal(["Not ready yet."], rig.Kokoro.SpokenTexts);
+        rig.StartGate.SetResult(rig.Woof);
+        for (int wait = 0; !rig.Speaker.IsWoofReady && wait < 500; wait++) await Task.Delay(10);
+        Assert.DoesNotContain("release", rig.Kokoro.Calls); // Ready mid-reply: Kokoro isn't cut off.
+
+        await rig.Speaker.SpeakAsync("Woof now.", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        await kokoroReply.WaitAsync(TimeSpan.FromSeconds(5)); // Stopped by Woof's reply.
+        Assert.Equal(["backup", "load", "release"], rig.Kokoro.Calls);
+        Assert.Equal(["One moment.", "Woof now."], rig.Woof.Lines);
+    }
+
+    [Fact]
+    public async Task PickingKokoroWhileWoofSetsUp_StopsTheSetup_AndEndsTheHelperItStarted()
+    {
+        Rig rig = new() { StartGate = new TaskCompletionSource<IWoofVoice>(TaskCreationOptions.RunContinuationsAsynchronously) };
+        rig.Speaker.Prepare(new VoiceSettings { VoiceEngine = TextToSpeechEngineKind.WoofJuno, WoofLicenseAccepted = true });
+        rig.Speaker.Prepare(new VoiceSettings());
+        rig.StartGate.SetResult(rig.Woof); // The setup finishes after all, without listening for the stop.
+        for (int wait = 0; !rig.Woof.IsDisposed && wait < 500; wait++) await Task.Delay(10);
+
+        Assert.True(rig.Woof.IsDisposed);
+        Assert.False(rig.Speaker.IsWoofReady);
+        Assert.DoesNotContain(rig.Statuses, status => status.StartsWith("Couldn't") || status.StartsWith("Woof Juno is ready"));
+        Assert.Equal(["backup", "load"], rig.Kokoro.Calls);
+    }
+
+    [Fact]
+    public async Task AFillerWoofCantSay_FailsTheSetup_EndsTheHelper_AndLoadsKokoro()
+    {
+        Rig rig = new();
+        rig.Woof.Speak = _ => Failing(0);
+        rig.Speaker.Prepare(new VoiceSettings { VoiceEngine = TextToSpeechEngineKind.WoofJuno, WoofLicenseAccepted = true });
+        for (int wait = 0; rig.Kokoro.Calls.Count < 2 && wait < 500; wait++) await Task.Delay(10);
+        Assert.True(rig.Woof.IsDisposed);
+        Assert.Contains("Couldn't set up Woof Juno (Woof couldn't say this line.); Kokoro speaks for now. Saving settings tries again.", rig.Statuses);
+        Assert.Equal(["backup", "load"], rig.Kokoro.Calls);
     }
 
     [Fact]
@@ -396,11 +449,18 @@ public sealed class WoofSpeakerTests
             .WaitAsync(TimeSpan.FromSeconds(5)).ContinueWith(_ => { });
         rig.Kokoro.StopSpeaking();
         Assert.Equal(["First.", "Second."], rig.Kokoro.SpokenTexts);
+        Assert.Equal("load", rig.Kokoro.Calls[^1]); // Loaded to say it instead, and kept while Woof isn't heard.
+        Task again = rig.Speaker.SpeakLinesAsync(Lines(new SpokenLine("Again.")), CancellationToken.None);
+        for (int wait = 0; rig.Kokoro.SpokenTexts.Count < 3 && wait < 500; wait++) await Task.Delay(10);
+        rig.Kokoro.StopSpeaking();
+        await again.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(["load", "load"], rig.Kokoro.Calls.TakeLast(2)); // Still failing: Kokoro wasn't freed in between.
 
         rig.Kokoro.SpokenTexts.Clear();
         rig.Woof.Speak = _ => Failing(1);
         await rig.Speaker.SpeakLinesAsync(Lines(new SpokenLine("Third.")), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Empty(rig.Kokoro.SpokenTexts);
+        Assert.Equal("release", rig.Kokoro.Calls[^1]); // Woof was heard: Kokoro leaves memory.
     }
 
     [Fact]
@@ -417,6 +477,8 @@ public sealed class WoofSpeakerTests
         Assert.False(rig.Speaker.IsSpeaking);
 
         await rig.Speaker.SpeakAsync("   ", CancellationToken.None); // Nothing to say: just stops.
+        rig.Speaker.Dispose(); // Closing ends Woof's helper too.
+        Assert.True(rig.Woof.IsDisposed);
     }
 
     [Fact]
@@ -425,14 +487,17 @@ public sealed class WoofSpeakerTests
         Rig rig = new() { StartFailure = new InvalidOperationException("no network") };
         await rig.PrepareWoofAsync();
         Assert.Contains("Couldn't set up Woof Juno (no network); Kokoro speaks for now. Saving settings tries again.", rig.Statuses);
+        Assert.Equal(["backup", "load"], rig.Kokoro.Calls); // Kokoro is the voice until the retry: loaded at once.
         rig.StartFailure = null;
         await rig.PrepareWoofAsync();
         Assert.Equal(2, rig.StartCount);
         Assert.True(rig.Speaker.IsWoofReady);
     }
 
-    private sealed class SignallingKokoro : ITextToSpeechSpeaker
+    private sealed class SignallingKokoro : IKokoroBackup
     {
+        public void PrepareAsBackup(VoiceSettings voiceSettings) { }
+        public void Release() { }
         public event Action<string>? StatusChanged;
         public event Action? SoundStarted;
         public void Signal()

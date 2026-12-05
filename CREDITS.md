@@ -23,12 +23,13 @@ Kokoro's model card credits this Creative Commons audio in its v1.0 training dat
 
 ### Woof Juno (optional voice)
 
-**Voice by Underdog Woof.** If you pick "Woof Juno" under Settings > Voice, Pointling downloads
+**Voice by Underdog Woof.** Woof Juno is Pointling's default voice only once you accept its licence: if you pick it in
+the first-run tour (where picking it is accepting the licence) or under Settings > Voice, Pointling downloads
 [Underdog Woof](https://huggingface.co/LoyalAI/Underdog-Woof) (Copyright 2026 Conway) and runs it with its own text
 normalizer. It is under the **Underdog Non-Commercial License 1.0**, not an open-source licence: free for personal and
 non-commercial use with credit, while any use by or for a company, or that earns money, needs a commercial licence from
-Underdog (license@conway.tech) that you arrange yourself. Pointling asks you to accept those terms before it sets Woof up,
-and never downloads it otherwise. Woof's NOTICE credits:
+Underdog (license@conway.tech) that you arrange yourself. Pointling has you accept those terms before it sets Woof up,
+and never downloads it otherwise; until then Kokoro speaks. Woof's NOTICE credits:
 
 - [Mimi](https://huggingface.co/kyutai/mimi) by Kyutai, CC BY 4.0 (Woof's audio decoder is adapted from it)
 - [LibriTTS-R](https://www.openslr.org/141/) by Yuma Koizumi et al., CC BY 4.0 (training data)

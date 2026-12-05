@@ -138,6 +138,7 @@ public partial class App : Application
         textToSpeechSpeaker.LicenseNeeded += parts.AskWoofLicenseSoon;
         parts.TextToSpeechSpeaker = textToSpeechSpeaker;
         textToSpeechSpeaker.StatusChanged += parts.ShowVoiceNoteFromAnyThread;
+        textToSpeechSpeaker.StatusChanged += parts.PublishVoiceStatus;
         textToSpeechSpeaker.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
         MicrophoneRecorder microphoneRecorder = new() { KeepOpenAfterRecording = ClickyAppParts.GetMicrophoneKeepOpenTime(clickyConfigurationStore.CurrentConfiguration.Voice) };
         parts.MicrophoneRecorder = microphoneRecorder;
@@ -384,6 +385,10 @@ internal sealed class ClickyAppParts
     /// <summary>The speech model's status ("Downloading live speech model: 42%"), for the guide's hold-to-talk step.</summary>
     public void PublishSpeechModelStatus(string status) =>
         dispatcher.BeginInvoke(() => GuideSignals?.Publish(new Guide.GuideSignal.ModelProgress(status)));
+
+    /// <summary>The speaking voice's status (Woof Juno's setup), for the guide's voice step.</summary>
+    public void PublishVoiceStatus(string status) =>
+        dispatcher.BeginInvoke(() => GuideSignals?.Publish(new Guide.GuideSignal.VoiceStatus(status)));
 
     /// <summary>The key tester, also telling the guide how each check came out (whether it works and the row's message, never the key).</summary>
     public Settings.ApiKeyTester ReportKeyChecks(Settings.ApiKeyTester apiKeyTester) => async (slot, plainKey, configuration, cancellationToken) =>

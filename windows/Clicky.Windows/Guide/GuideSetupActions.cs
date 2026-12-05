@@ -30,6 +30,8 @@ internal static class GuideSetupActions
         register(GuideActionIds.SignInCodex, () => launchSignIn(CliTool.Codex));
         register(GuideActionIds.OpenCodexDocs, () =>
             BackendRoutingPickerRows.StartProcess(new ProcessStartInfo(SignInChapter.CodexDocsUrl) { UseShellExecute = true })?.Dispose());
+        register(TalkChapter.OpenWoofLicenseActionId, () =>
+            BackendRoutingPickerRows.StartProcess(new ProcessStartInfo(TalkChapter.WoofLicenseUrl) { UseShellExecute = true })?.Dispose());
 
         void OpenSettings(string page)
         {

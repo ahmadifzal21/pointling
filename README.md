@@ -69,7 +69,11 @@ them again.
 
 Under `voice`:
 
-- `kokoroVoice`: the voice. `af_heart` and the other voices bundled with Pointling use Kokoro v1.0. `af_sol`, `af_maple`
+- `voiceEngine`: `kokoro` or `woof-juno`, picked in the first-run tour or Settings > Voice. Woof Juno is the most
+  natural voice but free for personal, non-commercial use only, so picking it accepts Underdog's licence
+  (`woofLicenseAccepted`); Kokoro is for any use, including work, and speaks until you choose. Only the voice in use is
+  loaded: with Woof Juno, Kokoro stays on disk as the backup and loads only if Woof isn't ready or fails.
+- `kokoroVoice`: Kokoro's voice. `af_heart` and the other voices bundled with Pointling use Kokoro v1.0. `af_sol`, `af_maple`
   and `bf_vale` use Kokoro v1.1-zh, which downloads once (339 MB) into `%LOCALAPPDATA%\Clicky\models\kokoro-v1.1-zh`.
   Switching between a v1.0 and a v1.1 voice takes effect after restarting Pointling.
 - `kokoroFirstChunk`: `line` (the default) speaks a reply's first line in one piece, so no word is said like the end of
