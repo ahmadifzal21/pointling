@@ -125,15 +125,13 @@ model, voice, dataset and library Pointling uses, with its license.
 
 ## License
 
-Pointling is **source-available for personal and non-commercial use** under the
-[PolyForm Noncommercial License 1.0.0](LICENSE-POLYFORM-NONCOMMERCIAL.md). It is not open source in the OSI sense.
-Commercial use needs written permission from the author.
+Pointling's code is open source under the [MIT License](LICENSE); models it downloads have their own licenses listed
+in [CREDITS.md](CREDITS.md), a few of which (Woof Juno, Gemma) restrict how you may use them.
 
-- The parts that come from Farza's Clicky stay under his MIT license, with his copyright notice: [LICENSE-MIT](LICENSE-MIT).
-- Earlier builds of this port, published as "Clicky" under the MIT license, remain under the MIT license.
-- Third-party models, voices and libraries keep their own licenses ([CREDITS.md](CREDITS.md), [LICENSE-APACHE](LICENSE-APACHE)).
+- [LICENSE](LICENSE) carries Farza's copyright notice too, for the parts that come from his Clicky.
+- Libraries keep their own licenses as well ([CREDITS.md](CREDITS.md), [LICENSE-APACHE](LICENSE-APACHE)).
+- Version 1.1.0 was released under PolyForm Noncommercial 1.0.0; from 1.1.1 Pointling is MIT.
 
-[LICENSE](LICENSE) explains which license covers what, and [NOTICE](NOTICE) holds the credit. Every build carries these
-files next to `Pointling.exe`.
+[NOTICE](NOTICE) holds the credit. Every build carries these files next to `Pointling.exe`.
 
 Issues and pull requests are welcome.

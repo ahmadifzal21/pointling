@@ -3,6 +3,8 @@
 Pointling runs these models and libraries on your PC. Thank you to everyone who made them and released them
 under open licenses.
 
+Pointling's own code is MIT ([LICENSE](LICENSE)); each model and library below keeps its own licence.
+
 ## Voices (text to speech)
 
 | What | From | License | Used for |
@@ -48,6 +50,7 @@ only if your PC has no Python, installs [Python](https://www.python.org/) 3.14 (
 | Quill 0.8B by [Quobi](https://huggingface.co/Quobi), a fine-tune of Qwen3.5-0.8B | [Quobi/Quill](https://huggingface.co/Quobi/Quill) | Apache-2.0 | correcting dictated phrases (`"polishModel": "quill-0.8b"`) |
 | all-MiniLM-L6-v2 by [sentence-transformers](https://huggingface.co/sentence-transformers), ONNX by [Xenova](https://huggingface.co/Xenova) | [Xenova/all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2) | Apache-2.0 | choosing the fast or the thorough backend |
 | Silero VAD v6 by the [Silero Team](https://github.com/snakers4) | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) (`silero_vad.onnx` at tag v6.3) | MIT | hearing where people stop speaking in meeting mode |
+| CAM++ speaker model (`speech_campplus_sv_en_voxceleb_16k`) by [3D-Speaker](https://github.com/modelscope/3D-Speaker) (Alibaba Tongyi Lab), trained on VoxCeleb; ONNX export by [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) | [iic/speech_campplus_sv_en_voxceleb_16k](https://modelscope.cn/models/iic/speech_campplus_sv_en_voxceleb_16k), ONNX from sherpa-onnx's [speaker-recongition-models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) release | Apache-2.0 | telling speakers apart in meeting notes |
 
 Licensed by NVIDIA Corporation under the NVIDIA Open Model License.
 
@@ -62,8 +65,18 @@ Licensed by NVIDIA Corporation under the NVIDIA Open Model License.
 | [NAudio](https://github.com/naudio/NAudio) | MIT |
 | [LLamaSharp](https://github.com/SciSharp/LLamaSharp), with [llama.cpp](https://github.com/ggml-org/llama.cpp) | MIT |
 | [Foundry Local](https://github.com/microsoft/Foundry-Local) SDK | MIT |
+| [Foundry Local](https://github.com/microsoft/Foundry-Local) runtime (`Microsoft.AI.Foundry.Local.Runtime`: `foundry_local.dll`, and the Windows ML component `Microsoft.Windows.AI.MachineLearning.dll` from the [Windows App SDK](https://github.com/microsoft/WindowsAppSDK)) | MIT |
+| [ONNX Runtime GenAI](https://github.com/microsoft/onnxruntime-genai) (`Microsoft.ML.OnnxRuntimeGenAI.Foundry` and `.Managed`, used by Foundry Local) | MIT |
+| [Betalgo.Ranul.OpenAI](https://github.com/betalgo/openai) (used by Foundry Local) | MIT |
 | [PdfPig](https://github.com/UglyToad/PdfPig) (reads meeting PDFs) | Apache-2.0 |
 | [Open XML SDK](https://github.com/dotnet/Open-XML-SDK) (reads meeting DOCX and PPTX files) | MIT |
+| [Velopack](https://github.com/velopack/velopack) (installs and updates Pointling) | MIT |
+| [NumSharp](https://github.com/SciSharp/NumSharp) (used by KokoroSharp) | Apache-2.0 |
+| [OpenTK](https://github.com/opentk/opentk) (`OpenTK.Audio.OpenAL`, `OpenTK.Core`, `OpenTK.Mathematics`, used by KokoroSharp) | MIT |
+| [CommunityToolkit.HighPerformance](https://github.com/CommunityToolkit/dotnet) | MIT |
+| [System.Linq.Async and System.Interactive.Async](https://github.com/dotnet/reactive) | MIT |
+| Microsoft's .NET libraries from [dotnet/runtime](https://github.com/dotnet/runtime), [dotnet/extensions](https://github.com/dotnet/extensions) and [dotnet/dotnet](https://github.com/dotnet/dotnet) (`Microsoft.Extensions.*`, `Microsoft.Bcl.AsyncInterfaces`, `Microsoft.Bcl.Memory`, `System.Numerics.Tensors`) | MIT |
+| Windows SDK projection for .NET (`Microsoft.Windows.SDK.NET.dll`, `WinRT.Runtime.dll`, from `Microsoft.Windows.SDK.NET.Ref`) | [Windows SDK license terms](https://aka.ms/WinSDKLicenseURL) |
 
 Pointling downloads the models above from their own repositories on first use; only Kokoro v1.0's voice files ship inside
 Pointling's build (from the KokoroSharp package). The Apache License 2.0 that covers them is in [LICENSE-APACHE](LICENSE-APACHE),

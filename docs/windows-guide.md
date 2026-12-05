@@ -486,6 +486,5 @@ Pull requests are welcome. Please keep the safety rules in [section 8](#8-privac
 ---
 
 Pointling is an unofficial Windows port of [Clicky](https://github.com/farzaa/clicky), the open-source macOS app created
-by [Farza](https://github.com/farzaa); the original Mac app lives there. Pointling is source-available for personal and
-non-commercial use (PolyForm Noncommercial 1.0.0); the parts that come from Farza's Clicky stay MIT. See
-[LICENSE](../LICENSE).
+by [Farza](https://github.com/farzaa); the original Mac app lives there. Pointling's code is open source under the MIT License;
+the models it downloads keep their own licences ([CREDITS.md](../CREDITS.md)). See [LICENSE](../LICENSE).

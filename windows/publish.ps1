@@ -21,7 +21,7 @@ if ($Installer -and $Giveaway) { throw '-Installer packages the framework-depend
 $windowsDir = $PSScriptRoot
 $repoDir = Split-Path $windowsDir
 # A build from uncommitted code would be labelled with a commit it doesn't match.
-$dirty = git -C $repoDir status --porcelain -- windows/Clicky.Windows CREDITS.md LICENSE LICENSE-APACHE LICENSE-MIT LICENSE-POLYFORM-NONCOMMERCIAL.md NOTICE windows/installer
+$dirty = git -C $repoDir status --porcelain -- windows/Clicky.Windows CREDITS.md LICENSE LICENSE-APACHE NOTICE windows/installer
 if ($dirty) { throw "Commit or stash these first; the publish is named after the commit:`n$($dirty -join "`n")" }
 $sha = (git -C $repoDir rev-parse --short HEAD).Trim()
 $suffix = if ($Giveaway) { '-selfcontained' } else { '' }
