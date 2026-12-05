@@ -176,7 +176,7 @@ internal sealed partial class HistoryPeekWindow : Window
         base.OnSourceInitialized(eventArgs);
         windowHandle = new WindowInteropHelper(this).Handle;
         SetWindowLong(windowHandle, GWL_EXSTYLE, GetWindowLong(windowHandle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT);
-        SetWindowDisplayAffinity(windowHandle, WDA_EXCLUDEFROMCAPTURE); // Best effort: older Windows simply shows it in captures.
+        CaptureExclusion.Exclude(windowHandle, "history peek");
         HwndSource.FromHwnd(windowHandle).AddHook(HandleWindowMessage);
         RememberForeground(GetForegroundWindow());
         foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, foregroundChanged, 0, 0,
@@ -638,7 +638,6 @@ internal sealed partial class HistoryPeekWindow : Window
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
-    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
     internal const int WM_MOUSEACTIVATE = 0x0021;
     internal static readonly IntPtr MA_NOACTIVATE = 3;
     private static readonly IntPtr HWND_TOPMOST = -1;
@@ -658,7 +657,6 @@ internal sealed partial class HistoryPeekWindow : Window
 
     [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowLong(IntPtr handle, int index);
     [DllImport("user32.dll", SetLastError = true)] private static extern int SetWindowLong(IntPtr handle, int index, int newLong);
-    [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowDisplayAffinity(IntPtr handle, uint affinity);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(IntPtr handle, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool GetCursorPos(out NativePoint point);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool GetWindowRect(IntPtr handle, out NativeRect rect);

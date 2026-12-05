@@ -36,7 +36,7 @@ internal static class UiaOutlineReader
     private const int MaximumFieldCharacters = 160;
     private static readonly TimeSpan CallerBudget = TimeSpan.FromMilliseconds(350);
     private static readonly TimeSpan TraversalBudget = TimeSpan.FromMilliseconds(300);
-    private static readonly UiaOutlineReadOperation ReadOperation = new();
+    private static readonly UiaReadOperation ReadOperation = new("Control outline");
     private static long nextReferenceNumber;
     private static readonly Regex Links = new(@"(?:[a-z][a-z0-9+.-]*://|mailto:|www\.)[^\s""<>]+",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromMilliseconds(25));
@@ -251,51 +251,4 @@ internal static class UiaOutlineReader
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [ExcludeFromCodeCoverage(Justification = "Native HWND process lookup; process matching is tested through injected lookups.")]
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr windowHandle, out uint processId);
-}
-
-// A timed-out COM call cannot be aborted safely. Keep its slot until it really exits, so repeated turns cannot pile up threads.
-internal sealed class UiaOutlineReadOperation
-{
-    private int isReading;
-
-    internal async Task<UiaOutlineSnapshot?> ReadAsync(Func<UiaOutlineSnapshot?> read, TimeSpan budget,
-        Action<Thread>? startReader = null)
-    {
-        startReader ??= StartReader;
-        if (Interlocked.CompareExchange(ref isReading, 1, 0) != 0) return null;
-        TaskCompletionSource<UiaOutlineSnapshot?> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Thread reader = new(() =>
-        {
-            UiaOutlineSnapshot? snapshot = null;
-            try { snapshot = read(); }
-            catch (Exception exception) { Trace.WriteLine($"Control outline skipped ({exception.GetType().Name})."); }
-            finally
-            {
-                Interlocked.Exchange(ref isReading, 0);
-                result.TrySetResult(snapshot);
-            }
-        }) { IsBackground = true, Name = "Pointling control outline" };
-        try
-        {
-            startReader(reader);
-        }
-        catch
-        {
-            Interlocked.Exchange(ref isReading, 0);
-            throw;
-        }
-        if (await Task.WhenAny(result.Task, Task.Delay(budget)).ConfigureAwait(false) != result.Task)
-        {
-            Trace.WriteLine("Control outline exceeded its caller budget; skipped.");
-            return null;
-        }
-        return await result.Task.ConfigureAwait(false);
-    }
-
-    [ExcludeFromCodeCoverage(Justification = "Starts the native MTA thread; startup-failure cleanup uses an injected starter and MTA behavior has its own test.")]
-    private static void StartReader(Thread reader)
-    {
-        reader.SetApartmentState(ApartmentState.MTA);
-        reader.Start();
-    }
 }

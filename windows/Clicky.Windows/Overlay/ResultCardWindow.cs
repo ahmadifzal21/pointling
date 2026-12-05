@@ -101,15 +101,13 @@ internal sealed class ResultCardWindow : Window
         base.OnSourceInitialized(eventArgs);
         IntPtr handle = new WindowInteropHelper(this).Handle;
         SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
-        SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE); // Best effort: older Windows simply shows it in captures.
+        CaptureExclusion.Exclude(handle, "result card");
     }
 
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_NOACTIVATE = 0x08000000;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
-    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
 
     [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowLong(IntPtr handle, int index);
     [DllImport("user32.dll", SetLastError = true)] private static extern int SetWindowLong(IntPtr handle, int index, int newLong);
-    [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowDisplayAffinity(IntPtr handle, uint affinity);
 }

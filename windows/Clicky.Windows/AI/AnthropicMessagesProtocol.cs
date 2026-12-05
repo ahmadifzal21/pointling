@@ -78,9 +78,11 @@ internal static class AnthropicMessagesProtocol
 
     /// <summary>
     /// Pulls error.message (with error.type when there is one) out of Anthropic's or OpenAI's error JSON, or a plain string
-    /// error; otherwise the trimmed raw body.
+    /// error; otherwise the trimmed raw body. A key the server echoed back is hidden either way.
     /// </summary>
-    public static string DescribeApiError(string body)
+    public static string DescribeApiError(string body) => ErrorText.Redact(ReadApiError(body));
+
+    private static string ReadApiError(string body)
     {
         try
         {
@@ -101,7 +103,8 @@ internal static class AnthropicMessagesProtocol
         ? responseText.ToString()
         : throw new InvalidOperationException($"{sourceName} returned an empty answer.");
 
+    // An element that isn't an object (an odd chunk's "delta": "text") has no properties: null, not an exception.
     private static string? GetStringProperty(JsonElement element, string propertyName) =>
-        element.TryGetProperty(propertyName, out JsonElement property) && property.ValueKind == JsonValueKind.String
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(propertyName, out JsonElement property) && property.ValueKind == JsonValueKind.String
             ? property.GetString() : null;
 }

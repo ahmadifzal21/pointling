@@ -23,7 +23,7 @@ internal sealed record HighlightStroke(IReadOnlyList<Point> Points, IReadOnlyLis
 /// 0.35 s within 12 px is a dwell. On release the stroke is painted into the screenshot of its monitor and described in words
 /// ("circled the top-right area"), with the text of the control under it, so the model knows exactly what "this" means.
 /// </summary>
-internal sealed class HighlightGesture
+internal sealed partial class HighlightGesture
 {
     private const double ActivationDistance = 8;
     private const double MinimumPointSpacing = 1.5;
@@ -216,29 +216,25 @@ internal sealed class HighlightGesture
         if (string.IsNullOrWhiteSpace(text) && element.TryGetCurrentPattern(ValuePattern.Pattern, out object valuePattern))
             text = ((ValuePattern)valuePattern).Current.Value;
         return text;
-    }, TimeSpan.FromMilliseconds(300));
+    }, TimeSpan.FromMilliseconds(300), ReadOperation);
 
-    /// <summary>Tests pass their own reader and time limit; the real one asks UI Automation about whatever is on screen.</summary>
-    internal static async Task<string?> ReadTextUnderAsync(HighlightStroke stroke, Func<Point, string?> readControlText, TimeSpan timeLimit)
+    private static readonly Automation.UiaReadOperation ReadOperation = new("Highlight text");
+
+    /// <summary>Tests pass their own reader, time limit and read slot (else a fresh one); the real one asks UI Automation about whatever is on screen.</summary>
+    internal static Task<string?> ReadTextUnderAsync(HighlightStroke stroke, Func<Point, string?> readControlText, TimeSpan timeLimit,
+        Automation.UiaReadOperation? operation = null)
     {
         Rect bounds = BoundsOf(stroke.Points);
         Point center = stroke.Dwells.Count > 0 ? stroke.Dwells[^1] : new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
-        TaskCompletionSource<string?> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Thread reader = new(() =>
+        return (operation ?? new("Highlight text")).ReadAsync(() =>
         {
-            try
-            {
-                string text = readControlText(center)?.Trim() ?? "";
-                result.TrySetResult(text.Length == 0 ? null : text.Length > 160 ? text[..160] + "…" : text);
-            }
-            catch (Exception exception)
-            {
-                Trace.WriteLine($"Highlight text not read: {exception.Message}");
-                result.TrySetResult(null);
-            }
-        }) { IsBackground = true, Name = "Pointling highlight text" };
-        reader.SetApartmentState(ApartmentState.MTA);
-        reader.Start();
-        return await Task.WhenAny(result.Task, Task.Delay(timeLimit)) == result.Task ? await result.Task : null;
+            string text = readControlText(center)?.Trim() ?? "";
+            // A one-time code or a card number the user drew over stays on screen, not in the prompt.
+            if (text.Length == 0 || LooksLikeACodeOrCardNumber().IsMatch(text)) return null;
+            return text.Length > 160 ? text[..160] + "…" : text;
+        }, timeLimit);
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\d{4,8}$|(?:\d[ -]?){12,18}\d")]
+    private static partial System.Text.RegularExpressions.Regex LooksLikeACodeOrCardNumber();
 }

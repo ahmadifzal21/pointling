@@ -74,7 +74,7 @@ internal sealed class ApiEndpointChatBackend(Func<ApiEndpointSettings> getSettin
                     .SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, timeoutSource.Token).ConfigureAwait(false);
                 if (!httpResponse.IsSuccessStatusCode)
                 {
-                    string errorBody = await httpResponse.Content.ReadAsStringAsync(timeoutSource.Token).ConfigureAwait(false);
+                    string errorBody = await ErrorText.ReadBodyStartAsync(httpResponse.Content, timeoutSource.Token).ConfigureAwait(false);
                     if (!isAnthropicFormat && !useMaxCompletionTokens && OpenAiChatProtocol.RejectsMaxTokens((int)httpResponse.StatusCode, errorBody))
                     {
                         // OpenAI's reasoning models: retry once with the newer name, and use it for this server from now on.

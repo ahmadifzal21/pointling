@@ -130,11 +130,27 @@ internal sealed class CodexCliChatBackend(Func<CodexCliBackendSettings> getSetti
         }
     }
 
+    private static int hasSweptOldRequestDirectories;
+
     private static string NewRequestDirectory()
     {
+        // Folders (with screenshots) that a crash or a held file left behind: swept once per run, off the turn's path.
+        if (Interlocked.Exchange(ref hasSweptOldRequestDirectories, 1) == 0)
+            _ = Task.Run(() => DeleteOldFolders(Path.GetTempPath(), "clicky-codex-*", DateTime.UtcNow - TimeSpan.FromHours(1)));
         string requestDirectory = Path.Combine(Path.GetTempPath(), "clicky-codex-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(requestDirectory);
         return requestDirectory;
+    }
+
+    /// <summary>Deletes the folders matching <paramref name="pattern"/> last written before <paramref name="olderThanUtc"/>; one in use is left.</summary>
+    internal static void DeleteOldFolders(string parentFolder, string pattern, DateTime olderThanUtc)
+    {
+        foreach (string folder in Directory.EnumerateDirectories(parentFolder, pattern))
+        {
+            if (Directory.GetLastWriteTimeUtc(folder) >= olderThanUtc) continue;
+            try { Directory.Delete(folder, recursive: true); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { } // Next run.
+        }
     }
 
     private static string LastMessageFilePath(string requestDirectory) => Path.Combine(requestDirectory, "last-message.txt");

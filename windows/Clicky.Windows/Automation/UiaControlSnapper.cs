@@ -24,32 +24,17 @@ internal static class UiaControlSnapper
 
     /// <summary>The control's bounds (physical pixels) to use instead of <paramref name="modelBox"/>, or null to keep the box.</summary>
     public static Task<Rect?> SnapAsync(Rect modelBox, Rect monitorBounds) =>
-        SnapAsync(modelBox, monitorBounds, AutomationElement.FromPoint, Environment.ProcessId, Budget);
+        SnapAsync(modelBox, monitorBounds, AutomationElement.FromPoint, Environment.ProcessId, Budget, ReadOperation);
 
-    /// <summary>Tests pass the element under the point, which process counts as Clicky's own, and the budget.</summary>
+    private static readonly UiaReadOperation ReadOperation = new("Target snap");
+
+    /// <summary>Tests pass the element under the point, which process counts as Clicky's own, the budget, and their own read slot (else a fresh one).</summary>
     internal static async Task<Rect?> SnapAsync(Rect modelBox, Rect monitorBounds, Func<Point, AutomationElement?> elementAtPoint,
-        int ownProcessId, TimeSpan budget)
+        int ownProcessId, TimeSpan budget, UiaReadOperation? operation = null)
     {
-        TaskCompletionSource<Rect?> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Thread automationThread = new(() =>
-        {
-            try { result.TrySetResult(FindControl(modelBox, monitorBounds, elementAtPoint, ownProcessId)); }
-            catch (Exception exception)
-            {
-                Trace.WriteLine($"Target snap skipped: {exception.Message}");
-                result.TrySetResult(null);
-            }
-        }) { IsBackground = true, Name = "Pointling target snap" };
-        automationThread.SetApartmentState(ApartmentState.MTA);
         Stopwatch stopwatch = Stopwatch.StartNew();
-        automationThread.Start();
-        Task finished = await Task.WhenAny(result.Task, Task.Delay(budget));
-        if (finished != result.Task)
-        {
-            Trace.WriteLine("Target snap took longer than 300 ms; keeping the model's box.");
-            return null;
-        }
-        Rect? snapped = await result.Task;
+        // Null (keep the model's box) when the snap fails, is too slow, or another is still running.
+        Rect? snapped = await (operation ?? new("Target snap")).ReadAsync(() => FindControl(modelBox, monitorBounds, elementAtPoint, ownProcessId), budget);
         if (snapped is { } control)
             Trace.WriteLine($"Target snapped to the control {control.Width:0}x{control.Height:0} from the model's {modelBox.Width:0}x{modelBox.Height:0} ({stopwatch.ElapsedMilliseconds} ms).");
         return snapped;
