@@ -822,13 +822,18 @@ public sealed class GuideSetupActionsTests
             };
             actions[GuideActionIds.OpenCodexDocs]();
             actions[GuideActionIds.OpenCodexDocs]();
+            Assert.Equal(2, starts.Count);
+            Assert.All(starts, start => Assert.Equal((SignInChapter.CodexDocsUrl, true), (start.FileName, start.UseShellExecute)));
+            starts.Clear(); // Woof's licence: once with no process back, once with one.
+            actions[TalkChapter.OpenWoofLicenseActionId]();
+            actions[TalkChapter.OpenWoofLicenseActionId]();
         }
         finally
         {
             BackendRoutingPickerRows.StartProcess = originalStartProcess;
         }
-        Assert.All(starts, start => Assert.Equal((SignInChapter.CodexDocsUrl, true), (start.FileName, start.UseShellExecute)));
+        Assert.All(starts, start => Assert.Equal((TalkChapter.WoofLicenseUrl, true), (start.FileName, start.UseShellExecute)));
         Assert.Equal(2, starts.Count);
-        Assert.Equal(8, actions.Count);
+        Assert.Equal(9, actions.Count);
     });
 }

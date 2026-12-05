@@ -23,12 +23,13 @@ Kokoro's model card credits this Creative Commons audio in its v1.0 training dat
 
 ### Woof Juno (optional voice)
 
-**Voice by Underdog Woof.** If you pick "Woof Juno" under Settings > Voice, Pointling downloads
+**Voice by Underdog Woof.** Woof Juno is Pointling's default voice only once you accept its licence: if you pick it in
+the first-run tour (where picking it is accepting the licence) or under Settings > Voice, Pointling downloads
 [Underdog Woof](https://huggingface.co/LoyalAI/Underdog-Woof) (Copyright 2026 Conway) and runs it with its own text
 normalizer. It is under the **Underdog Non-Commercial License 1.0**, not an open-source licence: free for personal and
 non-commercial use with credit, while any use by or for a company, or that earns money, needs a commercial licence from
-Underdog (license@conway.tech) that you arrange yourself. Pointling asks you to accept those terms before it sets Woof up,
-and never downloads it otherwise. Woof's NOTICE credits:
+Underdog (license@conway.tech) that you arrange yourself. Pointling has you accept those terms before it sets Woof up,
+and never downloads it otherwise; until then Kokoro speaks. Woof's NOTICE credits:
 
 - [Mimi](https://huggingface.co/kyutai/mimi) by Kyutai, CC BY 4.0 (Woof's audio decoder is adapted from it)
 - [LibriTTS-R](https://www.openslr.org/141/) by Yuma Koizumi et al., CC BY 4.0 (training data)
@@ -42,12 +43,9 @@ only if your PC has no Python, installs [Python](https://www.python.org/) 3.14 (
 | What | From | License | Used for |
 |---|---|---|---|
 | Nemotron Speech Streaming 0.6B by NVIDIA, through Foundry Local | [nvidia/nemotron-speech-streaming-en-0.6b](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b) | [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/) | live transcription |
-| Whisper (OpenAI), GGML files by [ggerganov](https://huggingface.co/ggerganov) | [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) | MIT | transcription fallback |
-| Parakeet TDT 0.6B v3 by NVIDIA, converted to ONNX and quantized to int8 by [istupakov](https://huggingface.co/istupakov) | [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), ONNX from [istupakov/parakeet-tdt-0.6b-v3-onnx](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | dictation (`"speechModel": "parakeet"`) |
-| Qwen2.5-0.5B-Instruct by the [Qwen team](https://huggingface.co/Qwen), through Foundry Local | [Qwen/Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) | Apache-2.0 | correcting dictated phrases (`"polishModel": "qwen2.5-0.5b"`) |
-| Qwen2.5-1.5B-Instruct GGUF by the [Qwen team](https://huggingface.co/Qwen) | [Qwen/Qwen2.5-1.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) | Apache-2.0 | correcting dictated phrases (default) |
-| Gemma 3 and Gemma 3n by Google, GGUF by [Unsloth](https://huggingface.co/unsloth) | [unsloth](https://huggingface.co/unsloth) `gemma-3-*-it-GGUF`, `gemma-3n-*-it-GGUF` | [Gemma Terms of Use](https://ai.google.dev/gemma/terms) | correcting dictated phrases (`"polishModel": "gemma-3-4b"` and the like) |
-| Quill 0.8B by [Quobi](https://huggingface.co/Quobi), a fine-tune of Qwen3.5-0.8B | [Quobi/Quill](https://huggingface.co/Quobi/Quill) | Apache-2.0 | correcting dictated phrases (`"polishModel": "quill-0.8b"`) |
+| Whisper (OpenAI), GGML files by [ggerganov](https://huggingface.co/ggerganov) | [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) | MIT | transcription fallback, and meetings on this PC (base.en) |
+| Qwen2.5-0.5B-Instruct by the [Qwen team](https://huggingface.co/Qwen), through Foundry Local | [Qwen/Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) | Apache-2.0 | correcting dictated phrases (default, `"polishModel": "qwen2.5-0.5b"`) |
+| Qwen2.5-1.5B-Instruct GGUF by the [Qwen team](https://huggingface.co/Qwen) | [Qwen/Qwen2.5-1.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) | Apache-2.0 | correcting dictated phrases on a fast PC (`"polishModel": "qwen2.5-1.5b-gguf"`) |
 | all-MiniLM-L6-v2 by [sentence-transformers](https://huggingface.co/sentence-transformers), ONNX by [Xenova](https://huggingface.co/Xenova) | [Xenova/all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2) | Apache-2.0 | choosing the fast or the thorough backend |
 | Silero VAD v6 by the [Silero Team](https://github.com/snakers4) | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) (`silero_vad.onnx` at tag v6.3) | MIT | hearing where people stop speaking in meeting mode |
 | CAM++ speaker model (`speech_campplus_sv_en_voxceleb_16k`) by [3D-Speaker](https://github.com/modelscope/3D-Speaker) (Alibaba Tongyi Lab), trained on VoxCeleb; ONNX export by [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) | [iic/speech_campplus_sv_en_voxceleb_16k](https://modelscope.cn/models/iic/speech_campplus_sv_en_voxceleb_16k), ONNX from sherpa-onnx's [speaker-recongition-models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) release | Apache-2.0 | telling speakers apart in meeting notes |

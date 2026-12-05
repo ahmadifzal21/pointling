@@ -113,6 +113,7 @@ internal sealed class DictationNotepadSession
         notepad.CancelRequested += () => { if (thisGeneration == generation) _ = CancelAsync(); };
         notepad.Open();
         Refresh();
+        getCorrector(); // The correction model loads (downloading the first time) as the notepad opens, not at start-up.
 
         ILiveTranscription? live = speechToTextTranscriber.BeginLiveTranscription(); // Before the microphone, so no buffer is missed.
         if (live is not null) live.TextChanged += heardText => dispatcher.BeginInvoke(() => HandleHeard(thisGeneration, heardText));

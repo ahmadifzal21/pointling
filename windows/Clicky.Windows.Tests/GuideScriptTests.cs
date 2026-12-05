@@ -96,6 +96,33 @@ public sealed class GuideScriptTests
     }
 
     [Fact]
+    public void TheVoiceStep_OffersWoofWithItsLicenceAndKokoro_PickingWoofAcceptsTheLicence_AndShowsWoofsSetup()
+    {
+        GuideStep voice = TalkChapter.Steps(DefaultConfiguration)[^1];
+        Assert.Equal((TalkChapter.VoiceStepId, "Pointling's voice"), (voice.Id, voice.Title));
+        Assert.Equal(["Woof Juno", "Kokoro"], voice.Choices.Select(choice => choice.Label));
+        GuideContext context = new(DefaultConfiguration, null);
+        Assert.Equal("The most natural voice; free for personal, non-commercial use only — by choosing it you accept Underdog's licence",
+            voice.ChoiceState(TalkChapter.WoofChoice, context).Detail);
+        Assert.Equal("A good voice for any use, including work", voice.ChoiceState(TalkChapter.KokoroChoice, context).Detail);
+        Assert.Equal(new GuideAction("Read the licence", TalkChapter.OpenWoofLicenseActionId), voice.Action);
+        Assert.Equal("https://huggingface.co/LoyalAI/Underdog-Woof/blob/be702960539777fc3f698e54335276a8391b00f9/LICENSE", TalkChapter.WoofLicenseUrl);
+
+        ClickyConfiguration configuration = new();
+        voice.Choose(TalkChapter.WoofChoice, configuration);
+        Assert.Equal((TextToSpeechEngineKind.WoofJuno, true), (configuration.Voice.VoiceEngine, configuration.Voice.WoofLicenseAccepted));
+        voice.Choose(TalkChapter.KokoroChoice, configuration);
+        Assert.Equal((TextToSpeechEngineKind.Kokoro, true), (configuration.Voice.VoiceEngine, configuration.Voice.WoofLicenseAccepted));
+
+        Assert.True(voice.IsDone(new GuideSignal.ChoiceMade(TalkChapter.VoiceStepId, TalkChapter.KokoroChoice)));
+        Assert.False(voice.IsDone(new GuideSignal.ChoiceMade(TalkChapter.VoiceStepId, TalkChapter.WoofChoice))); // Stays to show the setup.
+        Assert.False(voice.IsDone(new GuideSignal.ChoiceMade(SignInChapter.MainStepId, TalkChapter.KokoroChoice)));
+        Assert.Equal("Woof Juno is ready. Voice by Underdog Woof.", voice.StuckHint(new GuideSignal.VoiceStatus("Woof Juno is ready. Voice by Underdog Woof.")));
+        Assert.Null(voice.StuckHint(new GuideSignal.VoiceStatus("Downloading voice model: 42%"))); // Kokoro's own progress isn't this step's.
+        Assert.Null(voice.StuckHint(new GuideSignal.ReplyReady()));
+    }
+
+    [Fact]
     public void EverySignal_CarriesItsValues()
     {
         Assert.Equal((3, 4), (new GuideSignal.TrayClicked(3, 4).X, new GuideSignal.TrayClicked(3, 4).Y));

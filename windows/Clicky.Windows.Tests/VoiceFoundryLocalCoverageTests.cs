@@ -77,6 +77,7 @@ public sealed class VoiceFoundryLocalCoverageTests
         public List<string> RequestedAliases { get; } = [];
         public List<FakeStreamingAudio> OpenedAudio { get; } = [];
         public int UnavailableCount;
+        public int ReadyCount;
     }
 
     private static Harness CreateHarness(Func<IModel?> findModel, string? fullTranscript = "warmed up")
@@ -90,7 +91,7 @@ public sealed class VoiceFoundryLocalCoverageTests
         });
         harness = new Harness
         {
-            Transcriber = new FoundryLocalTranscriber(() => Interlocked.Increment(ref harness!.UnavailableCount), _ => Task.FromResult(catalog), _ =>
+            Transcriber = new FoundryLocalTranscriber(() => Interlocked.Increment(ref harness!.UnavailableCount), () => Interlocked.Increment(ref harness!.ReadyCount), _ => Task.FromResult(catalog), _ =>
             {
                 FakeStreamingAudio audio = new() { FullTranscript = fullTranscript };
                 harness!.OpenedAudio.Add(audio);
@@ -126,6 +127,7 @@ public sealed class VoiceFoundryLocalCoverageTests
         Assert.Equal(["Loading live speech model...", "Downloading live speech model: 42%", "Downloading live speech model: 55%",
             "Loading live speech model...", "Live speech model ready."], harness.Statuses);
         Assert.Equal(1, harness.UnavailableCount); // The fallback gets ready during the first-run download, once.
+        Assert.Equal(1, harness.ReadyCount); // ... and is told when it can go again.
         FakeStreamingAudio warmUp = Assert.Single(harness.OpenedAudio);
         Assert.Equal([16000, 16000], warmUp.PushedPcm.Select(pcm => pcm.Length)); // One second of silence in half-second pieces.
 
@@ -151,6 +153,7 @@ public sealed class VoiceFoundryLocalCoverageTests
         Assert.Equal("Live speech model failed to load (\"nemotron-speech-streaming-en-0.6b\" isn't in the Foundry Local catalog.); using Whisper.",
             harness.Statuses[^1]);
         Assert.Equal(1, harness.UnavailableCount); // Reported once, however often it fails.
+        Assert.Equal(0, harness.ReadyCount);
         Assert.Null(transcriber.BeginLiveTranscription());
         InvalidOperationException notReady = await Assert.ThrowsAsync<InvalidOperationException>(() => transcriber.TranscribeAsync([], CancellationToken.None));
         Assert.Equal(harness.Statuses[^1], notReady.Message);
@@ -200,7 +203,7 @@ public sealed class VoiceFoundryLocalCoverageTests
     {
         IModel model = new ScriptedModel().Create();
         ICatalog catalog = ScriptedInterface.Create<ICatalog>((_, _) => Task.FromResult(model));
-        using FoundryLocalTranscriber transcriber = new(() => { }, _ => Task.FromResult(catalog), _ => new FakeStreamingAudio());
+        using FoundryLocalTranscriber transcriber = new(() => { }, () => { }, _ => Task.FromResult(catalog), _ => new FakeStreamingAudio());
 
         transcriber.Prepare(new VoiceSettings());
         await transcriber.LoadTask;
@@ -211,7 +214,7 @@ public sealed class VoiceFoundryLocalCoverageTests
     [Fact]
     public async Task DefaultTranscriber_IsNotReadyUntilPrepared()
     {
-        using FoundryLocalTranscriber transcriber = new(() => { });
+        using FoundryLocalTranscriber transcriber = new(() => { }, () => { });
 
         Assert.Null(transcriber.BeginLiveTranscription());
         InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(() => transcriber.TranscribeAsync([], CancellationToken.None));

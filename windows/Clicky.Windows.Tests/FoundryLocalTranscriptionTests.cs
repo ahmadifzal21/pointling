@@ -37,7 +37,7 @@ public sealed class FoundryLocalTranscriptionTests(ITestOutputHelper output)
     {
         ScriptedTranscriber primary = new("foundry");
         List<ScriptedTranscriber> fallbacks = [];
-        FallbackSpeechToTextTranscriber transcriber = new(onUnavailable =>
+        FallbackSpeechToTextTranscriber transcriber = new((onUnavailable, _) =>
         {
             primary.ReportUnavailable = onUnavailable;
             return primary;
@@ -108,7 +108,7 @@ public sealed class FoundryLocalTranscriptionTests(ITestOutputHelper output)
     {
         if (Environment.GetEnvironmentVariable("CLICKY_LIVE_FOUNDRY") != "1") return;
         float[] samples = await LiveWhisperTranscriptionTests.DownloadJfkSampleAsync();
-        using FoundryLocalTranscriber transcriber = new(() => output.WriteLine("reported unavailable (downloading)"));
+        using FoundryLocalTranscriber transcriber = new(() => output.WriteLine("reported unavailable (downloading)"), () => output.WriteLine("reported ready"));
         TaskCompletionSource modelReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
         transcriber.StatusChanged += status =>
         {

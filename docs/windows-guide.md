@@ -42,7 +42,9 @@ port were called "Clicky"; some folder names on your PC still are (see [Files Po
     GPU: on a laptop's built-in graphics a 2B model took 3–11 s and pointed at the right thing about 2 times in 8, against
     Claude's 5 and Codex's 8.
 - **To build from source:** the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
-- **Disk space:** about 1 GB for the speech models, downloaded on first run.
+- **Disk space:** about 1.2 GB downloaded on first run: the live speech model (Nemotron, about 700 MB), its backup
+  (Whisper base.en, about 140 MB, freed from memory once Nemotron is ready) and the voice (Kokoro, about 320 MB). The
+  dictation clean-up model (0.8 to 1.1 GB) downloads at your first dictation, not at start-up.
 
 A GPU isn't needed. Speech runs on the CPU (Whisper can use a Vulkan GPU if there is one).
 
@@ -119,7 +121,9 @@ Keep the previous zip until the new build has run for a day: it is the way back.
 4. Windows may ask for microphone access. If Pointling only ever hears silence, check **Settings > Privacy & security >
    Microphone > Let desktop apps access your microphone**.
 5. A small card opens beside the tray icon and offers **Show me around**: a short tour that has you actually do each
-   thing. The chapters are talking (hold the shortcut, watch Pointling point, or type a question), dictating into another
+   thing. The chapters are talking (hold the shortcut, watch Pointling point, type a question, then pick Pointling's voice:
+   **Woof Juno**, the most natural voice, free for personal, non-commercial use only, so picking it accepts Underdog's
+   licence and sets it up while the card shows the progress; or **Kokoro**, for any use including work), dictating into another
    app, a practice run of meeting notes, adding a service key, and choosing the AI that answers (Claude Code, Codex or
    an API key) and an optional backup. Every card has
    **Next** and **Back**, **Skip chapter** and **×**. A step you complete for real gets a tick and moves on; nothing
@@ -342,14 +346,16 @@ file**). Edit it with Pointling closed, or restart Pointling afterwards.
 | `apiEndpoint.baseUrl` / `.model` / `.apiKey` | Where the API backend sends questions, usually ending in `/v1`. It must be `https://` unless the server is on this PC (`127.0.0.1` / `localhost`), so your key and screenshots never cross the network unencrypted; redirects aren't followed. See the provider table below. Leave `model` empty only for servers that use their loaded model. The model must accept images. |
 | `voice.speechToText` | `foundry-local` (default: Foundry Local's streaming speech model, with Whisper as fallback), or `whisper-local`. |
 | `voice.whisperModel` | `base.en` (about 140 MB) or `small.en` (about 470 MB, more accurate). |
-| `voice.kokoroVoice` | Pointling speaks with Kokoro, on your PC. The voice, e.g. `af_heart`, `am_michael`, `bf_emma`. |
+| `voice.voiceEngine` / `voice.woofLicenseAccepted` | `kokoro` (until you choose) or `woof-juno`, chosen in the tour or Settings > Voice. Woof Juno (Voice by Underdog Woof) is free for personal, non-commercial use only; choosing it records that you accept its licence, then Pointling downloads it (41 MB), with numpy and, only if your PC has none, Python for your user. Only the voice in use stays in memory: with Woof Juno, Kokoro is kept on disk and loads only while Woof isn't ready or fails (the Windows voice speaks while it loads); picking Kokoro ends Woof's helper. |
+| `voice.kokoroVoice` | Kokoro's voice, e.g. `af_heart`, `am_michael`, `bf_emma`. Kokoro runs on your PC. |
 | `voice.instantListening` | Keep the microphone open while Pointling runs, so every press records at once, including the 0.3 s before it. Off by default: Windows shows the microphone icon the whole time, and Bluetooth headsets switch to call quality. When off, the microphone stays open for 2 minutes after each question, so follow-ups start at once, and Pointling keeps it open for 10 seconds after it starts, so the first press of the session isn't slower (the microphone icon shows for those 10 seconds). |
 | `agents.backend` / `model` / `jobsFolder` | Which CLI runs background jobs, its model, and where job folders go. |
 | `history.keep` | Save each question and answer (text only, encrypted for your Windows account) so you can look back at earlier conversations. Off keeps only this run's, in memory. |
 | `history.hoverReveal` | Resting the pointer at the top centre of the main screen opens the conversation. Off: only the tray menu opens it. |
 | `history.revealSeconds` | How long the pointer must rest there first (0.3 to 5, default 0.5). |
 | `history.retentionDays` | Saved conversations older than this are deleted when Pointling starts (default 30; 0 keeps them all). |
-| `dictation.speechModel` | What hears the dictation notepad: `nemotron` (default: words appear as you speak), `parakeet` (more accurate and punctuates; about 670 MB downloaded the first time you pick it; words appear at each pause), or `api` (the API below: the audio leaves your PC and the words appear when you stop). The tray's **Dictation model** menu, the companion panel and the buttons at the bottom of the notepad all set it; a change made mid-note applies from the next note. If Parakeet is still loading or the API fails, Nemotron hears the note. |
+| `dictation.speechModel` | What hears the dictation notepad: `nemotron` (default, on your PC: words appear as you speak) or `api` (the API below: the note's audio goes to that service and the words appear when you stop). Have an API key? Dictation can use your API's transcription instead. The tray's **Dictation model** menu, the companion panel and the buttons at the bottom of the notepad all set it; a change made mid-note applies from the next note. If the API fails, Nemotron hears the note. An older `parakeet` value reads as `nemotron`. |
+| `dictation.polishModel` | The model that cleans up each phrase: `qwen2.5-1.5b-gguf` (**Best quality**, the default; LLamaSharp on the graphics card, 1.1 GB) or `qwen2.5-0.5b` (**Lighter**, for a PC without a usable graphics card; Foundry Local on the CPU, about 820 MB, noticeably weaker). It downloads at your first dictation, loads when the notepad opens and is unloaded after 2 minutes without dictation; until it's ready, phrases get the rule cleanup only. A removed model (Gemma, Quill, `qwen2.5-0.5b-gguf`) reads as the default. |
 | `dictation.api.baseUrl` / `.model` / `.apiKey` | Any OpenAI-compatible transcription API, the kind OpenWhispr and VoiceInk call: OpenAI (`https://api.openai.com/v1`, `gpt-4o-mini-transcribe`), Groq (`https://api.groq.com/openai/v1`, `whisper-large-v3-turbo`), or a server on this PC such as speaches (`http://127.0.0.1:8000/v1`). It must be `https://` unless the server is on this PC; redirects aren't followed. Put the key in as plain text: Pointling encrypts it for your Windows account (`dpapi:...`) the next time it reads the file. Paid APIs charge per minute of audio. |
 | `dictation.api.language` / `.prompt` / `.timeoutSeconds` | The spoken language as an ISO code (`en`; empty lets the API detect it), words to expect such as names, and how long to wait for the API (default 60 s). |
 
@@ -412,7 +418,7 @@ unchanged. Only the installed program moved (to `%LOCALAPPDATA%\PointlingApp`).
 | "Claude Code was not found" | Install Claude Code, or set `claudeCodeCli.executablePath` to the full path of `claude.exe` / `claude.cmd`. |
 | "Claude Code is not logged in" | Run `claude` in a terminal and log in, then ask again. |
 | Answers are slow | Use Claude rather than Codex for **Answer** (Codex takes about 6 to 8 s before its first word, Claude about 2). Keep `effort` at `low`. Model choice changes speed by only about 1 s. |
-| The voice sounds robotic | The Kokoro voice is still downloading; the Windows voice fills in until then. |
+| The voice sounds robotic | The voice is still downloading or loading (or Woof Juno is still setting up); the Windows voice fills in until then. |
 | The ring is in the wrong place | Use **Test pointing** in the tray menu to check pointing on each monitor, and **Save debug screenshots** to see what Pointling saw. |
 | A walkthrough step didn't move on | It moves on after a click on the ring, or after a click or scroll that visibly changes the screen. Typing alone doesn't count; ask "next?" by voice. |
 

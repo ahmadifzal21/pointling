@@ -1,5 +1,3 @@
-using Clicky.Windows.Voice;
-
 namespace Clicky.Windows.Meeting;
 
 /// <summary>Hears speech in one channel's 16 kHz audio, a 32 ms chunk at a time, in order (it may keep state between chunks).</summary>
@@ -12,11 +10,12 @@ internal interface IMeetingSpeechDetector
 }
 
 /// <summary>
-/// The fallback when Silero VAD can't load: a chunk is speech (1) when its loudness is at least
-/// <see cref="ParakeetLiveTranscription.QuietLoudness"/> of the quietest chunk so far, else not (0).
+/// The fallback when Silero VAD can't load: a chunk is speech (1) when its loudness is at least three times the quietest
+/// chunk so far (the room), and never under a fixed minimum, else not (0).
 /// </summary>
 internal sealed class LoudnessSpeechDetector : IMeetingSpeechDetector
 {
+    private const float MinimumQuietLoudness = 0.005f;
     private float noiseFloor = float.MaxValue;
 
     public float SpeechProbability(ReadOnlySpan<float> chunk512)
@@ -25,6 +24,6 @@ internal sealed class LoudnessSpeechDetector : IMeetingSpeechDetector
         foreach (float sample in chunk512) sumOfSquares += sample * sample;
         float loudness = (float)Math.Sqrt(sumOfSquares / chunk512.Length);
         noiseFloor = Math.Min(noiseFloor, loudness);
-        return loudness >= ParakeetLiveTranscription.QuietLoudness(noiseFloor) ? 1 : 0;
+        return loudness >= Math.Max(MinimumQuietLoudness, noiseFloor * 3) ? 1 : 0;
     }
 }

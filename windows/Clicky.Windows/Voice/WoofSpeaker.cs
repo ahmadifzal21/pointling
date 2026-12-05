@@ -9,35 +9,63 @@ using NAudio.Wave;
 
 namespace Clicky.Windows.Voice;
 
+/// <summary>What <see cref="WoofSpeaker"/> needs from Kokoro besides speaking: kept on disk, but out of memory while Woof speaks.</summary>
+internal interface IKokoroBackup : ITextToSpeechSpeaker
+{
+    /// <summary>Woof is the voice: download the model without loading it. Already loaded (or loading), it just takes the settings.</summary>
+    void PrepareAsBackup(VoiceSettings voiceSettings);
+
+    /// <summary>Stops speaking, stops a load and frees the model; the next <see cref="ITextToSpeechSpeaker.Prepare"/> loads it again.</summary>
+    void Release();
+}
+
 /// <summary>
-/// Clicky's speaker: Kokoro (<paramref name="kokoro"/>) unless the user picked Woof Juno and accepted its licence. Picking it
-/// sets Woof up in the background (<paramref name="startWoofAsync"/>); until it's ready, or if it fails, Kokoro speaks. Shows
-/// "Voice by Underdog Woof" when Woof is in use, as Woof's NOTICE asks.
+/// Clicky's speaker: Kokoro (<paramref name="kokoro"/>) unless the user picked Woof Juno and accepted its licence. Only the
+/// voice in use is loaded. With Woof picked, Kokoro is downloaded but loaded only while Woof isn't ready (it's set up in the
+/// background by <paramref name="startWoofAsync"/>) or after Woof failed, with the Windows voice speaking until it has loaded;
+/// once Woof speaks, Kokoro is freed again. Picking Kokoro ends Woof's helper. Shows "Voice by Underdog Woof" when Woof is in
+/// use, as Woof's NOTICE asks.
 /// </summary>
 internal sealed class WoofSpeaker : ITextToSpeechSpeaker
 {
+    /// <summary>
+    /// The one switch for Woof Juno (Underdog Non-Commercial License). False drops it from this build: a saved "woof-juno"
+    /// reads as Kokoro, the tour and Settings offer Kokoro only, and nothing is set up or asked. Settable so tests try both.
+    /// </summary>
+    internal static bool IsAvailableInThisBuild { get; set; } = true;
+
+    /// <summary>The engine that speaks: Woof only when this build has it, it is picked and its licence accepted.</summary>
+    internal static TextToSpeechEngineKind EngineToUse(VoiceSettings voiceSettings) =>
+        IsWoofPicked(voiceSettings) && voiceSettings.WoofLicenseAccepted ? TextToSpeechEngineKind.WoofJuno : TextToSpeechEngineKind.Kokoro;
+
+    private static bool IsWoofPicked(VoiceSettings voiceSettings) =>
+        IsAvailableInThisBuild && voiceSettings.VoiceEngine == TextToSpeechEngineKind.WoofJuno;
+
     private static readonly TimeSpan PauseAfterLine = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan TrailingSilence = TimeSpan.FromMilliseconds(250);
 
-    private readonly ITextToSpeechSpeaker kokoro;
+    private readonly IKokoroBackup kokoro;
     private readonly Func<Action<string>, CancellationToken, Task<IWoofVoice>> startWoofAsync;
     private readonly KokoroAudioOutput audioOutput;
     private readonly IReadOnlyList<string> prerenderedLines;
     private readonly CancellationTokenSource disposal = new();
     private TextToSpeechEngineKind engine = TextToSpeechEngineKind.Kokoro;
-    private volatile bool isStarting;
+    private VoiceSettings voiceSettings = new();
+
+    /// <summary>Set while Woof is being set up or runs; cancelled when Kokoro is picked again or Clicky closes.</summary>
+    private CancellationTokenSource? woofLifetime;
     private IWoofVoice? woof;
     private Dictionary<string, float[]> prerendered = [];
     private CancellationTokenSource? currentSpeechCancellation;
     private Task currentWoofSpeech = Task.CompletedTask;
 
     [ExcludeFromCodeCoverage(Justification = "Wires the real setup, helper and sound output; the speaker is tested with fakes.")]
-    public WoofSpeaker(ITextToSpeechSpeaker kokoro, IReadOnlyList<string> prerenderedLines)
+    public WoofSpeaker(IKokoroBackup kokoro, IReadOnlyList<string> prerenderedLines)
         : this(kokoro, StartRealWoofAsync, [ExcludeFromCodeCoverage] () => new WaveOutEvent(), KokoroAudioOutput.GetDefaultOutputDeviceId, prerenderedLines)
     {
     }
 
-    internal WoofSpeaker(ITextToSpeechSpeaker kokoro, Func<Action<string>, CancellationToken, Task<IWoofVoice>> startWoofAsync,
+    internal WoofSpeaker(IKokoroBackup kokoro, Func<Action<string>, CancellationToken, Task<IWoofVoice>> startWoofAsync,
         Func<IWavePlayer> createWavePlayer, Func<string?> getDefaultOutputDeviceId, IReadOnlyList<string> prerenderedLines)
     {
         this.kokoro = kokoro;
@@ -57,45 +85,65 @@ internal sealed class WoofSpeaker : ITextToSpeechSpeaker
 
     public bool IsSpeaking => !currentWoofSpeech.IsCompleted || kokoro.IsSpeaking;
 
-    /// <summary>True once Woof is set up and speaking for Clicky.</summary>
-    public bool IsWoofReady => woof is not null && engine == TextToSpeechEngineKind.WoofJuno;
+    /// <summary>True once Woof is set up and speaking for Clicky (it's ended whenever Kokoro becomes the voice).</summary>
+    public bool IsWoofReady => woof is not null;
 
     public void Prepare(VoiceSettings voiceSettings)
     {
-        kokoro.Prepare(voiceSettings); // The default voice, and the fallback while Woof is set up or if it fails.
-        bool isWoofPicked = voiceSettings.VoiceEngine == TextToSpeechEngineKind.WoofJuno;
-        engine = isWoofPicked && voiceSettings.WoofLicenseAccepted ? TextToSpeechEngineKind.WoofJuno : TextToSpeechEngineKind.Kokoro;
-        if (isWoofPicked && !voiceSettings.WoofLicenseAccepted) LicenseNeeded?.Invoke(); // Never used, even if loaded, without it.
-        if (engine != TextToSpeechEngineKind.WoofJuno || woof is not null || isStarting) return;
-        isStarting = true;
-        _ = StartWoofAsync();
+        this.voiceSettings = voiceSettings;
+        engine = EngineToUse(voiceSettings);
+        if (IsWoofPicked(voiceSettings) && !voiceSettings.WoofLicenseAccepted) LicenseNeeded?.Invoke(); // Never used without it.
+        if (engine != TextToSpeechEngineKind.WoofJuno)
+        {
+            StopWoof();
+            kokoro.Prepare(voiceSettings);
+            return;
+        }
+        kokoro.PrepareAsBackup(voiceSettings); // On disk for when Woof isn't ready or fails; loaded only then.
+        if (woofLifetime is not null) return; // Starting or running already.
+        woofLifetime = CancellationTokenSource.CreateLinkedTokenSource(disposal.Token);
+        _ = StartWoofAsync(woofLifetime);
     }
 
-    private async Task StartWoofAsync()
+    /// <summary>Kokoro is the voice now: Woof's helper process ends and a setup in progress stops.</summary>
+    private void StopWoof()
     {
+        if (woofLifetime is null) return;
+        woofLifetime.Cancel();
+        woofLifetime = null;
+        woof?.Dispose();
+        woof = null;
+        prerendered = [];
+        Console.WriteLine("Woof Juno released from memory: Kokoro speaks.");
+    }
+
+    private async Task StartWoofAsync(CancellationTokenSource lifetime)
+    {
+        IWoofVoice? startedWoof = null;
         try
         {
-            IWoofVoice startedWoof = await startWoofAsync(status => StatusChanged?.Invoke(status), disposal.Token);
+            startedWoof = await startWoofAsync(status => StatusChanged?.Invoke(status), lifetime.Token);
             Dictionary<string, float[]> fillers = [];
             foreach (string line in prerenderedLines)
             {
                 List<float> samples = [];
-                await foreach (float[] piece in startedWoof.SpeakAsync(line, disposal.Token)) samples.AddRange(piece);
+                await foreach (float[] piece in startedWoof.SpeakAsync(line, lifetime.Token)) samples.AddRange(piece);
                 fillers[line] = [.. samples];
             }
+            lifetime.Token.ThrowIfCancellationRequested(); // Kokoro was picked again meanwhile.
             prerendered = fillers;
             woof = startedWoof;
             StatusChanged?.Invoke("Woof Juno is ready. Voice by Underdog Woof.");
+            if (!kokoro.IsSpeaking) kokoro.Release(); // Kokoro mid-reply is freed once Woof is heard instead.
         }
         catch (Exception exception)
         {
-            if (disposal.IsCancellationRequested) return; // Clicky is closing.
+            startedWoof?.Dispose();
+            if (lifetime.IsCancellationRequested) return; // Kokoro was picked again, or Clicky is closing.
+            woofLifetime = null; // The next settings save tries again.
             Console.WriteLine($"Woof Juno setup failed: {exception}");
             StatusChanged?.Invoke($"Couldn't set up Woof Juno ({exception.Message}); Kokoro speaks for now. Saving settings tries again.");
-        }
-        finally
-        {
-            isStarting = false;
+            kokoro.Prepare(voiceSettings); // Kokoro is the voice until then: load it now.
         }
     }
 
@@ -111,6 +159,8 @@ internal sealed class WoofSpeaker : ITextToSpeechSpeaker
         StopSpeaking();
         if (!IsWoofReady)
         {
+            // Woof picked but not ready: Kokoro loads to stand in (the Windows voice says this reply if it hasn't loaded yet).
+            if (engine == TextToSpeechEngineKind.WoofJuno) kokoro.Prepare(voiceSettings);
             await kokoro.SpeakLinesAsync(spokenLines, cancellationToken);
             return;
         }
@@ -184,6 +234,9 @@ internal sealed class WoofSpeaker : ITextToSpeechSpeaker
                 output = await openingOutput.WaitAsync(cancellationToken);
                 hasStartedPlaying = true;
                 output.Play(queuedAudio);
+                // Kokoro, loaded while Woof set up or after it failed, leaves memory once Woof is heard again (not before:
+                // a Woof that keeps failing would reload it at every reply).
+                kokoro.Release();
                 SoundStarted?.Invoke();
                 RunLineStartsThatHavePlayed();
                 watchingLineStarts = WatchLineStartsAsync();
@@ -239,7 +292,10 @@ internal sealed class WoofSpeaker : ITextToSpeechSpeaker
             Console.WriteLine($"Woof failed to speak: {exception.Message}");
             // Nothing heard yet: Kokoro says the whole reply. Mid-reply it stops, so nothing is said twice in two voices.
             if (!hasStartedPlaying)
+            {
+                kokoro.Prepare(voiceSettings); // Loads now; until it has, the Windows voice says the reply.
                 await kokoro.SpeakLinesAsync(SpokenLines.Prepend(lineInProgress, spokenLines, cancellationToken), cancellationToken);
+            }
         }
         finally
         {

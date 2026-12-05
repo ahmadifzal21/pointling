@@ -6,6 +6,13 @@ using Clicky.Windows.Voice;
 
 namespace Clicky.Windows.Tests;
 
+/// <summary>Tests that change process-wide settings (the models folder, dictation text logging) run alone, after the rest.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class VoiceSpeechToTextSettingsCollection
+{
+    public const string Name = "Voice speech-to-text process-wide settings";
+}
+
 /// <summary>The speech-to-text plumbing around the models: the transcription API's errors, fallbacks, the notepad's choice.</summary>
 [Collection(VoiceSpeechToTextSettingsCollection.Name)]
 public sealed class VoiceSpeechToTextCoverageTests
@@ -158,7 +165,7 @@ public sealed class VoiceSpeechToTextCoverageTests
         ScriptedSpeechModel fallback = new("whisper");
         Action? reportPrimaryUnavailable = null;
         List<string> statuses = [];
-        using FallbackSpeechToTextTranscriber transcriber = new(onUnavailable =>
+        using FallbackSpeechToTextTranscriber transcriber = new((onUnavailable, _) =>
         {
             reportPrimaryUnavailable = onUnavailable;
             return primary;
@@ -179,124 +186,107 @@ public sealed class VoiceSpeechToTextCoverageTests
         Assert.True(fallback.IsDisposed);
     }
 
+
+    [Fact]
+    public async Task Fallback_IsReleasedOnceThePrimaryIsReady_AndLoadsAgainWhenTheReadyPrimaryFailsAClip()
+    {
+        ScriptedSpeechModel primary = new("foundry");
+        List<ScriptedSpeechModel> fallbacks = [];
+        Action? reportPrimaryUnavailable = null;
+        Action? reportPrimaryReady = null;
+        using FallbackSpeechToTextTranscriber transcriber = new((onUnavailable, onReady) =>
+        {
+            (reportPrimaryUnavailable, reportPrimaryReady) = (onUnavailable, onReady);
+            return primary;
+        }, () =>
+        {
+            fallbacks.Add(new ScriptedSpeechModel("whisper"));
+            return fallbacks[^1];
+        });
+
+        reportPrimaryReady!(); // Ready at once (the model was already downloaded): there is no fallback to release.
+        Assert.Empty(fallbacks);
+        reportPrimaryUnavailable!(); // The first download: Whisper answers meanwhile.
+        using (ConsoleCapture console = new())
+        {
+            reportPrimaryReady();
+            Assert.Contains("Whisper, its fallback, released", console.Text);
+        }
+        Assert.True(Assert.Single(fallbacks).IsDisposed);
+
+        primary.Transcribe = () => Task.FromException<string>(new InvalidOperationException("the decoder failed"));
+        Assert.Equal("whisper", await transcriber.TranscribeAsync([], CancellationToken.None));
+        Assert.Equal(2, fallbacks.Count); // Loaded again, on demand.
+        Assert.False(fallbacks[1].IsDisposed);
+    }
+
+    [Fact]
+    public async Task Fallback_TranscribingAClipWhenThePrimaryGetsReady_IsReleasedOnlyAfterTheClip()
+    {
+        ScriptedSpeechModel primary = new("foundry") { Transcribe = () => Task.FromException<string>(new InvalidOperationException("downloading")) };
+        TaskCompletionSource<string> fallbackClip = new();
+        ScriptedSpeechModel fallback = new("whisper") { Transcribe = () => fallbackClip.Task };
+        Action? reportPrimaryReady = null;
+        using FallbackSpeechToTextTranscriber transcriber = new((_, onReady) =>
+        {
+            reportPrimaryReady = onReady;
+            return primary;
+        }, () => fallback);
+
+        Task<string> clip = transcriber.TranscribeAsync([], CancellationToken.None);
+        reportPrimaryReady!();
+        Assert.False(fallback.IsDisposed); // Never under a clip.
+
+        fallbackClip.SetResult("heard by whisper");
+
+        Assert.Equal("heard by whisper", await clip);
+        Assert.True(fallback.IsDisposed);
+    }
+
+    [Fact]
+    public async Task Fallback_ClipEndingWithNoReleaseWaiting_KeepsTheFallback()
+    {
+        ScriptedSpeechModel fallback = new("whisper");
+        using FallbackSpeechToTextTranscriber transcriber = new((_, _) =>
+            new ScriptedSpeechModel("foundry") { Transcribe = () => Task.FromException<string>(new InvalidOperationException("failed to load")) }, () => fallback);
+
+        Assert.Equal("whisper", await transcriber.TranscribeAsync([], CancellationToken.None));
+
+        Assert.False(fallback.IsDisposed);
+    }
+
     // --- The notepad's speech model ----------------------------------------------------------------------------------------
 
     private static DictationSettings Picked(string speechModel, string apiBaseUrl = "") =>
         new() { SpeechModel = speechModel, Api = new DictationApiSettings { BaseUrl = apiBaseUrl } };
 
     [Fact]
-    public void Dictation_PreparesParakeetOnlyWhileItIsPicked()
+    public async Task Dictation_AnOldParakeetChoice_IsNemotron_WithNothingOfItsOwnToPrepareOrRelease()
     {
-        ScriptedSpeechModel parakeet = new("parakeet");
-        using DictationSpeechToText dictation = new(new ScriptedSpeechModel("nemotron"), () => parakeet);
-        VoiceSettings voiceSettings = new();
+        FakeLiveTranscription nemotronLive = new(() => Task.FromResult("from nemotron"));
+        ScriptedSpeechModel nemotron = new("nemotron") { Live = nemotronLive };
+        DictationSpeechToText dictation = new(nemotron);
 
-        dictation.Prepare(voiceSettings); // Nemotron: nothing of its own to prepare.
         dictation.Use(Picked("parakeet"));
-        dictation.Prepare(voiceSettings);
+        dictation.Prepare(new VoiceSettings());
 
-        Assert.Equal(2, parakeet.PreparedWith.Count);
-        Assert.Same(voiceSettings, parakeet.PreparedWith[^1]);
+        Assert.Equal("nemotron", await dictation.TranscribeAsync([], CancellationToken.None)); // No note started yet: Nemotron.
+        Assert.Same(nemotronLive, dictation.BeginLiveTranscription());
+        Assert.Empty(nemotron.PreparedWith); // Push-to-talk's model is the app's to prepare.
+        dictation.Dispose();
+        Assert.False(nemotron.IsDisposed); // ... and to release.
     }
 
     [Fact]
-    public void Dictation_ParakeetNote_PassesAudioAndTextThrough()
+    public async Task Dictation_ApiFailingAndApiProblems_NeedNobodyListening()
     {
-        FakeLiveTranscription parakeetLive = new(() => Task.FromResult("from parakeet"));
-        ScriptedSpeechModel parakeet = new("parakeet") { Live = parakeetLive };
-        using DictationSpeechToText dictation = new(new ScriptedSpeechModel("nemotron"), () => parakeet);
-        dictation.Use(Picked("parakeet"));
-        List<string> texts = [];
+        ScriptedServer server = new(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+        using DictationSpeechToText dictation = new(new ScriptedSpeechModel("nemotron"), new HttpClient(server));
+        dictation.Use(Picked("api", apiBaseUrl: "https://api.example.com/v1"));
+        Assert.Null(dictation.BeginLiveTranscription()); // The API hears the whole note at the stop.
 
-        using ILiveTranscription note = dictation.BeginLiveTranscription()!;
-        note.TextChanged += texts.Add;
-        note.Append(new float[480]);
-        parakeetLive.Hear("hello");
-        note.TextChanged -= texts.Add;
-        parakeetLive.Hear("hello there");
-
-        Assert.Equal(480, parakeetLive.AppendedSampleCount);
-        Assert.Equal(["hello"], texts);
-    }
-
-    [Fact]
-    public async Task Dictation_ParakeetFailingAtTheStop_LetsNemotronHearTheNote()
-    {
-        ScriptedSpeechModel parakeet = new("parakeet")
-        {
-            Live = new SilentLiveTranscription(),
-            Transcribe = () => Task.FromException<string>(new InvalidOperationException("decoder crashed")),
-        };
-        using DictationSpeechToText dictation = new(new ScriptedSpeechModel("nemotron"), () => parakeet);
-        List<string> statuses = [];
-        dictation.Use(Picked("parakeet"));
-        dictation.StatusChanged += statuses.Add;
-
-        using ILiveTranscription? note = dictation.BeginLiveTranscription();
-
-        Assert.Equal("nemotron", await dictation.TranscribeAsync([], CancellationToken.None));
-        Assert.Equal(["Parakeet couldn't transcribe the note (decoder crashed); Nemotron heard it instead."], statuses);
-    }
-
-    [Fact]
-    public async Task Dictation_FailureAndApiProblems_NeedNobodyListening()
-    {
-        ScriptedSpeechModel parakeet = new("parakeet")
-        {
-            Live = new SilentLiveTranscription(),
-            Transcribe = () => Task.FromException<string>(new InvalidOperationException("decoder crashed")),
-        };
-        using DictationSpeechToText dictation = new(new ScriptedSpeechModel("nemotron"), () => parakeet);
-        dictation.Use(Picked("parakeet"));
-        using ILiveTranscription? note = dictation.BeginLiveTranscription();
-
-        Assert.Equal("nemotron", await dictation.TranscribeAsync([], CancellationToken.None));
+        Assert.Equal("nemotron", await dictation.TranscribeAsync(new float[1600], CancellationToken.None));
         dictation.Use(Picked("api", apiBaseUrl: "ftp://example.com")); // A broken API setting is reported to nobody.
         Assert.Null(dictation.ListeningNotice);
-    }
-
-    [Fact]
-    public void Dictation_DisposedMidNoteAfterSwitchingAway_ReleasesTheNotesParakeet()
-    {
-        ScriptedSpeechModel parakeet = new("parakeet") { Live = new SilentLiveTranscription() };
-        DictationSpeechToText dictation = new(new ScriptedSpeechModel("nemotron"), () => parakeet);
-        dictation.Use(Picked("parakeet"));
-        ILiveTranscription note = dictation.BeginLiveTranscription()!;
-        dictation.Use(Picked("nemotron")); // Kept: the note is still on it.
-        Assert.False(parakeet.IsDisposed);
-
-        dictation.Dispose(); // The notepad closes before the note ends.
-
-        Assert.True(parakeet.IsDisposed);
-        note.Dispose();
-    }
-
-    [Fact]
-    public void Dictation_PassesOnParakeetsStatus_ToWhoeverListens()
-    {
-        ScriptedSpeechModel parakeet = new("parakeet");
-        using DictationSpeechToText dictation = new(new ScriptedSpeechModel("nemotron"), () => parakeet);
-        List<string> statuses = [];
-        dictation.StatusChanged += statuses.Add;
-
-        dictation.Use(Picked("parakeet"));
-
-        Assert.Equal(["parakeet prepared"], statuses);
-    }
-
-    [Fact]
-    public void Fallback_LoadsWithNobodyListening()
-    {
-        ScriptedSpeechModel fallback = new("whisper");
-        Action? reportPrimaryUnavailable = null;
-        using FallbackSpeechToTextTranscriber transcriber = new(onUnavailable =>
-        {
-            reportPrimaryUnavailable = onUnavailable;
-            return new ScriptedSpeechModel("foundry");
-        }, () => fallback);
-
-        reportPrimaryUnavailable!(); // The fallback's "prepared" status has no listener to go to.
-
-        Assert.Single(fallback.PreparedWith);
     }
 }

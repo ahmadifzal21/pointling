@@ -48,7 +48,7 @@ internal static class SpeechToTextTranscriberFactory
     public static ISpeechToTextTranscriber Create(VoiceSettings voiceSettings) =>
         voiceSettings.SpeechToText == SpeechToTextProviderKind.WhisperLocal
             ? new WhisperLocalTranscriber()
-            : new FallbackSpeechToTextTranscriber(onUnavailable => new FoundryLocalTranscriber(onUnavailable), () => new WhisperLocalTranscriber());
+            : new FallbackSpeechToTextTranscriber((onUnavailable, onReady) => new FoundryLocalTranscriber(onUnavailable, onReady), () => new WhisperLocalTranscriber());
 }
 
 /// <summary>
@@ -173,7 +173,10 @@ internal sealed class WhisperLocalTranscriber : ISpeechToTextTranscriber
 
     public void Dispose()
     {
-        disposalCancellation.Cancel();
+        disposalCancellation.Cancel(); // Cuts a warm-up short; a clip being transcribed finishes first, under the lock.
+        whisperFactoryLock.Wait();
         loadedWhisperFactory?.Dispose();
+        loadedWhisperFactory = null;
+        whisperFactoryLock.Release();
     }
 }

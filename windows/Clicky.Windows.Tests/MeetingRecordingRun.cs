@@ -11,7 +11,7 @@ namespace Clicky.Windows.Tests;
 /// <summary>
 /// Opt-in (CLICKY_MEETING_PLAY=recording.wav, CLICKY_MEETING_OUT=folder; audible, as long as the recording, calls Claude once
 /// for the notes): plays a recording through the speakers while the app's own meeting controller listens, exactly as in a call
-/// (sound output loopback, Silero, Parakeet, speaker labels, echo check). Automatic answers are off. Writes the notes file and
+/// (sound output loopback, Silero, Whisper base.en, speaker labels, echo check). Automatic answers are off. Writes the notes file and
 /// a timing log of every line into the output folder, for comparing transcripts against a reference or another service.
 /// CLICKY_MEETING_STT=deepgram (or another provider) with CLICKY_MEETING_STT_KEY_FILE=path hears it through that paid service
 /// instead; the key is read from the file and kept in memory only, encrypted, never written to the run folder.

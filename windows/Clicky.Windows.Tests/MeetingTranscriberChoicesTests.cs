@@ -21,9 +21,9 @@ public sealed class MeetingTranscriberChoicesTests
         transcription.GeminiCompatible.ApiKey = "g";
         transcription.ElevenLabs.ApiKey = "e";
 
-        IReadOnlyList<MeetingTranscriberChoice> choices = MeetingTranscriberChoices.For(transcription, "gemini-compatible", "Parakeet");
+        IReadOnlyList<MeetingTranscriberChoice> choices = MeetingTranscriberChoices.For(transcription, "gemini-compatible", "Whisper base.en");
 
-        Assert.Equal([new MeetingTranscriberChoice("Local (Parakeet)", "local"), new MeetingTranscriberChoice("ElevenLabs (best for talk-over)", "elevenlabs"),
+        Assert.Equal([new MeetingTranscriberChoice("Local (Whisper base.en)", "local"), new MeetingTranscriberChoice("ElevenLabs (best for talk-over)", "elevenlabs"),
             new MeetingTranscriberChoice("Gemini-compatible", "gemini-compatible", IsCurrent: true)], choices);
     }
 

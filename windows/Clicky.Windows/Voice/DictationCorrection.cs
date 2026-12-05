@@ -26,12 +26,12 @@ internal interface IDictationCorrector : IDisposable
 
 internal static class DictationCorrectors
 {
-    /// <summary>A GGUF model Clicky knows (quill-0.8b, gemma-3-4b, …) runs through LLamaSharp; anything else is a Foundry alias.</summary>
+    /// <summary>The GGUF model Clicky knows (qwen2.5-1.5b-gguf) runs through LLamaSharp; anything else is a Foundry alias.</summary>
     public static IDictationCorrector Create(string polishModel) =>
         GgufDictationCorrector.IsGgufModel(polishModel) ? new GgufDictationCorrector(polishModel) : new FoundryDictationCorrector(polishModel);
 }
 
-/// <summary>What every general chat model is told when it corrects a phrase (Quill has its own trained prompt).</summary>
+/// <summary>What every chat model is told when it corrects a phrase.</summary>
 internal static class DictationPrompt
 {
     // Few-shot pairs teach the two judgment calls small models get wrong: self-corrections, and questions that must not be answered.

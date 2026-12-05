@@ -2,7 +2,7 @@ namespace Clicky.Windows.Meeting;
 
 /// <summary>
 /// For one audio source while a cloud service transcribes it: which of the pieces the local pause cutter makes still need
-/// local Parakeet. While the service is up, each piece is held until the service's lines reach past it, then dropped; one still held after
+/// local Whisper. While the service is up, each piece is held until the service's lines reach past it, then dropped; one still held after
 /// the hold is handed back to decode. When the
 /// service goes down, the held pieces it never covered are handed back to decode, and so is every piece until it is up again
 /// (a piece that began before it came back, too: the service never got that audio). So the transcript has no hole and no

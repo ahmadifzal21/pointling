@@ -111,7 +111,7 @@ internal sealed record KokoroInference(Func<int[], float[,,], float, float[]> Sy
 /// are called from the UI thread.
 /// </para>
 /// </summary>
-internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
+internal sealed partial class KokoroLocalSpeaker : IKokoroBackup
 {
     /// <summary>
     /// Text fixes before Kokoro's G2P reads a line: an English voice gets numbers, money, dates, codes and symbols as words
@@ -234,7 +234,13 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
 
     /// <summary>The gap after a pre-rendered line (a filler) before the answer, from the same "relaxed" pick.</summary>
     private static readonly TimeSpan PauseAfterPrerenderedLine = TimeSpan.FromMilliseconds(500);
-    private bool isModelLoadStarted;
+
+    /// <summary>Set while a load runs or its model is loaded; <see cref="Release"/> cancels it and frees the model.</summary>
+    private CancellationTokenSource? modelLoadCancellation;
+
+    /// <summary>The download in progress (for that voice), shared by a load and <see cref="PrepareAsBackup"/>.</summary>
+    private (string VoiceName, Task<string> Download)? modelDownload;
+    private readonly Lock modelDownloadLock = new();
 
     /// <summary>Completed by <see cref="Prepare"/> (a config save) to cut short the wait before the next load attempt.</summary>
     private TaskCompletionSource retryLoadNowSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -314,16 +320,79 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
     {
         this.voiceSettings = voiceSettings;
         SelectVoice(voiceSettings.KokoroVoice);
-        if (!isModelLoadStarted)
+        if (modelLoadCancellation is null)
         {
-            isModelLoadStarted = true;
-            _ = LoadModelWithRetriesAsync(disposalCancellation.Token);
+            modelLoadCancellation = CancellationTokenSource.CreateLinkedTokenSource(disposalCancellation.Token);
+            _ = LoadModelWithRetriesAsync(modelLoadCancellation.Token);
         }
         else
         {
             retryLoadNowSignal.TrySetResult(); // Only matters while waiting to retry: try again now.
         }
     }
+
+    public void PrepareAsBackup(VoiceSettings voiceSettings)
+    {
+        if (modelLoadCancellation is not null)
+        {
+            Prepare(voiceSettings); // Still loaded (or loading) from before Woof: it stays until Woof is heard.
+            return;
+        }
+        this.voiceSettings = voiceSettings;
+        _ = DownloadBackupAsync(voiceSettings.KokoroVoice);
+    }
+
+    private async Task DownloadBackupAsync(string voiceName)
+    {
+        try
+        {
+            await DownloadModelAsync(voiceName);
+        }
+        catch (Exception exception)
+        {
+            Console.WriteLine($"Couldn't download Kokoro as Woof Juno's backup ({exception.Message}); it is tried again if Kokoro is needed.");
+        }
+    }
+
+    /// <summary>One download per voice at a time: a load that starts while the backup downloads waits for the same file.</summary>
+    private Task<string> DownloadModelAsync(string voiceName)
+    {
+        lock (modelDownloadLock)
+        {
+            if (modelDownload is { Download.IsCompleted: false } running && running.VoiceName == voiceName) return running.Download;
+            Task<string> download = ensureModelDownloadedAsync(voiceName,
+                downloadPercent => ReportStatus($"Downloading voice model: {downloadPercent}%"), disposalCancellation.Token);
+            modelDownload = (voiceName, download);
+            return download;
+        }
+    }
+
+    public void Release()
+    {
+        StopSpeaking(); // Nothing more is synthesized on the model being freed.
+        modelLoadCancellation?.Cancel();
+        modelLoadCancellation = null;
+        prerendered = null;
+        if (loadedKokoroInference is not { } kokoroInference) return;
+        loadedKokoroInference = null;
+        isLoadedModelV11 = null;
+        ReleaseWhenIdle(kokoroInference);
+        Console.WriteLine("Kokoro released from memory: Woof Juno speaks.");
+    }
+
+    /// <summary>Frees a model once no synthesis runs on it (an ONNX run can't be interrupted, and freeing it mid-run isn't safe).</summary>
+    private void ReleaseWhenIdle(KokoroInference kokoroInference) => _ = Task.Run(async () =>
+    {
+        await inferenceLock.WaitAsync();
+        try
+        {
+            kokoroInference.Release();
+        }
+        finally
+        {
+            inferenceLock.Release();
+        }
+    });
 
     public Task SpeakAsync(string text, CancellationToken cancellationToken)
     {
@@ -643,11 +712,11 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
     private async Task<Exception?> TryLoadModelAsync(CancellationToken cancellationToken)
     {
         KokoroInference? kokoroInference = null;
+        bool isPublished = false;
         try
         {
             string voiceName = voiceSettings.KokoroVoice;
-            string modelFilePath = await ensureModelDownloadedAsync(voiceName,
-                downloadPercent => ReportStatus($"Downloading voice model: {downloadPercent}%"), cancellationToken);
+            string modelFilePath = await DownloadModelAsync(voiceName).WaitAsync(cancellationToken);
             if (KokoroV11Zh.IsV11Voice(voiceName)) SelectVoice(voiceName); // Its voice file has just been downloaded too.
             ReportStatus("Loading voice model...");
             Stopwatch loadStopwatch = Stopwatch.StartNew();
@@ -663,12 +732,15 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
                     cancellationToken);
             }
 
+            cancellationToken.ThrowIfCancellationRequested(); // Released while it loaded: it isn't kept.
             loadedKokoroInference = kokoroInference;
+            isPublished = true;
             isLoadedModelV11 = KokoroV11Zh.IsV11Voice(voiceName);
             isLoadedWithSpinning = spinning;
             _ = audioOutput.GetOrOpenAsync(); // Open the sound device now too, so the first reply doesn't wait for it.
             Console.WriteLine($"Kokoro loaded and warmed up in {loadStopwatch.ElapsedMilliseconds} ms from {modelFilePath}");
-            if (selectedKokoroVoice is { } prerenderVoice && PrerenderedLines.Count > 0)
+            // Only for the voice in use: loaded as Woof Juno's stand-in, Kokoro says the fillers live.
+            if (selectedKokoroVoice is { } prerenderVoice && PrerenderedLines.Count > 0 && WoofSpeaker.EngineToUse(voiceSettings) == TextToSpeechEngineKind.Kokoro)
             {
                 Stopwatch prerenderStopwatch = Stopwatch.StartNew();
                 Dictionary<string, float[]> samples = [];
@@ -688,6 +760,7 @@ internal sealed partial class KokoroLocalSpeaker : ITextToSpeechSpeaker
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            if (kokoroInference is not null && !isPublished) ReleaseWhenIdle(kokoroInference); // Released (or closing) mid-load.
             return null;
         }
         catch (Exception exception)

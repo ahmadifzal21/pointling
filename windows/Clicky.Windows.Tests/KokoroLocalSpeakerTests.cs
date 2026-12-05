@@ -13,17 +13,25 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
 {
     private readonly string scratchModelsFolderPath = Path.Combine(Path.GetTempPath(), "ClickyTests", Guid.NewGuid().ToString("N"), "models");
 
-    /// <summary>Records what it was asked to say; "speaking" lasts until stopped.</summary>
-    internal sealed class RecordingFallbackSpeaker : ITextToSpeechSpeaker
+    /// <summary>Records what it was asked to say ("speaking" lasts until stopped) and, as Woof's Kokoro, each load, backup and release.</summary>
+    internal sealed class RecordingFallbackSpeaker : IKokoroBackup
     {
         private TaskCompletionSource? currentSpeech;
+        private readonly List<string> calls = [];
         public List<string> SpokenTexts { get; } = [];
         public int StopCount { get; private set; }
         public bool IsDisposed { get; private set; }
         public event Action<string>? StatusChanged { add { } remove { } }
         public event Action? SoundStarted { add { } remove { } }
         public bool IsSpeaking => currentSpeech is { Task.IsCompleted: false };
-        public void Prepare(VoiceSettings voiceSettings) { }
+
+        /// <summary>"load", "backup" and "release", in order.</summary>
+        public IReadOnlyList<string> Calls { get { lock (calls) return [.. calls]; } }
+
+        private void Record(string call) { lock (calls) calls.Add(call); }
+        public void Prepare(VoiceSettings voiceSettings) => Record("load");
+        public void PrepareAsBackup(VoiceSettings voiceSettings) => Record("backup");
+        public void Release() => Record("release");
 
         public Task SpeakAsync(string text, CancellationToken cancellationToken)
         {
@@ -274,9 +282,19 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         public bool IsReleased => ReleaseCount > 0;
 
         public bool? LoadedWithSpinning { get; private set; }
+        private int loadCount;
+        public int LoadCount => Volatile.Read(ref loadCount);
+
+        /// <summary>Runs as each load starts (on the load's thread), so a test can hold the load there.</summary>
+        public Action? OnLoad { get; init; }
+
+        /// <summary>Runs as each synthesis starts, with its call number, so a test can hold one run.</summary>
+        public Action<int>? OnCall { get; init; }
 
         public KokoroInference Load(string modelFilePath, bool spinning)
         {
+            Interlocked.Increment(ref loadCount);
+            OnLoad?.Invoke();
             LoadedWithSpinning = spinning;
             return new(Synthesize, () => Interlocked.Increment(ref releaseCount));
         }
@@ -284,6 +302,7 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         private float[] Synthesize(int[] tokens, float[,,] voiceStyle, float speed)
         {
             int callNumber = Interlocked.Increment(ref synthesizeCallCount); // Call 1 is the warm-up at load.
+            OnCall?.Invoke(callNumber);
             Speeds.Enqueue(speed);
             Thread.Sleep(TimePerChunk);
             HoldSynthesisUntilSet?.Wait(TimeSpan.FromSeconds(30));
@@ -632,6 +651,130 @@ public sealed class KokoroLocalSpeakerTests : IDisposable
         kokoroLocalSpeaker.Dispose();
 
         Assert.True(fakeKokoroModel.IsReleased);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (int wait = 0; !condition() && wait < 1000; wait++) await Task.Delay(10);
+        Assert.True(condition());
+    }
+
+    [Fact]
+    public async Task AsWoofsBackup_TheModelIsDownloadedNotLoaded_AndALoadMeanwhileWaitsForTheSameDownload()
+    {
+        List<string> downloadedVoices = [];
+        TaskCompletionSource<string> download = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        FakeKokoroModel fakeKokoroModel = new();
+        KokoroLocalSpeaker kokoroLocalSpeaker = new((voiceName, _, _) =>
+        {
+            lock (downloadedVoices) downloadedVoices.Add(voiceName);
+            return download.Task;
+        }, fakeKokoroModel.Load, () => new FakeWavePlayer(), new RecordingFallbackSpeaker());
+        TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        kokoroLocalSpeaker.StatusChanged += status => { if (status == "Voice model ready.") ready.TrySetResult(); };
+
+        kokoroLocalSpeaker.PrepareAsBackup(new VoiceSettings());
+        kokoroLocalSpeaker.PrepareAsBackup(new VoiceSettings { KokoroVoice = "am_michael" }); // Another voice: its own download.
+        kokoroLocalSpeaker.Prepare(new VoiceSettings { KokoroVoice = "am_michael" }); // Woof failed: the load waits for that download.
+        Assert.Equal(["af_heart", "am_michael"], downloadedVoices);
+        Assert.Equal(0, fakeKokoroModel.LoadCount);
+
+        download.SetResult("fake-model.onnx");
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        kokoroLocalSpeaker.PrepareAsBackup(new VoiceSettings { KokoroVoice = "am_michael" }); // Loaded: kept until Woof speaks.
+        Assert.Equal(1, fakeKokoroModel.LoadCount);
+        Assert.Equal(2, downloadedVoices.Count);
+    }
+
+    [Fact]
+    public void AFailedBackupDownload_IsOnlyLogged()
+    {
+        var (kokoroLocalSpeaker, fallbackSpeaker, statuses, _) = CreateSpeakerWhoseModelDownloadFails();
+        kokoroLocalSpeaker.PrepareAsBackup(new VoiceSettings());
+        lock (statuses) Assert.Empty(statuses);
+        Assert.Empty(fallbackSpeaker.SpokenTexts);
+    }
+
+    [Fact]
+    public async Task Release_FreesTheModel_TheWindowsVoiceSpeaksMeanwhile_AndTheNextPrepareLoadsItAgain()
+    {
+        var (unprepared, _, _, _) = CreateSpeakerWhoseModelDownloadFails();
+        unprepared.Release(); // Nothing loaded or loading: nothing to do.
+
+        FakeKokoroModel fakeKokoroModel = new();
+        var (kokoroLocalSpeaker, fallbackSpeaker) = await CreateReadySpeakerAsync(fakeKokoroModel, prerenderedLines: ["One moment."]);
+        TaskCompletionSource readyAgain = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        kokoroLocalSpeaker.StatusChanged += status => { if (status == "Voice model ready.") readyAgain.TrySetResult(); };
+
+        kokoroLocalSpeaker.Release();
+        await WaitUntilAsync(() => fakeKokoroModel.ReleaseCount == 1);
+        Task speech = kokoroLocalSpeaker.SpeakAsync("Hello.", CancellationToken.None);
+        await WaitUntilAsync(() => fallbackSpeaker.SpokenTexts.Count == 1);
+        Assert.Equal(["Hello."], fallbackSpeaker.SpokenTexts);
+        kokoroLocalSpeaker.StopSpeaking();
+        await speech.WaitAsync(TimeSpan.FromSeconds(5));
+        kokoroLocalSpeaker.Release(); // Already freed: freed once only.
+
+        kokoroLocalSpeaker.Prepare(new VoiceSettings());
+        await readyAgain.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal((2, 1), (fakeKokoroModel.LoadCount, fakeKokoroModel.ReleaseCount));
+    }
+
+    [Fact]
+    public async Task ReleaseWhileDownloadingOrLoading_StopsTheLoad_AndFreesAModelThatLoadedAnyway()
+    {
+        TaskCompletionSource<string> neverDownloaded = new();
+        KokoroLocalSpeaker waitingForDownload = new((_, _, _) => neverDownloaded.Task, FakeKokoroModel.NeverLoaded,
+            () => new FakeWavePlayer(), new RecordingFallbackSpeaker());
+        waitingForDownload.Prepare(new VoiceSettings());
+        waitingForDownload.Release(); // Still downloading: the load stops waiting for it.
+
+        using ManualResetEventSlim loadHeld = new();
+        TaskCompletionSource loadStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        FakeKokoroModel fakeKokoroModel = new() { OnLoad = () => { loadStarted.TrySetResult(); loadHeld.Wait(TimeSpan.FromSeconds(30)); } };
+        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _, _) => Task.FromResult("fake-model.onnx"), fakeKokoroModel.Load,
+            () => new FakeWavePlayer(), new RecordingFallbackSpeaker());
+        List<string> loadStatuses = [];
+        kokoroLocalSpeaker.StatusChanged += status => { lock (loadStatuses) loadStatuses.Add(status); };
+        kokoroLocalSpeaker.Prepare(new VoiceSettings());
+        await loadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        kokoroLocalSpeaker.Release();
+        loadHeld.Set(); // The model opens after all: it is freed, not kept.
+
+        await WaitUntilAsync(() => fakeKokoroModel.ReleaseCount == 1);
+        Assert.Equal(0, fakeKokoroModel.SynthesizeCallCount); // Not even warmed up.
+        lock (loadStatuses) Assert.DoesNotContain("Voice model ready.", loadStatuses);
+    }
+
+    [Fact]
+    public async Task ReleaseWhileTheFillersArePrerendered_FreesTheModelOnce_WhenItsRunEnds()
+    {
+        using ManualResetEventSlim prerenderHeld = new();
+        TaskCompletionSource prerenderStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        FakeKokoroModel fakeKokoroModel = new()
+        {
+            OnCall = callNumber => { if (callNumber == 2) { prerenderStarted.TrySetResult(); prerenderHeld.Wait(TimeSpan.FromSeconds(30)); } }
+        };
+        KokoroLocalSpeaker kokoroLocalSpeaker = new((_, _, _) => Task.FromResult("fake-model.onnx"), fakeKokoroModel.Load,
+            () => new FakeWavePlayer(), new RecordingFallbackSpeaker()) { PrerenderedLines = ["One moment."] };
+        kokoroLocalSpeaker.Prepare(new VoiceSettings());
+        await prerenderStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        kokoroLocalSpeaker.Release();
+        Assert.Equal(0, fakeKokoroModel.ReleaseCount); // Not while its run is going.
+        prerenderHeld.Set();
+        await WaitUntilAsync(() => fakeKokoroModel.ReleaseCount == 1);
+        await Task.Delay(100);
+        Assert.Equal(1, fakeKokoroModel.ReleaseCount);
+    }
+
+    [Fact]
+    public async Task LoadedAsWoofsStandIn_KokoroDoesntPrerenderTheFillers()
+    {
+        FakeKokoroModel fakeKokoroModel = new();
+        await CreateReadySpeakerAsync(fakeKokoroModel, prerenderedLines: ["One moment."],
+            voiceSettings: new VoiceSettings { VoiceEngine = TextToSpeechEngineKind.WoofJuno, WoofLicenseAccepted = true });
+        Assert.Equal(1, fakeKokoroModel.SynthesizeCallCount); // The warm-up only.
     }
 
     private sealed class FakeHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler

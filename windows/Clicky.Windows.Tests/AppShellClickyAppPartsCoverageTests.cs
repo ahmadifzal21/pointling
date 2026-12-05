@@ -55,6 +55,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
             return Task.FromResult(new Settings.ApiKeyCheckResult(false, "example.com turned the key down (HTTP 401). Check you copied the whole key."));
         });
         rig.Parts.PublishSpeechModelStatus("No guide yet: nothing to tell.");
+        rig.Parts.PublishVoiceStatus("No guide yet: nothing to tell.");
         Assert.False(tester(slot, "sk-secret", rig.Store.CurrentConfiguration, CancellationToken.None).Result.Works);
         Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle); // Runs the publishes queued so far.
 
@@ -63,10 +64,12 @@ public sealed class AppShellClickyAppPartsCoverageTests
         hub.Published += published.Add;
         rig.Parts.GuideSignals = hub;
         rig.Parts.PublishSpeechModelStatus("Downloading live speech model: 42%");
+        rig.Parts.PublishVoiceStatus("Setting up Woof Juno: installing numpy…");
         Settings.ApiKeyCheckResult result = tester(slot, "sk-secret", rig.Store.CurrentConfiguration, CancellationToken.None).Result;
-        PumpUntil(() => published.Count == 2);
+        PumpUntil(() => published.Count == 3);
 
         Assert.Equal([new Guide.GuideSignal.ModelProgress("Downloading live speech model: 42%"),
+            new Guide.GuideSignal.VoiceStatus("Setting up Woof Juno: installing numpy…"),
             new Guide.GuideSignal.KeyChecked(slot.SettingName, false, result.Message)], published);
         Assert.Equal([("sk-secret", slot), ("sk-secret", slot)], testedKeys);
         Assert.DoesNotContain("sk-secret", published[1].ToString());
@@ -315,11 +318,12 @@ public sealed class AppShellClickyAppPartsCoverageTests
             Assert.Single(dictationProblems); // The empty API settings were reported by the speech model it was given.
 
             rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: " quill-0.8b "));
-            RecordingCorrector firstCorrector = Assert.Single(rig.CreatedCorrectors);
-            Assert.Equal(("quill-0.8b", 1), (firstCorrector.Name, firstCorrector.PrepareCount));
-            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "quill-0.8b"));
-            Assert.Single(rig.CreatedCorrectors);
+            Assert.Empty(rig.CreatedCorrectors); // Never loaded at start-up or on a settings change: only when the notepad asks.
+            RecordingCorrector firstCorrector = Assert.IsType<RecordingCorrector>(rig.Parts.PrepareDictationCorrector());
+            Assert.Equal(("qwen2.5-1.5b-gguf", 1), (firstCorrector.Name, firstCorrector.PrepareCount)); // Quill is gone: the default model.
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "qwen2.5-1.5b-gguf"));
             Assert.Same(firstCorrector, rig.Parts.PrepareDictationCorrector());
+            Assert.Single(rig.CreatedCorrectors);
             Assert.Equal(2, firstCorrector.PrepareCount); // Asking for it retries a failed load.
 
             using (ConsoleCapture console = new())
@@ -328,24 +332,66 @@ public sealed class AppShellClickyAppPartsCoverageTests
                 firstCorrector.RaiseStatus("Correction model ready.");
                 StaTestThread.DrainDispatcher();
                 Assert.Equal(["Loading correction model...", "Correction model ready."], rig.VoiceNotes);
-                Assert.Matches(@"Correction model ready \(quill-0\.8b\) \+\d+ ms from load start", console.Text);
+                Assert.Matches(@"Correction model ready \(qwen2\.5-1\.5b-gguf\) \+\d+ ms from load start", console.Text);
                 Assert.DoesNotContain("Loading correction model", console.Text); // Only the ready line is logged.
             }
 
-            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "gemma-3-4b"));
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "qwen2.5-0.5b"));
             Assert.True(firstCorrector.IsDisposed);
+            Assert.Equal("qwen2.5-0.5b", rig.Parts.PrepareDictationCorrector()!.Name);
             Assert.Equal(2, rig.CreatedCorrectors.Count);
 
-            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "  "));
+            using (ConsoleCapture console = new())
+            {
+                rig.Parts.UnloadIdleDictationCorrector(); // No notepad at all: idle, so it goes.
+                Assert.Contains("Correction model (qwen2.5-0.5b) unloaded after 2 minutes without dictation.", console.Text);
+            }
             Assert.True(rig.CreatedCorrectors[1].IsDisposed);
+            Assert.False(rig.Parts.IsDictationCorrectorIdleTimerRunning);
+
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "  "));
             Assert.Null(rig.Parts.PrepareDictationCorrector());
-            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: false, polishModel: "quill-0.8b"));
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: false, polishModel: "qwen2.5-0.5b"));
+            Assert.Null(rig.Parts.PrepareDictationCorrector());
             Assert.Equal(2, rig.CreatedCorrectors.Count);
         }
         finally
         {
             ClickyLogFile.LogText = originalLogText;
         }
+    });
+
+    [Fact]
+    public void TheCorrectionModel_LoadsAsTheNotepadOpens_AndIsUnloadedWhenIdle_NeverWhileTheNotepadListensOrItIsStillLoading() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new(dictationCorrectorIdleTime: TimeSpan.FromMilliseconds(30)); // Instead of the real 2 minutes.
+        rig.WirePushToTalk();
+        rig.WireNotepad("Note.");
+        rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "qwen2.5-0.5b"));
+        Assert.Empty(rig.CreatedCorrectors); // Nothing loads at start-up.
+        rig.Parts.UnloadIdleDictationCorrector(); // Nothing loaded: nothing to unload.
+
+        rig.Parts.StartDictationIfNotListening();
+        PumpUntil(() => rig.Parts.DictationNotepadSession!.IsListening);
+        RecordingCorrector corrector = Assert.Single(rig.CreatedCorrectors);
+        Assert.Equal(1, corrector.PrepareCount); // Loaded (downloaded the first time) as the notepad opened.
+        rig.Parts.UnloadIdleDictationCorrector(); // The notepad is listening: kept, and the timer goes on.
+        Assert.False(corrector.IsDisposed);
+        Assert.True(rig.Parts.IsDictationCorrectorIdleTimerRunning);
+
+        rig.Parts.HandleDictationShortcutTransition(PushToTalkShortcutTransition.Pressed);
+        PumpUntil(() => rig.InsertedNotes.Count == 1 && !rig.Parts.DictationNotepadSession!.IsListening);
+        corrector.IsReady = false; // As if still downloading: a download is never cut off.
+        rig.Parts.UnloadIdleDictationCorrector();
+        Assert.False(corrector.IsDisposed);
+        Assert.True(rig.Parts.IsDictationCorrectorIdleTimerRunning);
+
+        corrector.IsReady = true;
+        PumpUntil(() => corrector.IsDisposed); // The timer itself, shortened.
+        Assert.False(rig.Parts.IsDictationCorrectorIdleTimerRunning);
+
+        rig.Parts.StartDictationIfNotListening();
+        PumpUntil(() => rig.CreatedCorrectors.Count == 2); // Loaded again when the notepad next opens.
     });
 
     private static ClickyConfiguration Dictation(string shortcut, string speechModel = "nemotron", bool polish = false, string polishModel = "",
@@ -564,7 +610,8 @@ public sealed class AppShellClickyAppPartsCoverageTests
         });
         rig.Parts.AgentJobManager = new AgentJobManager(() => new AgentSettings(), () => new ClaudeCodeCliBackendSettings(),
             () => new CodexCliBackendSettings(), _ => { });
-        rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "quill-0.8b"));
+        rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", polish: true, polishModel: "qwen2.5-0.5b"));
+        rig.Parts.PrepareDictationCorrector();
         Window companionPanel = new() { Width = 10, Height = 10, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None };
         companionPanel.Show();
         bool isCompanionPanelClosed = false;
@@ -582,7 +629,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
         rig.Store.UpdateAndSave(configuration =>
         {
             configuration.StartWithWindows = true;
-            configuration.Dictation.PolishModel = "gemma-3-4b";
+            configuration.Dictation.PolishModel = "qwen2.5-1.5b-gguf";
         });
 
         Assert.Empty(rig.RegistryWrites);
@@ -665,7 +712,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
         public Func<IReadOnlyList<DisplayMonitor>, Task> SaveScreenshots = _ => Task.CompletedTask;
         public TimeSpan GestureTime;
 
-        public PartsRig(bool withStore = true)
+        public PartsRig(bool withStore = true, TimeSpan? dictationCorrectorIdleTime = null)
         {
             Directory.CreateDirectory(folder);
             Store = ClickyConfigurationStore.LoadOrCreate(Path.Combine(folder, ClickyConfigurationStore.ConfigurationFileName));
@@ -691,6 +738,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
                 },
                 ShowResultCard = (headline, body) => ResultCards.Add((headline, body)),
                 GetGestureTime = () => GestureTime,
+                DictationCorrectorIdleTime = dictationCorrectorIdleTime ?? TimeSpan.FromMinutes(2),
                 ClickyConfigurationStore = withStore ? Store : null
             };
         }
@@ -882,7 +930,7 @@ public sealed class AppShellClickyAppPartsCoverageTests
     private sealed class RecordingCorrector(string name) : IDictationCorrector
     {
         public event Action<string>? StatusChanged;
-        public bool IsReady => true;
+        public bool IsReady { get; set; } = true;
         public string Name => name;
         public int PrepareCount { get; private set; }
         public bool IsDisposed { get; private set; }

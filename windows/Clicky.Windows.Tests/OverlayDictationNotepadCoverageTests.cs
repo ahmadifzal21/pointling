@@ -158,10 +158,10 @@ public sealed class OverlayDictationNotepadCoverageTests : IDisposable
         using ClickyConfigurationStore store = ClickyConfigurationStore.LoadOrCreate(Path.Combine(temporaryFolder, ClickyConfigurationStore.ConfigurationFileName));
         DictationNotepadWindow notepad = new(IntPtr.Zero, store);
         notepad.SetStatus("Listening…");
-        RadioButton parakeet = Descendants<RadioButton>(notepad).Single(segment => (string)segment.Content == "Parakeet");
+        RadioButton api = Descendants<RadioButton>(notepad).Single(segment => (string)segment.Content == "API");
 
-        ((System.Windows.Automation.Provider.ISelectionItemProvider)new System.Windows.Automation.Peers.RadioButtonAutomationPeer(parakeet)).Select();
-        Assert.Contains(Descendants<TextBlock>(notepad), text => text.Text == "Parakeet hears your next note.");
+        ((System.Windows.Automation.Provider.ISelectionItemProvider)new System.Windows.Automation.Peers.RadioButtonAutomationPeer(api)).Select();
+        Assert.Contains(Descendants<TextBlock>(notepad), text => text.Text == "API hears your next note.");
         Assert.True(notepad.StatusRestoreTimer.IsEnabled);
 
         notepad.StatusRestoreTimer.Interval = TimeSpan.FromMilliseconds(1); // Instead of waiting the real 2.5 s.

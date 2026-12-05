@@ -31,7 +31,7 @@ internal static class DictateChapter
                 // Every failure leaves the note on the clipboard; the step stays, so the user can try again.
                 StuckHint = signal => signal is GuideSignal.DictationFinished finished ? TryAgainHint(finished.Result) : null
             },
-            new("2.3", "Choose who listens", "Nemotron writes as you talk. Parakeet adds punctuation. API sends the audio off this PC.")
+            new("2.3", "Choose who listens", "Nemotron writes as you talk, on this PC. Have an API key? Dictation can use your API's transcription instead (Settings → Dictation).")
             {
                 Target = GuideTarget.Named(ModelPickerName),
                 RequiresTarget = true, // Only while the notepad is open.

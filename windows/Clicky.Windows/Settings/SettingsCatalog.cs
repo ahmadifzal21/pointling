@@ -119,6 +119,11 @@ internal static class SettingsCatalog
     public const double MaximumWaitingPhraseDelaySeconds = 10;
     public const int MaximumRetentionDays = 3650;
 
+    /// <summary>The API dictation option, pointed out under the Dictation model (an option, not a measured improvement).</summary>
+    public const string DictationApiNote =
+        "Have an API key? Dictation can use your API's transcription instead: fill in Transcription API below, then pick API. " +
+        "The note's audio goes to that service and your words appear when you stop.";
+
     private const string PaidMeetingNote =
         "Both your mic and the call are sent: about 132 audio hours a month for 3 one-hour meetings a day.";
 
@@ -305,13 +310,16 @@ internal static class SettingsCatalog
             (configuration, value) => configuration.Voice.DoubleTapGapMs = value);
 
         const string Speaking = "Speaking";
-        Choice(VoicePage, Speaking, "Voice engine", "Kokoro, or Woof Juno (Voice by Underdog Woof): non-commercial licence, so a company " +
-            "or paid use needs your own licence from Underdog. Picking it asks you to accept that, then sets it up.", "voice.voiceEngine",
-            [new("Kokoro", TextToSpeechEngineKind.Kokoro), new("Woof Juno", TextToSpeechEngineKind.WoofJuno)],
-            configuration => configuration.Voice.VoiceEngine, (configuration, value) => configuration.Voice.VoiceEngine = (TextToSpeechEngineKind)value!);
-        Toggle(VoicePage, Speaking, "Woof Juno licence accepted", "You accepted the Underdog Non-Commercial License 1.0 for Woof Juno. " +
-            "Turning it off stops Pointling using Woof until you accept again.", "voice.woofLicenseAccepted",
-            configuration => configuration.Voice.WoofLicenseAccepted, (configuration, value) => configuration.Voice.WoofLicenseAccepted = value);
+        if (Voice.WoofSpeaker.IsAvailableInThisBuild) // A build without Woof has only Kokoro: no engine to pick, no licence.
+        {
+            Choice(VoicePage, Speaking, "Voice engine", "Kokoro, or Woof Juno (Voice by Underdog Woof): non-commercial licence, so a company " +
+                "or paid use needs your own licence from Underdog. Picking it asks you to accept that, then sets it up.", "voice.voiceEngine",
+                [new("Kokoro", TextToSpeechEngineKind.Kokoro), new("Woof Juno", TextToSpeechEngineKind.WoofJuno)],
+                configuration => configuration.Voice.VoiceEngine, (configuration, value) => configuration.Voice.VoiceEngine = (TextToSpeechEngineKind)value!);
+            Toggle(VoicePage, Speaking, "Woof Juno licence accepted", "You accepted the Underdog Non-Commercial License 1.0 for Woof Juno. " +
+                "Turning it off stops Pointling using Woof until you accept again.", "voice.woofLicenseAccepted",
+                configuration => configuration.Voice.WoofLicenseAccepted, (configuration, value) => configuration.Voice.WoofLicenseAccepted = value);
+        }
         Choice(VoicePage, Speaking, "Kokoro voice", "The voice Pointling speaks with, from the voices folder.", "voice.kokoroVoice",
             kokoroVoiceNames.Select(voiceName => new SettingChoice(voiceName, voiceName)).ToArray(),
             configuration => configuration.Voice.KokoroVoice, (configuration, value) => configuration.Voice.KokoroVoice = (string)value!);
@@ -333,12 +341,16 @@ internal static class SettingsCatalog
         Text(DictationPage, Notepad, "Dictation shortcut", "Opens the dictation notepad; pressed again, types the note into your app. Empty turns it off.",
             "dictation.shortcut", configuration => configuration.Dictation.Shortcut, (configuration, value) => configuration.Dictation.Shortcut = value,
             SettingKind.Shortcut, ValidateDictationShortcut);
-        PickerChoice(DictationPage, Notepad, "Dictation model", "What hears the dictation: Nemotron live, Parakeet phrase by phrase, or the API below.",
-            "dictation.speechModel", BackendRoutingPickerRows.DictationModel);
+        PickerChoice(DictationPage, Notepad, "Dictation model", "What hears the dictation: Nemotron live on this PC, or the transcription API below.",
+            "dictation.speechModel", BackendRoutingPickerRows.DictationModel, _ => DictationApiNote);
         Toggle(DictationPage, Notepad, "Polish", "Corrects each spoken phrase with a local model; off keeps the free rule cleanup only.",
             "dictation.polish", configuration => configuration.Dictation.Polish, (configuration, value) => configuration.Dictation.Polish = value);
-        Text(DictationPage, Notepad, "Polish model", "The correction model: a GGUF name Pointling knows or a Foundry Local alias.", "dictation.polishModel",
-            configuration => configuration.Dictation.PolishModel, (configuration, value) => configuration.Dictation.PolishModel = value);
+        Choice(DictationPage, Notepad, "Polish model", "The correction model on this PC; it downloads at your first dictation.", "dictation.polishModel",
+            [
+                new SettingChoice("Best quality (default; needs a graphics card)", DictationSettings.BestPolishModel),
+                new SettingChoice("Lighter (PC without a graphics card)", DictationSettings.LightPolishModel)
+            ],
+            configuration => configuration.Dictation.GetPolishModel(), (configuration, value) => configuration.Dictation.PolishModel = (string)value!);
         DecimalNumber(DictationPage, Notepad, "Pause before polish (seconds)", "A pause this long ends a phrase, which is then corrected.",
             "dictation.pauseBeforePolishSeconds", DictationSettings.MinimumPauseBeforePolishSeconds, DictationSettings.MaximumPauseBeforePolishSeconds,
             configuration => configuration.Dictation.PauseBeforePolishSeconds, (configuration, value) => configuration.Dictation.PauseBeforePolishSeconds = value);
@@ -378,15 +390,6 @@ internal static class SettingsCatalog
         Text(MeetingsPage, Service, "Language", "The spoken language as an ISO code (en), or empty to let the service detect it.",
             "meeting.transcription.language", configuration => configuration.Meeting.Transcription.Language,
             (configuration, value) => configuration.Meeting.Transcription.Language = value);
-        Choice(MeetingsPage, Service, "Local speech model", "The model on this PC: it hears local meetings, and fills gaps when a service drops.",
-            "meeting.transcription.localModel",
-            [
-                new SettingChoice("Whisper base.en (most accurate, fast)", MeetingTranscriptionSettings.WhisperBaseLocalModel),
-                new SettingChoice("Whisper small.en (as accurate, slower)", MeetingTranscriptionSettings.WhisperSmallLocalModel),
-                new SettingChoice("Parakeet (steadiest timing, more word errors)", MeetingTranscriptionSettings.ParakeetLocalModel)
-            ],
-            configuration => configuration.Meeting.Transcription.GetLocalModel(),
-            (configuration, value) => configuration.Meeting.Transcription.LocalModel = (string)value!);
 
         const string Devices = "Devices";
         void DeviceChoice(MeetingChannel channel, string label, string help, string jsonPath) =>
