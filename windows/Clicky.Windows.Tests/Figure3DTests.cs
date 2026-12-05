@@ -74,5 +74,9 @@ public sealed class Figure3DTests
         Assert.Equal(new Size(800, 600), mark.Size);
         Assert.Equal("gears", mark.Title);
         Assert.Contains(((object?[])mark.Payload!), value => value is object?[]);
+
+        // A size past the screenshot is cut to it (no huge render target), and a negative one to zero.
+        ProgramCall huge = ReplyProgramReader.ReadAll("figure3d(0, 0, 999999, -5, \"big\", [])\n").Calls.Single();
+        Assert.Equal(new Size(2560, 0), ScreenMarkBuilder.FromCall(huge, [capture])!.Size);
     }
 }

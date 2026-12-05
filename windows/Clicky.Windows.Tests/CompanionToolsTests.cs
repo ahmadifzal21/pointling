@@ -29,6 +29,7 @@ public sealed class CompanionToolsTests : IDisposable
         memory.Remember("mostly works in Visual Studio\nand Word");
         memory.Remember("has a 3D printer");
         memory.Forget("visual studio");
+        memory.Forget("   "); // No words: forgets nothing (blank would match every fact).
 
         Assert.Equal(["name is Sam", "has a 3D printer"], memory.Facts);
         Assert.Equal("[memory] name is Sam; has a 3D printer", memory.ContextLine());

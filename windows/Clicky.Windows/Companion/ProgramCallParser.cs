@@ -150,7 +150,8 @@ internal static class ProgramCallParser
                     if (position + 4 > text.Length) return ProgramParseOutcome.Incomplete;
                     if (!int.TryParse(text.AsSpan(position, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int codePoint))
                         return ProgramParseOutcome.Invalid;
-                    builder.Append((char)codePoint);
+                    // An escaped invisible format character (a right-to-left override) could make a link or card read backwards.
+                    if (char.GetUnicodeCategory((char)codePoint) != UnicodeCategory.Format) builder.Append((char)codePoint);
                     position += 4;
                     break;
                 default: builder.Append(escaped); break; // \" \' \\ and anything else: the character itself.

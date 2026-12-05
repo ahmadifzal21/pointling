@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -13,7 +15,7 @@ namespace Clicky.Windows.Overlay;
 /// them, and with spin they turn slowly. Labels are listed under the view with each part's colour (text in 3D reads badly).
 /// Built from data only; at most 40 parts.
 /// </summary>
-internal static class Figure3DCard
+internal static partial class Figure3DCard
 {
     private const int MaximumParts = 40;
     private static readonly Color DefaultColor = Color.FromRgb(0x4F, 0x8C, 0xFF);
@@ -90,16 +92,26 @@ internal static class Figure3DCard
         if (shape is not ("box" or "sphere" or "cylinder" or "cone" or "arrow")) return null;
         double[] Numbers(string key) => values.GetValueOrDefault(key) is object?[] array ? array.OfType<double>().Select(value => Math.Clamp(value, -50, 50)).ToArray() : [];
         Point3D? ReadPoint(string key) => Numbers(key) is [var x, var y, var z, ..] ? new Point3D(x, y, z) : null;
-        Color color = DefaultColor;
-        if (values.GetValueOrDefault("color") is string colorText)
-        {
-            try { color = (Color)ColorConverter.ConvertFromString(colorText); }
-            catch (FormatException) { }
-        }
+        Color color = ReadColor(values.GetValueOrDefault("color"));
         double[] size = Numbers("size").Select(value => Math.Abs(value)).ToArray();
         Part part = new(shape, ReadPoint("at") ?? new Point3D(0, 0, 0), size, ReadPoint("from"), ReadPoint("to"), color, values.GetValueOrDefault("label") as string);
         return shape == "arrow" && (part.From is null || part.To is null) ? null : part;
     }
+
+    /// <summary>
+    /// Only hex (#RGB, #ARGB, #RRGGBB, #AARRGGBB) and named colours. WPF's own parser also reads "ContextColor &lt;uri&gt;", which opens
+    /// the profile it names (a \\server\share path would send the user's Windows login hash), so model text never reaches it.
+    /// </summary>
+    internal static Color ReadColor(object? value)
+    {
+        if (value is not string text) return DefaultColor;
+        text = text.Trim();
+        if (HexColorRegex().IsMatch(text)) return (Color)ColorConverter.ConvertFromString(text);
+        return typeof(Colors).GetProperty(text, BindingFlags.Public | BindingFlags.Static | BindingFlags.IgnoreCase)?.GetValue(null) is Color named ? named : DefaultColor;
+    }
+
+    [GeneratedRegex("^#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")]
+    private static partial Regex HexColorRegex();
 
     internal static GeometryModel3D BuildModel(Part part)
     {

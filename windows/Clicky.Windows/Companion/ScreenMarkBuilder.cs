@@ -61,7 +61,8 @@ internal static class ScreenMarkBuilder
             case "figure3d" when numbers.Length >= 4:
                 return new ScreenMark(ScreenMarkKind.Figure3D, [ToPhysical(numbers[0], numbers[1])])
                 {
-                    Size = new Size(numbers[2] * scaleX, numbers[3] * scaleY),
+                    // At most the screenshot: a huge size would make WPF allocate a huge 3D render target.
+                    Size = new Size(Math.Clamp(numbers[2], 0, capture.ScreenshotWidthPixels) * scaleX, Math.Clamp(numbers[3], 0, capture.ScreenshotHeightPixels) * scaleY),
                     Title = texts.FirstOrDefault() ?? "",
                     Payload = call.Arguments.Skip(4).ToArray()
                 };

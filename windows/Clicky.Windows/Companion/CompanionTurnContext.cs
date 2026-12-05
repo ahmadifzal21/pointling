@@ -20,13 +20,26 @@ internal static class CompanionTurnContext
     /// instructions. Copies of any marker are removed first, again until none is left (so "[page data [page data end]end]" can't
     /// rebuild one), so the text can't close its fence and pass for the app's own lines.
     /// </summary>
-    public static string Fence(string untrustedText, string startMarker, string endMarker)
+    public static string Fence(string untrustedText, string startMarker, string endMarker) =>
+        $"{startMarker} {WithoutDataMarkers(untrustedText)} {endMarker}";
+
+    /// <summary>The text with every copy of a data marker removed, again until none is left.</summary>
+    internal static string WithoutDataMarkers(string untrustedText)
     {
         string text = untrustedText;
         while (DataMarkers.FirstOrDefault(marker => text.Contains(marker, StringComparison.OrdinalIgnoreCase)) is { } foundMarker)
             text = text.Replace(foundMarker, "", StringComparison.OrdinalIgnoreCase);
-        return $"{startMarker} {text} {endMarker}";
+        return text;
     }
+
+    /// <summary>
+    /// Text from another app as one plain line: control characters (newlines too, so it can't start a line that passes for an
+    /// app line) and invisible format characters (right-to-left overrides) become spaces, runs of spaces one, and double quotes
+    /// single ones (so it can't close the quotes around it).
+    /// </summary>
+    internal static string OneLine(string text) => string.Join(" ",
+        new string(text.Select(character => char.IsControl(character) || char.GetUnicodeCategory(character) == UnicodeCategory.Format ? ' '
+            : character == '"' ? '\'' : character).ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
     public static string Build(DateTime localTime, ForegroundAppInfo? frontApp, bool isVoice, int? walkthroughStep,
         IEnumerable<string> appLines)
@@ -34,7 +47,7 @@ internal static class CompanionTurnContext
         List<string> parts = [localTime.ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture)];
         if (frontApp is not null)
         {
-            string title = frontApp.WindowTitle.Trim();
+            string title = OneLine(frontApp.WindowTitle); // Titles are page and document names: anyone's text.
             if (title.Length > 160) title = title[..160] + "…";
             parts.Add(title.Length > 0 ? $"app: {frontApp.ProcessName} \"{title}\"" : $"app: {frontApp.ProcessName}");
         }
