@@ -116,6 +116,88 @@ restored.
 This repository holds only the Windows port. For the Mac app, see Farza's
 [Clicky repository](https://github.com/farzaa/clicky).
 
+## The models Pointling uses
+
+Pointling's answers come from the AI you choose (Claude, Codex or an API key), which runs in the cloud. Everything
+below runs **on your PC**: your voice becoming text, Pointling's voice, dictation clean-up, and meeting notes. Each job
+has one main model and, where it matters, one backup. Every number was measured on this project's own tests.
+
+### Speech to text (push-to-talk questions)
+
+| | Model | Measured | Downloads | In memory |
+|---|---|---|---|---|
+| Main | **Nemotron Speech Streaming 0.6B** (NVIDIA, via Foundry Local) | 8.8% word errors on the owner's voice, 284 ms; text ready ~150 ms after you let go, because it transcribes while you talk | first start (~700 MB) | from start-up until you quit |
+| Backup | **Whisper base.en** (OpenAI) | 0.36 s for a 3 s clip | first start (~140 MB) | only while Nemotron is downloading or after Nemotron fails; unloaded once Nemotron is ready |
+
+Whisper small.en was also tested: 11% word errors and 722 ms, slower and less accurate than Nemotron, so it isn't
+offered here.
+
+### Pointling's voice (text to speech)
+
+Backup order: **Woof Juno → Kokoro → Windows built-in voice.** Only the voice you selected is loaded; the backup is on
+disk, ready to load if needed.
+
+| | Voice | Measured (word errors: normal / hard lines) | First sound | Downloads |
+|---|---|---|---|---|
+| Main, if you accept its licence in the tour | **Woof Juno** (Underdog) | 2.4% / 3.7% | 1.2 s | after you choose it (41 MB, plus Python if your PC has none) |
+| Main otherwise, and Woof's backup | **Kokoro** (hexgrad) v1.0, or v1.1 for the voices af_sol, af_maple, bf_vale | 2.7% / 7.1% (v1.1) | 0.72 s | first start (~320 MB); v1.1 when you pick one of its voices (339 MB) |
+| Last resort | **Windows built-in voice** | not measured; robotic | instant | built into Windows |
+
+Woof Juno is free for **personal, non-commercial use only** (Underdog Non-Commercial License 1.0). Choose Kokoro if you
+use Pointling for work.
+
+### Meetings
+
+Backup order: **the cloud service you chose (optional) → the local model.** The local model is loaded for every meeting,
+so if a service has no key, fails or drops, nothing is lost. Everything below is released when the meeting ends.
+
+| Model | Job | Measured | Downloads |
+|---|---|---|---|
+| **Whisper base.en** | writes the transcript | 10.1% word errors on a panel with human captions, ~0.5 s per piece (better and faster than Whisper small.en at 10.7% and Parakeet at 16.0%, which were removed) | first start (~140 MB) |
+| **Silero VAD v6** | hears where people stop talking | – | first meeting (2 MB) |
+| **CAM++** (3D-Speaker) | tells speakers apart | – | first meeting (30 MB) |
+
+Optional cloud services, with your own key; nothing is downloaded. Measured on people talking over each other:
+
+| Service | Words caught | Words given to the right speaker |
+|---|---|---|
+| ElevenLabs | 73% | 91% |
+| AssemblyAI | 64% | 88% (91% on a Teams call) |
+| Deepgram | 71% | 61% |
+| OpenAI-compatible, Gemini-compatible | not measured | not measured |
+
+### Dictation (Ctrl + Alt + Space)
+
+**Hearing you:** Nemotron, the same model as push-to-talk (0.0% word errors on the dictation test, ready 132–165 ms
+after you stop). **Have an API key?** Dictation can use your API's transcription instead (Settings → Dictation). That
+option hasn't been measured.
+
+**Cleaning up the text:** after each pause, a small model fixes misheard words, punctuation and capitals. If it isn't
+ready, the phrase still gets the simple clean-up ("um"s and stutters removed).
+
+| Choice | Model | Measured (24 test phrases) | Time per phrase |
+|---|---|---|---|
+| **Standard** (default, any PC) | Qwen 2.5 0.5B on the CPU (Foundry Local, ~820 MB) | 17/24 right | 0.38 s |
+| **Best quality** (fast PC with a graphics card) | Qwen 2.5 1.5B on the GPU (LLamaSharp, 1.1 GB) | 20/24 right | ~1 s |
+| Simple clean-up only | no model | 16/24 right | instant |
+
+The clean-up model downloads on your first dictation, loads when you open the dictation notepad, and unloads after 10
+minutes without dictation.
+
+Removed after testing: Gemma 3 (1B, 4B, 12B), Gemma 3n (E2B, E4B), Quill 0.8B and a second Qwen 0.5B build. None
+beat the two kept models on quality or speed.
+
+### Choosing between the two AIs
+
+| Model | Job | Downloads |
+|---|---|---|
+| **all-MiniLM-L6-v2** (23 MB) | decides whether a question goes to your fast AI or your thorough AI | on your first question |
+
+### What a new PC downloads
+
+At first start: Nemotron (~700 MB), Kokoro v1.0 (~320 MB) and Whisper base.en (~140 MB), about **1.2 GB**. The rest
+downloads only when you first use the feature that needs it, or, for Woof Juno, when you choose it in the tour.
+
 ## Documentation
 
 - [docs/windows-guide.md](docs/windows-guide.md): the complete guide to Pointling.
