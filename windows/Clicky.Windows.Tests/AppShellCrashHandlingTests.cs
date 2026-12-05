@@ -15,6 +15,10 @@ public sealed class AppShellCrashHandlingTests : IDisposable
 
     public void Dispose() => Console.SetOut(originalConsoleOut);
 
+    [Fact]
+    public void TheSingleInstanceMutex_IsNamedForThisWindowsUser() =>
+        Assert.Equal("Pointling.SingleInstance.S-1-5-21-1", App.SingleInstanceMutexNameFor("S-1-5-21-1"));
+
     [Theory]
     [InlineData(true, false, true)]   // Out of memory while running: handled, and Clicky quits.
     [InlineData(true, true, true)]    // Out of memory during Quit (26 Nov): handled, Quit carries on.

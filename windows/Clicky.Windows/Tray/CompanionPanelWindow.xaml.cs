@@ -56,13 +56,6 @@ public partial class CompanionPanelWindow : Window
         SizeChanged += HandlePanelSizeChanged;
 
         BuildBackendPickers();
-        if (clickyConfigurationStore.ConfigurationLoadErrorMessage is { } configurationLoadErrorMessage)
-        {
-            ConfigurationErrorTextBlock.Text =
-                $"clicky.config.json couldn't be read, so Pointling is using defaults and won't save changes until it's fixed.\n{configurationLoadErrorMessage}";
-            ConfigurationErrorBanner.Visibility = Visibility.Visible;
-        }
-
         clickyConfigurationStore.ConfigurationChanged += ApplyConfiguration;
         ApplyConfiguration(clickyConfigurationStore.CurrentConfiguration);
         SetCompanionStatus(clickyConfigurationStore.CurrentConfiguration.IsClickyCursorAlwaysVisible, CompanionVoiceState.Idle);
@@ -224,8 +217,16 @@ public partial class CompanionPanelWindow : Window
     {
         if (JobsFolder is null) return;
         HidePanel();
-        System.IO.Directory.CreateDirectory(JobsFolder);
-        BackendRoutingPickerRows.StartProcess(new System.Diagnostics.ProcessStartInfo(JobsFolder) { UseShellExecute = true })?.Dispose();
+        try
+        {
+            System.IO.Directory.CreateDirectory(JobsFolder);
+            BackendRoutingPickerRows.StartProcess(new System.Diagnostics.ProcessStartInfo(JobsFolder) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            // A click handler: an escaping exception would close Pointling (a file where the folder should be, no shell).
+            System.Diagnostics.Trace.TraceWarning($"Couldn't open the jobs folder: {exception.Message}");
+        }
     }
 
     private void HandleStopJobsButtonClick(object sender, RoutedEventArgs routedEventArgs) => StopJobsRequested?.Invoke();
@@ -235,13 +236,25 @@ public partial class CompanionPanelWindow : Window
     {
         HidePanel();
         string memoryFilePath = Companion.CompanionMemory.PathNextTo(clickyConfigurationStore.ConfigurationFilePath);
-        if (!System.IO.File.Exists(memoryFilePath))
-            System.IO.File.WriteAllText(memoryFilePath, "# What Pointling remembers about you. One fact per line; edit or delete freely.\n");
+        try
+        {
+            // CreateNew, not "exists, then write": a file made in between is never written over.
+            using System.IO.StreamWriter newFile = new(new System.IO.FileStream(memoryFilePath, System.IO.FileMode.CreateNew));
+            newFile.Write("# What Pointling remembers about you. One fact per line; edit or delete freely.\n");
+        }
+        catch (System.IO.IOException) { } // Already there (or can't be made): open what is there.
         BackendRoutingPickerRows.OpenConfigurationFileInEditor(memoryFilePath);
     }
 
     private void ApplyConfiguration(ClickyConfiguration clickyConfiguration)
     {
+        // A file that can't be read (defaults, no saves) or can't be written (changes last until Pointling closes).
+        string? configurationProblem = clickyConfigurationStore.ConfigurationLoadErrorMessage is { } configurationLoadErrorMessage
+            ? $"clicky.config.json couldn't be read, so Pointling is using defaults and won't save changes until it's fixed.\n{configurationLoadErrorMessage}"
+            : clickyConfigurationStore.ConfigurationWarningMessage;
+        ConfigurationErrorTextBlock.Text = configurationProblem ?? "";
+        ConfigurationErrorBanner.Visibility = configurationProblem is null ? Visibility.Collapsed : Visibility.Visible;
+
         foreach ((BackendRoutingPickerRow pickerRow, System.Windows.Controls.Primitives.ToggleButton segmentButton, BackendPickerOption option) in backendSegmentButtons)
         {
             segmentButton.IsChecked = pickerRow.IsSelected(clickyConfiguration, option);
@@ -389,8 +402,10 @@ public partial class CompanionPanelWindow : Window
             mouseHookHandle = InstallMouseHook(WH_MOUSE_LL, mouseHookCallback, GetModuleHandle(null), 0);
         }
 
-        // Registered only while the panel is open, so Escape behaves normally the rest of the time.
-        RegisterEscapeHotKey(panelWindowHandle, EscapeHotKeyId, MOD_NOREPEAT, VK_ESCAPE);
+        // Registered only while the panel is open, so Escape behaves normally the rest of the time. Another app may hold it;
+        // a click outside still closes the panel.
+        if (!RegisterEscapeHotKey(panelWindowHandle, EscapeHotKeyId, MOD_NOREPEAT, VK_ESCAPE))
+            System.Diagnostics.Trace.TraceWarning("Escape won't close the panel: another app holds the Escape hotkey.");
     }
 
     private void StopWatchingForDismissal()

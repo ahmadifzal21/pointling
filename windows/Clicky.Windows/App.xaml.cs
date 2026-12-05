@@ -22,9 +22,10 @@ public partial class App : Application
 {
     /// <summary>
     /// Named mutex that keeps a second copy of Clicky from starting. Two copies
-    /// would install two keyboard hooks and draw two cursors.
+    /// would install two keyboard hooks and draw two cursors. The user's SID is in the name, so a process of another account
+    /// can't take the name first and stop Pointling (and its updates) from starting.
     /// </summary>
-    private const string SingleInstanceMutexName = "Pointling.SingleInstance";
+    internal static string SingleInstanceMutexNameFor(string? userSid) => $"Pointling.SingleInstance.{userSid}";
 
     private Mutex? singleInstanceMutex;
     private TrayContextMenu? trayContextMenu;
@@ -43,7 +44,7 @@ public partial class App : Application
     [ExcludeFromCodeCoverage(Justification = "The process entry point: runs Velopack's real start-up and the real WPF Application.")]
     public static void Main()
     {
-        bool isAnotherClickyRunning = Mutex.TryOpenExisting(SingleInstanceMutexName, out Mutex? runningClickyMutex);
+        bool isAnotherClickyRunning = Mutex.TryOpenExisting(SingleInstanceMutexNameFor(System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value), out Mutex? runningClickyMutex);
         runningClickyMutex?.Dispose();
         Velopack.VelopackApp.Build()
             .SetAutoApplyOnStartup(!isAnotherClickyRunning)
@@ -65,7 +66,7 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += UnhandledExceptionHandlers.LogUnobservedTaskException;
         base.OnStartup(startupEventArgs);
 
-        singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool isFirstRunningInstance);
+        singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexNameFor(System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value), out bool isFirstRunningInstance);
         if (!isFirstRunningInstance)
         {
             Shutdown();
@@ -255,7 +256,7 @@ public partial class App : Application
         overlayManager.OtherAppCameForward += guide.PublishOtherAppFocused;
         parts.DictationNotepadSession.Finished += guide.PublishDictationFinished;
         guide.RegisterAction(Guide.GuideActionIds.OpenNotepad,
-            [ExcludeFromCodeCoverage] () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("notepad.exe") { UseShellExecute = true }));
+            [ExcludeFromCodeCoverage] () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Tray.BackendRoutingPickerRows.NotepadPath) { UseShellExecute = true })?.Dispose());
 
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
         Action<string?> openSettings = [ExcludeFromCodeCoverage] (pageName) => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester, pageName);

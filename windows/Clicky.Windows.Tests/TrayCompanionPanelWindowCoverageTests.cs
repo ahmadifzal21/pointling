@@ -61,6 +61,22 @@ public sealed class TrayCompanionPanelWindowCoverageTests
     }, configurationFileText: "{ not json");
 
     [Fact]
+    public void AConfigFileThatCantBeSaved_ShowsTheBanner_UntilASaveWorks() => RunWithPanel(rig =>
+    {
+        File.SetAttributes(rig.Store.ConfigurationFilePath, FileAttributes.ReadOnly);
+        try
+        {
+            rig.Panel.ShowClickyToggle.IsChecked = false; // A click handler: the failed save no longer escapes it.
+            Assert.Equal(Visibility.Visible, rig.Panel.ConfigurationErrorBanner.Visibility);
+            Assert.StartsWith("Pointling couldn't save clicky.config.json", rig.Panel.ConfigurationErrorTextBlock.Text);
+        }
+        finally { File.SetAttributes(rig.Store.ConfigurationFilePath, FileAttributes.Normal); }
+
+        rig.Panel.ShowClickyToggle.IsChecked = true;
+        Assert.Equal(Visibility.Collapsed, rig.Panel.ConfigurationErrorBanner.Visibility);
+    });
+
+    [Fact]
     public void ChoosingASegment_SavesIt_AndTheRowsFollow() => RunWithPanel(rig =>
     {
         CompanionPanelWindow panel = rig.Panel;
@@ -392,7 +408,8 @@ public sealed class TrayCompanionPanelWindowCoverageTests
 
         rig.FailFirstProcessStart = true; // No app is associated with .json.
         ClickButton(PanelButton(rig.Panel, "Open config file"));
-        Assert.Equal(("notepad.exe", $"\"{rig.Store.ConfigurationFilePath}\""), rig.StartedProcesses[^1]);
+        Assert.Equal((BackendRoutingPickerRows.NotepadPath, $"\"{rig.Store.ConfigurationFilePath}\""), rig.StartedProcesses[^1]);
+        Assert.EndsWith(@"\System32\notepad.exe", BackendRoutingPickerRows.NotepadPath, StringComparison.OrdinalIgnoreCase);
     });
 
     [Fact]
@@ -447,6 +464,32 @@ public sealed class TrayCompanionPanelWindowCoverageTests
 
         ClickButton(PanelButton(rig.Panel, "Stop running jobs"));
         Assert.Equal(1, stopRequestCount);
+    });
+
+    [Fact]
+    public void AJobsFolderThatCantBeOpened_IsLogged_InsteadOfClosingPointling() => RunWithPanel(rig =>
+    {
+        string fileInTheWay = Path.Combine(rig.ConfigurationFolder, "jobs");
+        File.WriteAllText(fileInTheWay, "");
+        rig.Panel.JobsFolder = fileInTheWay;
+        ClickButton(PanelButton(rig.Panel, "Open jobs folder")); // IOException: a file where the folder should be.
+        Assert.Empty(rig.StartedProcesses);
+
+        rig.Panel.JobsFolder = Path.Combine(rig.ConfigurationFolder, "jobs2");
+        rig.FailFirstProcessStart = true; // Win32Exception: no shell to open it.
+        ClickButton(PanelButton(rig.Panel, "Open jobs folder"));
+        Assert.Empty(rig.StartedProcesses);
+    });
+
+    [Fact]
+    public void AnEscapeHotKeyThatAnotherAppHolds_StillOpensThePanel() => RunWithPanel(rig =>
+    {
+        rig.EscapeHotKeyTaken = true;
+
+        rig.Panel.TogglePanel(new System.Drawing.Point(100, 100));
+
+        Assert.True(rig.Panel.IsVisible);
+        Assert.Single(rig.RegisteredHotKeys);
     });
 
     [Fact]
@@ -569,6 +612,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
         public readonly List<(string FileName, string Arguments)> StartedProcesses = [];
         public CompanionPanelWindow.LowLevelMouseProc? HookCallback;
         public bool FailFirstProcessStart;
+        public bool EscapeHotKeyTaken;
         public int ConfigurationChangeCount;
         private readonly Func<ProcessStartInfo, Process?> originalStartProcess = BackendRoutingPickerRows.StartProcess;
 
@@ -599,7 +643,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
             Panel.RegisterEscapeHotKey = (windowHandle, hotKeyId, modifiers, virtualKey) =>
             {
                 RegisteredHotKeys.Add((windowHandle, hotKeyId, modifiers, virtualKey));
-                return true;
+                return !EscapeHotKeyTaken;
             };
         }
 
