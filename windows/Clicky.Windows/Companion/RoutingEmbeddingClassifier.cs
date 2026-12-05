@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text.Json;
 using Clicky.Windows.AI;
 using Clicky.Windows.Voice;
@@ -69,12 +68,8 @@ internal static class RoutingEmbeddingClassifier
         string filePath = Path.Combine(modelsFolderPath, fileName);
         if (!File.Exists(filePath))
             await downloadAsync(ModelRevisionUrl + remotePath, filePath, $"the routing model file {fileName}");
-        await using FileStream file = File.OpenRead(filePath);
-        string actualSha256 = Convert.ToHexString(await SHA256.HashDataAsync(file)).ToLowerInvariant();
-        if (actualSha256 == sha256) return filePath;
-        file.Close();
-        File.Delete(filePath); // A wrong or corrupt file is downloaded again on the next start.
-        throw new InvalidDataException($"{fileName} doesn't match its expected hash.");
+        await ModelFileDownload.VerifyAsync(filePath, sha256, CancellationToken.None);
+        return filePath;
     }
 
     /// <summary>The "tune" questions of the routing bench's questions.jsonl, embedded in the build.</summary>

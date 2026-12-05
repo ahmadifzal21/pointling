@@ -61,6 +61,7 @@ public class SpeechClipTests
     [InlineData("base.en", true)]
     [InlineData("small.en-q5_1", true)]
     [InlineData("../evil", false)]
+    [InlineData("large-v9", false)] // Well formed, but not a known model.
     [InlineData("base.en/x", false)]
     [InlineData("", false)]
     public void ModelNames_FromConfigAreValidatedBeforeUseInPathsAndUrls(string whisperModelName, bool isValid) =>

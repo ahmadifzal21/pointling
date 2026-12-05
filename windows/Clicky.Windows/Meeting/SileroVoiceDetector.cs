@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Net.Http;
-using System.Security.Cryptography;
 using Clicky.Windows.Voice;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
@@ -48,15 +47,7 @@ internal sealed class SileroVoiceDetector : IDisposable
             await ModelFileDownload.DownloadAsync(modelDownloadUrl, modelFilePath, "the voice activity model (Silero VAD)",
                 percent => reportStatus($"Downloading voice activity model: {percent}%"), downloadHttpClient, cancellationToken);
         reportStatus("Loading voice activity model...");
-        // Checked on every load: ONNX Runtime parses the file natively, so only the expected bytes go in.
-        string actualSha256;
-        await using (FileStream file = File.OpenRead(modelFilePath))
-            actualSha256 = Convert.ToHexString(await SHA256.HashDataAsync(file, cancellationToken)).ToLowerInvariant();
-        if (actualSha256 != modelSha256)
-        {
-            File.Delete(modelFilePath); // A wrong or corrupt file is downloaded again on the next attempt.
-            throw new InvalidDataException($"{Path.GetFileName(modelFilePath)} doesn't match its expected hash.");
-        }
+        await ModelFileDownload.VerifyAsync(modelFilePath, modelSha256, cancellationToken);
         SileroVoiceDetector detector = await Task.Run(() => new SileroVoiceDetector(modelFilePath), cancellationToken);
         reportStatus("Voice activity model ready.");
         return detector;

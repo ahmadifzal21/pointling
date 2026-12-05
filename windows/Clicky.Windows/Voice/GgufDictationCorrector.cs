@@ -108,15 +108,7 @@ internal sealed class GgufDictationCorrector : IDictationCorrector
                     modelDownloadHttpClient, cancellationToken);
             }
             StatusChanged?.Invoke("Loading correction model...");
-            // Checked on every load, like Kokoro v1.1: llama.cpp parses the file natively, so only the expected bytes go in.
-            string actualSha256;
-            await using (FileStream file = File.OpenRead(ModelFilePath))
-                actualSha256 = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(file, cancellationToken)).ToLowerInvariant();
-            if (actualSha256 != model.Sha256)
-            {
-                File.Delete(ModelFilePath); // A wrong or corrupt file is downloaded again on the next attempt.
-                throw new InvalidDataException($"{model.FileName} doesn't match its expected hash.");
-            }
+            await ModelFileDownload.VerifyAsync(ModelFilePath, model.Sha256, cancellationToken);
             inference = await loadInferenceAsync(ModelFilePath, cancellationToken);
             isLoaded = true;
             await CorrectAsync("uh hello there", cancellationToken); // Pays first-run setup (GPU shaders) now.
