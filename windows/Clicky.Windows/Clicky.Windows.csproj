@@ -94,8 +94,8 @@
     <None Include="$(PkgKokoroSharp)\content\voices\*.npy" Link="voices\%(Filename)%(Extension)" Visible="false"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- The voices above are Apache-2.0 (Kokoro): a copy of the license and the credits travel with every build, with
-         Pointling's own licence files (LICENSE says which covers what). -->
-    <None Include="..\..\CREDITS.md;..\..\LICENSE-APACHE;..\..\LICENSE;..\..\LICENSE-MIT;..\..\LICENSE-POLYFORM-NONCOMMERCIAL.md;..\..\NOTICE" Visible="false"
+         Pointling's own licence (MIT) and NOTICE. -->
+    <None Include="..\..\CREDITS.md;..\..\LICENSE-APACHE;..\..\LICENSE;..\..\NOTICE" Visible="false"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- Clicky's own helper that runs Woof Juno; Woof itself is downloaded only when the user picks it. -->
     <None Update="Voice\woof_helper.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

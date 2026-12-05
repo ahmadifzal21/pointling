@@ -28,7 +28,7 @@ internal sealed class TrayContextMenu : IDisposable
     [
         "Pointling is an unofficial Windows port of Clicky, the open-source macOS app created by Farza.",
         "It is not made by, affiliated with or endorsed by Farza, Humansongs, Inc. or HeyClicky.",
-        "Licence: PolyForm Noncommercial 1.0.0; the parts from Farza's Clicky stay MIT.",
+        "Licence: MIT. Models keep their own licences (see CREDITS.md).",
         "LICENSE, NOTICE and CREDITS.md are in Pointling's install folder.",
     ];
 

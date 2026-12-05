@@ -63,6 +63,7 @@ public sealed class TrayMenuAndIconCoverageTests
         Assert.Equal(TrayContextMenu.AboutLines, aboutItem.DropDownItems.Cast<System.Windows.Forms.ToolStripItem>().Select(item => item.Text));
         Assert.All(aboutItem.DropDownItems.Cast<System.Windows.Forms.ToolStripItem>(), item => Assert.False(item.Enabled));
         Assert.Contains("not made by, affiliated with or endorsed by Farza, Humansongs, Inc. or HeyClicky", TrayContextMenu.AboutLines[1]);
+        Assert.Equal("Licence: MIT. Models keep their own licences (see CREDITS.md).", TrayContextMenu.AboutLines[2]);
     });
 
     [Fact]
