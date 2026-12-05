@@ -31,7 +31,9 @@ internal static class FoundryLocalRuntime
 
         lock (ManagerCreationLock)
         {
-            return creation ??= createManager();
+            // A failed creation is tried again by the next load (after a config save, say), not kept until Pointling restarts.
+            if (creation is null || creation.IsFaulted || creation.IsCanceled) creation = createManager();
+            return creation;
         }
     }
 

@@ -139,7 +139,8 @@ internal static partial class DictationRuleCleanup
     [GeneratedRegex(@" *\n *")]
     private static partial Regex SpaceAroundLineBreakRegex();
 
-    [GeneratedRegex(@"(?<=^|\n)[ ,]+")]
+    // A full stop too: "Um. Hello" loses the filler, and the stop it ended with mustn't open the line.
+    [GeneratedRegex(@"(?<=^|\n)[ ,.]+")]
     private static partial Regex LeadingPunctuationRegex();
 
     [GeneratedRegex(@"\bi\b(?=['\s,.?!]|$)")]

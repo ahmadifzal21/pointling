@@ -57,24 +57,36 @@ public sealed class VoiceDictationTextCoverageTests
         Assert.False(transcript.IsPhraseInFlight);
     }
 
-    // BUG: a filler the speech model ended with a full stop leaves that stop at the start of the cleaned text.
+    // A filler the speech model ended with a full stop takes the stop with it.
     [Fact]
-    public void AFillerEndedWithAFullStop_LeavesTheStopBehind()
+    public void AFillerEndedWithAFullStop_TakesTheStopWithIt()
     {
-        Assert.Equal(". Hello there.", DictationRuleCleanup.Clean("Um. Hello there."));
+        Assert.Equal("Hello there.", DictationRuleCleanup.Clean("Um. Hello there."));
     }
 
-    // BUG: an empty closing transcript (the notepad passes "" when it fails) wipes words heard live while no phrase has
-    // settled, so the notepad says "Didn't hear anything." although it showed them.
+    // An empty closing transcript (the notepad passes "" when it fails) keeps the words heard live.
     [Fact]
-    public void AnEmptyHeardText_WipesUnsettledLiveWords()
+    public void AnEmptyHeardText_KeepsUnsettledLiveWords()
     {
         DictationTranscript transcript = new();
         transcript.SetHeardText("hello there");
 
         transcript.SetHeardText("");
 
-        Assert.Equal("", transcript.Text);
+        Assert.Equal("Hello there", transcript.Text);
+    }
+
+    [Fact]
+    public void ANewLineSpokenAtTheEndOfASettledPhrase_StaysBeforeTheNextWords()
+    {
+        DictationTranscript transcript = new();
+        transcript.SetHeardText("dear sam new line");
+        Assert.NotNull(transcript.TakePhraseToPolish(atPause: true));
+        transcript.CompletePhrase("Dear Sam,\n");
+
+        Assert.Equal("Dear Sam,\n", transcript.Text); // Kept even with nothing after it yet.
+        transcript.SetHeardText("dear sam new line thanks for coming");
+        Assert.Equal("Dear Sam,\nThanks for coming", transcript.Text);
     }
 
     [Fact]
@@ -207,7 +219,7 @@ public sealed class VoiceDictationTextCoverageTests
         transcript.CompletePhrase(transcript.TakePhraseToPolish(atPause: true)!);
         transcript.SetHeardText("dear sam new line thanks for coming");
 
-        Assert.Equal("Dear sam thanks for coming", transcript.Text);
+        Assert.Equal("Dear sam\nThanks for coming", transcript.Text); // The spoken line break stays.
     }
 
     [Fact]

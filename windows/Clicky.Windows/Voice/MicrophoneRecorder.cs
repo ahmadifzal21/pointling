@@ -44,7 +44,7 @@ internal sealed class MicrophoneRecorder : IDisposable
     private readonly Func<int> getInputDeviceCount;
     private Task<OpenMicrophone>? openMicrophoneTask; // Guarded by stateLock: the device that is open, or being opened.
     private Recording? activeRecording; // Guarded by stateLock: only its buffers reach the events.
-    private Task<OpenMicrophone>? currentStart; // UI thread: set from the press until the release.
+    private Task<(OpenMicrophone Microphone, Recording Recording)>? currentStart; // UI thread: set from the press until the release.
     private CancellationTokenSource? pendingClose; // UI thread.
     private TimeSpan keepOpenAfterRecording = TimeSpan.Zero;
 
@@ -104,50 +104,62 @@ internal sealed class MicrophoneRecorder : IDisposable
     {
         if (currentStart is not null) return currentStart;
         lock (stateLock) pendingClose?.Cancel(); // Under the lock, so a close that is due either sees this or already let go.
-        currentStart = StartRecordingAsync(openKind, Stopwatch.StartNew()); // A failed start stays here until StopAsync, like a recording.
+        currentStart = StartRecordingAsync(openKind, Stopwatch.StartNew(), Interlocked.Increment(ref latestPress)); // A failed start stays here until StopAsync, like a recording.
         return currentStart;
     }
 
-    private async Task<OpenMicrophone> StartRecordingAsync(string openKind, Stopwatch sinceStartAsync)
+    private int latestPress;
+
+    /// <returns>The device and this press's own recording: a later press on the same device makes its own.</returns>
+    private async Task<(OpenMicrophone Microphone, Recording Recording)> StartRecordingAsync(string openKind, Stopwatch sinceStartAsync, int press)
     {
         OpenMicrophone microphone = await GetOrOpenMicrophoneAsync(openKind);
+        Recording recording;
         lock (stateLock)
         {
-            Recording recording = new(microphone.PreRollBuffers.SelectMany(buffer => buffer).ToList())
+            recording = new(microphone.PreRollBuffers.SelectMany(buffer => buffer).ToList())
             {
                 OpenKind = openKind,
                 SinceStartAsync = sinceStartAsync
             };
-            microphone.PreRollBuffers.Clear();
-            microphone.Recording = recording;
-            activeRecording = recording;
+            // A press released before the device opened (a tap) whose start finishes after the next press's: the device is
+            // that press's, so this recording is never installed and its release returns nothing.
+            if (press == latestPress)
+            {
+                microphone.PreRollBuffers.Clear();
+                microphone.Recording = recording;
+                activeRecording = recording;
+            }
         }
 
-        return microphone;
+        return (microphone, recording);
     }
 
     /// <summary>Stops recording and returns everything captured since <see cref="StartAsync"/>, as -1..1 floats.</summary>
     public async Task<float[]> StopAsync()
     {
-        Task<OpenMicrophone>? start = currentStart;
+        Task<(OpenMicrophone Microphone, Recording Recording)>? start = currentStart;
         currentStart = null;
         if (start is null) return [];
 
         OpenMicrophone microphone;
+        Recording recording;
         try
         {
-            microphone = await start;
+            (microphone, recording) = await start;
         }
         catch (MicrophoneUnavailableException)
         {
             return []; // The press already showed why.
         }
 
-        Recording? recording;
-        lock (stateLock) recording = microphone.Recording;
-        if (recording is null) return []; // The device failed and was dropped mid-recording.
+        // Not this press's recording any more: the device failed and was dropped mid-recording, or a later press (after a tap
+        // released while the device was opening) records on it now.
+        lock (stateLock)
+            if (microphone.Recording != recording) return [];
 
-        if (KeepOpenAfterRecording == TimeSpan.Zero)
+        // A press made while this one's device opened records on it too: closing it now would leave that press nothing.
+        if (KeepOpenAfterRecording == TimeSpan.Zero && !IsRecording)
         {
             await CloseAsync(microphone); // The driver hands over the last buffers before it reports stopped.
         }

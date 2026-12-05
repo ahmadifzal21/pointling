@@ -406,11 +406,10 @@ public sealed class VoiceDictationNotepadCoverageTests
         Assert.Equal("Hello there", Assert.Single(harness.Inserted).Text);
     });
 
-    // BUG: PolishAsync calls PolishNextPhrase while its own task is still polishTask (not completed), so a pause that came
-    // while the model was busy is only stored again, not taken up: the waiting phrase goes to the model at the next words,
-    // pause or stop instead of when the correction comes back (DictationNotepadSession.cs, PolishAsync / PolishNextPhrase).
+    // A pause that came while the model was busy is taken up when the correction comes back: the waiting phrase goes to the
+    // model then, not at the next words, pause or stop.
     [Fact]
-    public void APauseWhileAPhraseIsWithTheModel_WaitsForTheNextPause() => StaTestThread.Run(() =>
+    public void APauseWhileAPhraseIsWithTheModel_IsTakenUpWhenTheCorrectionReturns() => StaTestThread.Run(() =>
     {
         FakeLiveTranscription live = Live("one two three four five");
         TaskCompletionSource<string> firstCorrection = new();
@@ -425,10 +424,6 @@ public sealed class VoiceDictationNotepadCoverageTests
         harness.Session.HandlePause();
         Assert.Equal(["One two three"], corrector.Phrases);
         firstCorrection.SetResult("One two three.");
-        StaTestThread.DrainDispatcher();
-        Assert.Equal(["One two three"], corrector.Phrases);
-
-        harness.Session.HandlePause();
         StaTestThread.DrainDispatcher();
         Assert.Equal(["One two three", "Four five"], corrector.Phrases);
         Assert.Equal(("One two three. Four five", ""), harness.View.Shown[^1]);

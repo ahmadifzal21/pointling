@@ -309,6 +309,23 @@ public sealed class VoiceFoundryLocalCoverageTests
     }
 
     [Fact]
+    public void Runtime_AFailedOrCancelledCreation_IsTriedAgain()
+    {
+        string loadableLibraryPath = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
+        foreach (Task failed in (Task[])[Task.FromException(new InvalidOperationException("no")), Task.FromCanceled(new CancellationToken(true))])
+        {
+            Task? creation = failed;
+            int createCount = 0;
+
+            Task retried = FoundryLocalRuntime.CreateOnceAsync(ref creation, loadableLibraryPath, () => { createCount++; return Task.CompletedTask; });
+
+            Assert.Equal(1, createCount);
+            Assert.Same(retried, creation);
+            Assert.True(retried.IsCompletedSuccessfully);
+        }
+    }
+
+    [Fact]
     public void Runtime_KeepsFoundryFilesInClickysFolders_WithTelemetryCut()
     {
         Microsoft.AI.Foundry.Local.Configuration configuration = FoundryLocalRuntime.CreateConfiguration();

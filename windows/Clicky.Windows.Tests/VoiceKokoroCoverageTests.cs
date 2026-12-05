@@ -420,23 +420,24 @@ public sealed class VoiceKokoroCoverageTests : IDisposable
         speaker.Dispose();
     }
 
-    // BUG: a reply with nothing to pronounce (only an emoji) gives no chunks, so nothing ever plays and the wait for the queued
-    // audio to drain never ends: the speech stays "speaking" until something stops it (KokoroLocalSpeaker.SpeakWithKokoroAsync).
+    // A reply that only points (no words) plays nothing, so it finishes once its line has started instead of waiting forever
+    // for queued silence that never plays to drain.
     [Fact]
-    public async Task AReplyWithNothingToPronounce_KeepsSpeakingUntilStopped()
+    public async Task AReplyThatOnlyPoints_FinishesAtOnce()
     {
         ToneModel model = new();
         KokoroLocalSpeaker speaker = CreateSpeaker(model);
         await WaitForStatusAsync(speaker, () => speaker.Prepare(new VoiceSettings()), "Voice model ready.");
+        Channel<SpokenLine> lines = Channel.CreateUnbounded<SpokenLine>();
+        bool pointed = false;
+        lines.Writer.TryWrite(new SpokenLine(" ", () => pointed = true));
+        lines.Writer.Complete();
 
-        Task speech = speaker.SpeakAsync("🙂", CancellationToken.None);
-        await Task.Delay(300);
-        Assert.False(speech.IsCompleted);
-        Assert.True(speaker.IsSpeaking);
+        await speaker.SpeakLinesAsync(lines.Reader, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
 
-        speaker.StopSpeaking();
-        await speech.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(1, model.SynthesizeCallCount); // Only the warm-up: nothing was synthesized for the emoji.
+        Assert.True(pointed);
+        Assert.False(speaker.IsSpeaking);
+        Assert.Equal(1, model.SynthesizeCallCount); // Only the warm-up: nothing to synthesize.
         speaker.Dispose();
     }
 
