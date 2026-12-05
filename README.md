@@ -29,8 +29,42 @@ Farza. It is not made by, affiliated with or endorsed by Farza, Humansongs, Inc.
 - **Remembers you.** Ask it to remember something and it keeps that in a plain text file you can read and edit.
 - **Does small jobs.** Copies text for you, shows results on a card you can keep, opens Windows Settings pages, searches
   the web, and can run a longer task as a background job in its own folder, always after you say yes.
-- **Runs your speech locally.** Speech-to-text and text-to-speech run on your PC. The thinking is done by Claude Code or
-  Codex, using your existing login (no API keys in Pointling).
+- **Runs on your PC.** Hearing you, its voice, dictation and meeting transcripts all run on your PC. The thinking is done
+  by the AI you choose: Claude Code or Codex with your existing login, an API key, or a model on your own PC.
+
+
+## Runs on your PC, with paid services only if you want them
+
+Out of the box, every part of Pointling except the AI that answers runs **on your PC**: free, with no account, and with
+no internet needed after the first download. That covers hearing you, Pointling's voice, dictation and its clean-up, and
+meeting transcripts. Each part that has a cloud alternative lets you switch to it in Settings, with your own key, if
+you prefer it.
+
+| Part | On your PC (default, free) | Optional paid service (your own key) |
+|---|---|---|
+| Hearing your questions | Nemotron (backup: Whisper base.en) | none |
+| Pointling's voice | Woof Juno or Kokoro (last resort: the Windows voice) | none |
+| Dictation: hearing you | Nemotron | a transcription API (Settings > Dictation) |
+| Dictation: clean-up | Qwen 2.5 1.5B ("Lighter": Qwen 2.5 0.5B) | none |
+| Meeting transcripts | Whisper base.en, with Silero VAD and CAM++ | ElevenLabs, AssemblyAI, Deepgram, or an OpenAI- or Gemini-compatible service |
+| Answering your questions | a model served on your own PC through an OpenAI-compatible address (the tour's "Local" preset; it must be able to read images) | Claude Code, Codex, or an API key (OpenAI, Anthropic, OpenRouter) |
+
+To run Pointling with **nothing leaving your PC**, pick the Local preset for the answering AI and keep every other part
+on its default.
+
+### How much memory it uses
+
+Measured on the author's laptop with a test build of 1.2.0:
+
+| What Pointling is doing | Memory |
+|---|---|
+| Waiting, with the Kokoro voice | about 1.3 GB |
+| Waiting, with the Woof Juno voice (Kokoro is freed) | about 1.05 GB, plus about 0.26 GB for Woof's own helper process |
+| Dictating | about 1.1 GB more while the clean-up model is loaded; freed 2 minutes after your last dictation |
+| In a meeting | the meeting models load at the start and are freed when it ends (not yet measured on their own) |
+
+A paid service doesn't replace Pointling's own models: in a meeting the local model still loads, so nothing is lost if
+the service drops. Before 1.2.0, Pointling held about 2.6 GB all the time, because the clean-up model stayed loaded.
 
 **[Read the full Windows guide](docs/windows-guide.md)**: setup, every feature, settings, privacy, troubleshooting and how
 it works inside.
@@ -119,7 +153,7 @@ This repository holds only the Windows port. For the Mac app, see Farza's
 
 ## The models Pointling uses
 
-Pointling's answers come from the AI you choose (Claude, Codex or an API key), which runs in the cloud. Everything
+Pointling's answers come from the AI you choose (Claude, Codex, an API key, or a model on your own PC). Everything
 below runs **on your PC**: your voice becoming text, Pointling's voice, dictation clean-up, and meeting notes. Each job
 has one main model and, where it matters, one backup. Every number was measured on this project's own tests.
 
