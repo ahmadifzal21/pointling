@@ -3,8 +3,8 @@ Publishes Pointling as a framework-dependent Release folder plus a hashed rollba
 Usage, from anywhere:
   pwsh -File windows/publish.ps1            # windows\publish\<sha>\ and releases\Pointling-Windows-<sha>.zip (+ .sha256)
   pwsh -File windows/publish.ps1 -Smoke     # then launch a copy twice (default speech model, then Whisper) and check it
-  pwsh -File windows/publish.ps1 -Giveaway  # self-contained, for a PC without .NET: publish\<sha>-selfcontained\ + zip
-  pwsh -File windows/publish.ps1 -Installer # also a local Velopack release in releases\velopack\ (PointlingApp-win-Setup.exe + feed)
+  pwsh -File windows/publish.ps1 -Giveaway  # self-contained + Microsoft's C++ runtime, imports checked: publish\<sha>-selfcontained\ + zip
+  pwsh -File windows/publish.ps1 -Installer # the same folder, packed as release.yml does: releases\velopack\ (PointlingApp-win-Setup.exe + feed)
   pwsh -File windows/publish.ps1 -Installer -Version 1.2.3-test   # the same at that version (default 0.0.1-local)
 
 The daily app runs from windows\publish\<sha>\Pointling.exe. A folder, zip or release that already exists is reused.
@@ -15,8 +15,6 @@ user, and that copy then updates itself from the public releases repo.
 #>
 param([switch]$Smoke, [switch]$Giveaway, [switch]$Installer, [string]$Version = '0.0.1-local')
 $ErrorActionPreference = 'Stop'
-# Setup installs the framework-dependent folder, and the .NET 10 Desktop Runtime when it is missing.
-if ($Installer -and $Giveaway) { throw '-Installer packages the framework-dependent publish; drop -Giveaway.' }
 
 $windowsDir = $PSScriptRoot
 $repoDir = Split-Path $windowsDir
@@ -24,7 +22,9 @@ $repoDir = Split-Path $windowsDir
 $dirty = git -C $repoDir status --porcelain -- windows/Clicky.Windows CREDITS.md LICENSE LICENSE-APACHE NOTICE windows/installer
 if ($dirty) { throw "Commit or stash these first; the publish is named after the commit:`n$($dirty -join "`n")" }
 $sha = (git -C $repoDir rev-parse --short HEAD).Trim()
-$suffix = if ($Giveaway) { '-selfcontained' } else { '' }
+# Setup installs this folder, so it must run with nothing else installed: no .NET step, no admin prompt.
+$selfContained = $Giveaway -or $Installer
+$suffix = if ($selfContained) { '-selfcontained' } else { '' }
 $publishDir = Join-Path $windowsDir "publish\$sha$suffix"
 $zipPath = Join-Path $repoDir "releases\Pointling-Windows-$sha$suffix.zip"
 $velopackDir = Join-Path $repoDir 'releases\velopack'
@@ -32,10 +32,10 @@ $velopackDir = Join-Path $repoDir 'releases\velopack'
 foreach ($path in $publishDir, $zipPath, $velopackDir) { if ($path -match 'OneDrive') { throw "Refusing to write under OneDrive: $path" } }
 
 if (-not (Test-Path (Join-Path $publishDir 'Pointling.exe'))) {
-    $selfContained = if ($Giveaway) { 'true' } else { 'false' }
     dotnet publish (Join-Path $windowsDir 'Clicky.Windows\Clicky.Windows.csproj') -c Release -o $publishDir --self-contained $selfContained -nologo
     if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
 }
+if ($selfContained) { & (Join-Path $windowsDir 'add-cpp-runtime.ps1') -PublishFolder $publishDir }
 if (-not (Test-Path $zipPath)) {
     New-Item -ItemType Directory -Force (Split-Path $zipPath) | Out-Null
     Compress-Archive -Path (Join-Path $publishDir '*') -DestinationPath $zipPath
@@ -54,7 +54,7 @@ if ($Installer) {
             # Keep these options in step with release.yml. packId PointlingApp: Velopack installs to %LOCALAPPDATA%\<packId> and
             # deletes that folder on uninstall; the data stays in %LOCALAPPDATA%\Clicky (models, logs), a folder name kept from before the rename.
             dotnet vpk pack --packId PointlingApp --packTitle Pointling --packAuthors ahmadifzal21 --packVersion $Version --packDir $publishDir `
-                --mainExe Pointling.exe --icon installer\Pointling.ico --runtime win10.0.19041-x64 --framework net10.0-x64-desktop `
+                --mainExe Pointling.exe --icon installer\Pointling.ico --runtime win10.0.19041-x64 `
                 --shortcuts StartMenuRoot --noPortable --outputDir $velopackDir
             if ($LASTEXITCODE -ne 0) { throw 'vpk pack failed.' }
         } finally { Pop-Location }

@@ -195,8 +195,8 @@ dotnet test                                    # unit tests
 dotnet test Clicky.Windows.Tests -p:CollectCoverage=true -- xUnit.ParallelizeTestCollections=false   # coverage gate: fails below 100% line + branch
 dotnet run --project Clicky.Windows            # run (tray icon appears)
 pwsh -File publish.ps1 -Smoke                 # → publish/<sha>/ (framework-dependent, the daily app) + releases/Pointling-Windows-<sha>.zip + .sha256; -Smoke launches a copy and checks models load and natives come from the folder
-pwsh -File publish.ps1 -Giveaway              # self-contained folder + zip for a PC without .NET
-pwsh -File publish.ps1 -Installer             # also a local Velopack release in releases/velopack/ (PointlingApp-win-Setup.exe + feed)
+pwsh -File publish.ps1 -Giveaway              # → publish/<sha>-selfcontained/ + zip for a PC without .NET: self-contained, with Microsoft's C++ runtime files (add-cpp-runtime.ps1 copies them and checks every import)
+pwsh -File publish.ps1 -Installer             # the same self-contained folder, packed as release.yml does into a local Velopack release in releases/velopack/ (PointlingApp-win-Setup.exe + feed)
 pwsh -File publish.ps1 -Installer -Version 1.2.3-test   # the same at that version (default 0.0.1-local)
 ```
 
