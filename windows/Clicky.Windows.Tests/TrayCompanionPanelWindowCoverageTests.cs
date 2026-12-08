@@ -50,7 +50,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
         Assert.Equal("The blue cursor stays on screen.", panel.ShowClickyDescriptionTextBlock.Text);
         Assert.Equal("Active", panel.StatusTextBlock.Text); // The cursor is always shown by default, and nothing is happening.
         Assert.Equal(Visibility.Collapsed, panel.JobsSection.Visibility);
-    });
+    }, """{"jobRouting":{"complex":"codex-cli"}}""");
 
     [Fact]
     public void BrokenConfigFile_ShowsTheErrorBanner() => RunWithPanel(rig =>

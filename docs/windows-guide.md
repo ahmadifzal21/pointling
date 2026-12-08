@@ -341,8 +341,8 @@ file**). Edit it with Pointling closed, or restart Pointling afterwards.
 
 | Setting | What it does |
 |---|---|
-| `jobRouting.answer` / `.fallback` | Which backend answers questions, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `api-endpoint` (fallback can be `null`). |
-| `jobRouting.complex` | The backend for questions the keyword rule calls complex (default `codex-cli`). `null`, or the same as `answer`, sends every question to `answer`. If it fails, the fallback is tried, or `answer` when the fallback is the same backend. |
+| `jobRouting.answer` / `.fallback` | Which backend answers questions, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `api-endpoint` (fallback defaults to `null`). |
+| `jobRouting.complex` | The backend for questions the keyword rule calls complex (default `null`). `null`, or the same as `answer`, sends every question to `answer`, so a new config does. If it fails, the fallback is tried, or `answer` when the fallback is the same backend. |
 | `pushToTalkShortcut` | The talk key, e.g. `ctrl+alt`, `ctrl+shift+space`, `win+alt+f12`. |
 | `isClickyCursorAlwaysVisible` | Keep the blue cursor on screen ("Show Pointling"). |
 | `startWithWindows` | Start Pointling when you sign in. |

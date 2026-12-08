@@ -159,7 +159,6 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
 
         Assert.True(File.Exists(TemporaryConfigurationFilePath));
         Assert.Equal(ChatBackendKind.ClaudeCodeCli, clickyConfigurationStore.CurrentConfiguration.JobRouting.Answer);
-        Assert.Equal(ChatBackendKind.CodexCli, clickyConfigurationStore.CurrentConfiguration.JobRouting.Fallback);
 
         string writtenConfigurationJson = File.ReadAllText(TemporaryConfigurationFilePath);
         Assert.Contains("\"answer\": \"claude-code-cli\"", writtenConfigurationJson);
@@ -167,6 +166,19 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
         Assert.Contains("\"pushToTalkShortcut\": \"ctrl+alt\"", writtenConfigurationJson);
         Assert.DoesNotContain("ApiKey", writtenConfigurationJson); // No key fields for engines that don't exist.
         Assert.Contains("\"kokoroVoice\": \"af_heart\"", writtenConfigurationJson);
+    }
+
+    [Fact]
+    public void ANewConfig_HasNoBackupOrHardQuestionAi_ButASavedOneKeepsBoth()
+    {
+        ClickyConfigurationStore created = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath);
+        Assert.Equal(((ChatBackendKind?)null, (ChatBackendKind?)null), (created.CurrentConfiguration.JobRouting.Fallback, created.CurrentConfiguration.JobRouting.Complex));
+        Assert.Contains("\"fallback\": null", File.ReadAllText(TemporaryConfigurationFilePath));
+
+        string savedConfigurationFilePath = Path.Combine(temporaryTestDirectoryPath, "saved.json");
+        File.WriteAllText(savedConfigurationFilePath, """{"jobRouting":{"answer":"claude-code-cli","fallback":"codex-cli","complex":"codex-cli"}}""");
+        ClickyConfigurationStore saved = ClickyConfigurationStore.LoadOrCreate(savedConfigurationFilePath);
+        Assert.Equal((ChatBackendKind.CodexCli, ChatBackendKind.CodexCli), (saved.CurrentConfiguration.JobRouting.Fallback, saved.CurrentConfiguration.JobRouting.Complex));
     }
 
     [Fact]

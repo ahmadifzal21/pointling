@@ -232,7 +232,7 @@ public sealed class GuideSetupChaptersTests
     [Fact]
     public void PickingTheMainAndTheBackup_WritesRouting_AndKeepsComplexOnlyWhenItIsOneOfThem()
     {
-        ClickyConfiguration configuration = new(); // Claude answers, Codex is the fallback and takes complex questions.
+        ClickyConfiguration configuration = new() { JobRouting = { Fallback = ChatBackendKind.CodexCli, Complex = ChatBackendKind.CodexCli } }; // Claude answers, Codex is the fallback and takes complex questions.
         GuideStep main = SignInChapter.Steps(configuration)[0];
         GuideStep backup = StepById(configuration, SignInChapter.BackupStepId);
 
@@ -252,7 +252,7 @@ public sealed class GuideSetupChaptersTests
         backup.Choose("claude", configuration);
         Assert.Equal(ChatBackendKind.ClaudeCodeCli, configuration.JobRouting.Fallback);
 
-        ClickyConfiguration codexOnDefaults = new(); // Codex is the default backup: picking it as the main leaves no backup.
+        ClickyConfiguration codexOnDefaults = new() { JobRouting = { Fallback = ChatBackendKind.CodexCli, Complex = ChatBackendKind.CodexCli } }; // Codex is the default backup: picking it as the main leaves no backup.
         SignInChapter.Steps(codexOnDefaults)[0].Choose("codex", codexOnDefaults);
         Assert.Equal((ChatBackendKind.CodexCli, (ChatBackendKind?)null, ChatBackendKind.CodexCli),
             (codexOnDefaults.JobRouting.Answer, codexOnDefaults.JobRouting.Fallback, codexOnDefaults.JobRouting.Complex));
@@ -601,7 +601,7 @@ public sealed class GuideSetupChaptersTests
         Assert.Equal("5.8", rig.StepId);
         rig.Runner.Next(); // Skipping the backup leaves it alone, and there is nothing to set up.
         Assert.False(rig.Runner.IsOpen);
-        Assert.Equal(ChatBackendKind.CodexCli, rig.Configuration.JobRouting.Fallback);
+        Assert.Null(rig.Configuration.JobRouting.Fallback);
     });
 
     [Fact]
