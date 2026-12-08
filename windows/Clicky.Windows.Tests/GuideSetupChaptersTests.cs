@@ -301,6 +301,48 @@ public sealed class GuideSetupChaptersTests
         Assert.True(SignInChapter.IsReady(ChatBackendKind.ApiEndpoint, Answering(ChatBackendKind.ApiEndpoint, apiSetUp: true), null));
     }
 
+    // ---- Meeting transcripts ----
+
+    [Fact]
+    public void MeetingTranscripts_OffersThisPcAndThreeServices_MarksTheCurrentOne_AndIsDoneOnceMeetingsUseThePick()
+    {
+        ClickyConfiguration configuration = new();
+        IReadOnlyList<GuideStep> setUp = SetUpChapter.Steps(configuration);
+        Assert.Equal([SetUpChapter.VoiceStepId, SetUpChapter.MeetingTranscriptsStepId], setUp.TakeLast(2).Select(step => step.Id));
+        GuideStep card = setUp[^1];
+        string?[] Details() => [.. card.Choices.Select(choice => card.ChoiceState(choice.Id, Context(configuration, null)).Detail)];
+
+        Assert.Equal(("Meeting transcripts", "Who writes down what people say in your meetings? This PC is free and private. A service needs your own key."), (card.Title, card.Body));
+        Assert.Equal(["This PC", "ElevenLabs", "AssemblyAI", "Deepgram"], card.Choices.Select(c => c.Label));
+        string?[] details = Details();
+        Assert.Equal(["Free, and nothing leaves your PC · Current", "Best when people talk over each other · your key", "Your key", "Your key"], details);
+
+        Assert.True(card.IsDone(new GuideSignal.ConfigChanged("meeting.transcription.provider")));
+        Assert.False(card.IsDone(new GuideSignal.ConfigChanged("meeting.transcription.language")));
+        Assert.True(card.IsDone(new GuideSignal.ChoiceMade("4.1", "local")));     // already local: no config change
+        Assert.False(card.IsDone(new GuideSignal.ChoiceMade("4.1", "assemblyai"))); // keyless: the key box opens instead
+        Assert.False(card.IsDone(new GuideSignal.ChoiceMade(SignInChapter.MainStepId, "local")));
+        Assert.False(card.IsDone(new GuideSignal.ReplyReady()));
+        Assert.Equal("No key was saved, so meetings stay on This PC. Pick again or press Next.", card.StuckHint(new GuideSignal.ButtonClicked(SetUpChapter.KeyNotSavedName)));
+        Assert.Null(card.StuckHint(new GuideSignal.ButtonClicked("Something else")));
+
+        GuideContext chosenThisTour = Context(configuration, null) with { Choices = new Dictionary<string, string> { [SetUpChapter.MeetingTranscriptsStepId] = "local" } };
+        Assert.True(card.ShowWhen(chosenThisTour));                            // first pass: Back still reaches it
+        Assert.False(card.ShowWhen(chosenThisTour with { IsDiverted = true })); // a divert's rerun skips it
+
+        configuration.Meeting.Transcription.Deepgram.ApiKey = "dpapi:a-deepgram-key";
+        configuration.Meeting.Transcription.ElevenLabs.ApiKey = "dpapi:an-elevenlabs-key";
+        Assert.Equal(["Free, and nothing leaves your PC · Current", "Best when people talk over each other · Key saved", "Your key", "Key saved"], Details());
+        card.Choose("assemblyai", configuration);
+        Assert.Equal("local", configuration.Meeting.Transcription.Provider);
+        card.Choose("deepgram", configuration);
+        Assert.Equal("deepgram", configuration.Meeting.Transcription.Provider);
+        Assert.Equal(["Free, and nothing leaves your PC", "Best when people talk over each other · Key saved", "Your key", "Key saved · Current"], Details());
+        Assert.Equal("No key was saved, so meetings stay on Deepgram. Pick again or press Next.", card.StuckHint(new GuideSignal.ButtonClicked(SetUpChapter.KeyNotSavedName)));
+        card.Choose("local", configuration);
+        Assert.Equal("local", configuration.Meeting.Transcription.Provider);
+    }
+
     // ---- The watcher ----
 
     /// <summary>Two CLIs whose install and sign-in the test flips; a gate holds every command until the test lets it answer.</summary>
@@ -626,7 +668,10 @@ public sealed class GuideSetupChaptersTests
     });
 }
 
-/// <summary>The card buttons' handlers; Woof's licence goes through the tray's process seam, shared with the Settings tests.</summary>
+/// <summary>
+/// The card buttons' handlers and the Meeting transcripts card's key box; Woof's licence goes through the tray's process seam,
+/// shared with the Settings tests.
+/// </summary>
 [Collection("Tray process launches")]
 public sealed class GuideSetupActionsTests
 {
@@ -684,5 +729,40 @@ public sealed class GuideSetupActionsTests
         Assert.All(starts, start => Assert.Equal((SetUpChapter.WoofLicenseUrl, true), (start.FileName, start.UseShellExecute)));
         Assert.Equal(2, starts.Count);
         Assert.Equal(7, actions.Count);
+    });
+
+    [Fact]
+    public void AKeylessMeetingService_OpensTheTraysKeyBox_AndACancelSaysNoKeyWasSaved() => StaTestThread.Run(() =>
+    {
+        ClickyConfiguration configuration = new() { Meeting = { Transcription = { AssemblyAi = { ApiKey = "dpapi:an-assemblyai-key" } } } };
+        GuideSignalHub signals = new();
+        List<GuideSignal> published = [];
+        signals.Published += published.Add;
+        List<string> opened = [];
+        Window keyBox = null!;
+        GuideSetupActions.FollowMeetingServiceChoices(signals, provider =>
+        {
+            opened.Add(provider);
+            keyBox = new Window { Left = -29000, Top = -29500, Width = 200, Height = 100, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false };
+            keyBox.Show();
+            return keyBox;
+        }, () => configuration);
+
+        signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.MeetingTranscriptsStepId, MeetingTranscriptionSettings.LocalProvider));
+        signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.MeetingTranscriptsStepId, MeetingTranscriptionSettings.AssemblyAiProvider)); // Its key is saved: the choice switched.
+        signals.Publish(new GuideSignal.ChoiceMade(SignInChapter.MainStepId, MeetingTranscriptionSettings.DeepgramProvider));
+        Assert.Empty(opened);
+
+        signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.MeetingTranscriptsStepId, MeetingTranscriptionSettings.DeepgramProvider));
+        Assert.Equal([MeetingTranscriptionSettings.DeepgramProvider], opened);
+        keyBox.Close(); // Cancel, its ✕ and Esc all close it.
+        Assert.Equal(new GuideSignal.ButtonClicked(SetUpChapter.KeyNotSavedName), published[^1]);
+
+        signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.MeetingTranscriptsStepId, MeetingTranscriptionSettings.DeepgramProvider));
+        configuration.Meeting.Transcription.Provider = MeetingTranscriptionSettings.DeepgramProvider; // Test and save worked.
+        int publishedBeforeClose = published.Count;
+        keyBox.Close();
+        Assert.Equal(publishedBeforeClose, published.Count);
+        Assert.Equal([MeetingTranscriptionSettings.DeepgramProvider, MeetingTranscriptionSettings.DeepgramProvider], opened);
     });
 }

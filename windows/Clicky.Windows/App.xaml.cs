@@ -261,10 +261,14 @@ public partial class App : Application
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
         Action<string?> openSettings = [ExcludeFromCodeCoverage] (pageName) => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester, pageName);
         // The guide's Talk and Pick your AI chapters: their card buttons, and the probing and timing their steps wait on.
-        AI.CliSignInProbe cliSignInProbe = new([ExcludeFromCodeCoverage] () => configurationStore.CurrentConfiguration);
+        Func<ClickyConfiguration> currentConfiguration = [ExcludeFromCodeCoverage] () => configurationStore.CurrentConfiguration;
+        AI.CliSignInProbe cliSignInProbe = new(currentConfiguration);
         _ = new Guide.GuideStepWatcher(guide.Runner, guide.Signals, cliSignInProbe);
         Guide.GuideSetupActions.Register(guide.RegisterAction, Dispatcher, openSettings, guide.Presenter.MarkTargetAgain,
             cliSignInProbe.LaunchInstall, cliSignInProbe.LaunchSignIn);
+        // The Meeting transcripts card's keyless services open the same key box as the tray's Meeting transcription menu.
+        Func<string, Window> openMeetingServiceKey = [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester);
+        Guide.GuideSetupActions.FollowMeetingServiceChoices(guide.Signals, openMeetingServiceKey, currentConfiguration);
         Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,
             openSettings);
         parts.MeetingController = meetingController;
@@ -283,7 +287,7 @@ public partial class App : Application
             showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory,
             meetingRequested: meetingController.Toggle,
             settingsRequested: openSettings,
-            meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester),
+            meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => openMeetingServiceKey(provider),
             guideRequested: guide.ShowMeAround, restartToUpdateRequested: restartToUpdate);
         meetingController.RunningChanged += trayContextMenu.SetMeetingRunning;
         meetingController.RunningChanged += Guide.GuideMeetingPanel.Follow([ExcludeFromCodeCoverage] () => meetingController.Panel, guide.Signals.Publish, Dispatcher);
