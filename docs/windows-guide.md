@@ -57,8 +57,8 @@ A GPU isn't needed. Speech runs on the CPU (Whisper can use a Vulkan GPU if ther
 2. Run it. Windows may show **"Windows protected your PC"** (SmartScreen), because the setup isn't signed with a paid
    code-signing certificate yet. Click **More info**, then **Run anyway**.
 3. Setup installs Pointling for your Windows user only (no admin password), into `%LOCALAPPDATA%\PointlingApp`, adds
-   **Pointling** to the Start menu and to **Settings > Apps > Installed apps**, and starts it. If the .NET 10 Desktop
-   Runtime isn't on the PC, Setup downloads and installs it first (that one step may ask for permission).
+   **Pointling** to the Start menu and to **Settings > Apps > Installed apps**, and starts it. Nothing else needs
+   installing: .NET and Microsoft's Visual C++ runtime come inside Pointling.
 
 Windows 10 version 2004 or later, or Windows 11, 64-bit, is needed; Setup says so on anything older.
 
