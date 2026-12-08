@@ -467,6 +467,30 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
+    public void TheHeader_KeepsStopAndSaveAndItsButtonsWhole_WithTheLongestSourceAndElapsedTime() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        rig.Panel.SetSource("OpenAI-compatible, piece by piece"); // The widest line MeetingTranscriberChoices.SourceLabel makes.
+        rig.Panel.SetElapsed(TimeSpan.FromSeconds(5025)); // 1:23:45
+        Button stop = rig.Button("Stop & save");
+        Button minimize = rig.Named("Minimize meeting notes");
+        void AssertWhole(Button button)
+        {
+            rig.Panel.UpdateLayout();
+            // The room the header gives it, not ActualWidth: a squeezed fixed-width button keeps its width and is clipped instead.
+            double room = LayoutInformation.GetLayoutSlot(button).Width;
+            button.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); // What it needs with nothing beside it.
+            Assert.Equal(button.DesiredSize.Width, room, 0.5);
+        }
+        AssertWhole(stop);
+        AssertWhole(minimize);
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md"); // Open notes takes Stop & save's place.
+        AssertWhole(stop);
+        AssertWhole(minimize);
+        rig.Panel.Close();
+    });
+
+    [Fact]
     public void TheConsentNote_SaysWhatIsReadAndWhereTheAudioGoes()
     {
         Assert.Equal("Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes, and it reads the names shown " +

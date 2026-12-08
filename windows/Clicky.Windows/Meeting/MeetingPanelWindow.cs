@@ -92,7 +92,7 @@ internal sealed class MeetingPanelWindow : Window
         Foreground = QuietText, FontSize = 12, FontStyle = FontStyles.Italic, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed,
         Margin = new Thickness(0, 2, 0, 0)
     };
-    private readonly TextBlock sourceText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly TextBlock sourceText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button stopButton;
     private readonly ToggleButton micToggle;
     private bool micMutedInCall;
@@ -129,7 +129,6 @@ internal sealed class MeetingPanelWindow : Window
         DockPanel header = new() { LastChildFill = false, Cursor = Cursors.SizeAll };
         header.Children.Add(title);
         header.Children.Add(elapsedText);
-        header.Children.Add(SourceButton());
         Button minimizeButton = HeaderGlyphButton("\uE921", "Minimize meeting notes", TextBrush, () => WindowState = WindowState.Minimized);
         DockPanel.SetDock(minimizeButton, Dock.Right);
         header.Children.Add(minimizeButton);
@@ -181,6 +180,7 @@ internal sealed class MeetingPanelWindow : Window
 
         StackPanel content = new();
         content.Children.Add(header);
+        content.Children.Add(SourceButton()); // Its own row: beside the title, a long source line squeezed Stop & save to nothing.
         content.Children.Add(controls);
         content.Children.Add(suggestionList);
         content.Children.Add(new TextBlock { Text = "Transcript", Foreground = QuietText, FontSize = 11, Margin = new Thickness(0, 10, 0, 2) });
@@ -339,7 +339,7 @@ internal sealed class MeetingPanelWindow : Window
     /// <summary>What is hearing the meeting right now, e.g. "Live: Deepgram" or "Local (Deepgram offline)".</summary>
     public void SetSource(string source) => sourceText.Text = source;
 
-    /// <summary>The source line, as a button that lists what else can hear the meeting. Plain text: no button chrome in the header.</summary>
+    /// <summary>The source line under the header, as a button that lists what else can hear the meeting. Plain text: no button chrome.</summary>
     private Button SourceButton()
     {
         StackPanel content = new() { Orientation = Orientation.Horizontal };
@@ -347,7 +347,8 @@ internal sealed class MeetingPanelWindow : Window
         content.Children.Add(new TextBlock { Text = " ▾", Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
         Button button = new()
         {
-            Content = content, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, ToolTip = "What hears the meeting: click to switch",
+            Content = content, Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0),
+            ToolTip = "What hears the meeting: click to switch",
             Template = new ControlTemplate(typeof(Button)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) }
         };
         AutomationProperties.SetName(button, "Switch what hears the meeting");
