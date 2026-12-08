@@ -37,6 +37,9 @@ internal delegate Task<(string Output, int ExitCode)> CliCommandRunner(
 internal sealed class CliSignInProbe(Func<ClickyConfiguration> getConfiguration, CliCommandRunner? runCommand = null,
     Func<string, EnvironmentVariableTarget, string?>? getEnvironmentVariable = null, Func<string>? getSystemDirectory = null)
 {
+    public const string ClaudeCodeInstallCommand = "irm https://claude.ai/install.ps1 | iex";
+    public const string CodexInstallCommand = "irm https://chatgpt.com/codex/install.ps1 | iex";
+
     public static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan PollLimit = TimeSpan.FromMinutes(15);
@@ -104,23 +107,42 @@ internal sealed class CliSignInProbe(Func<ClickyConfiguration> getConfiguration,
     {
         string cliPath = CliChatProcess.ResolveExecutablePath(GetExecutablePath(tool), CliChatProcess.ProgramSearchPath(getEnvironmentVariable));
         string loginCommand = tool == CliTool.ClaudeCode ? "auth login" : "login";
+        return PowerShellWindow("-NoExit", "-NoLogo", "-Command", $"& '{SingleQuoteMarks.Replace(cliPath, "$0$0")}' {loginCommand}");
+    }
+
+    /// <summary>
+    /// The vendor's own installer in a PowerShell window the user can watch. The commands are the fixed constants above, never built
+    /// from input; Codex's runs with the execution policy bypassed for that one window only, as OpenAI's README gives it.
+    /// </summary>
+    internal ProcessStartInfo BuildInstallStartInfo(CliTool tool) => tool == CliTool.ClaudeCode
+        ? PowerShellWindow("-NoExit", "-NoLogo", "-Command", ClaudeCodeInstallCommand)
+        : PowerShellWindow("-NoExit", "-NoLogo", "-ExecutionPolicy", "Bypass", "-Command", CodexInstallCommand);
+
+    private ProcessStartInfo PowerShellWindow(params string[] arguments)
+    {
         var startInfo = new ProcessStartInfo(Path.Combine(getSystemDirectory(), "WindowsPowerShell", "v1.0", "powershell.exe"))
         {
             UseShellExecute = false,
             CreateNoWindow = false,
         };
-        foreach (string argument in (string[])["-NoExit", "-NoLogo", "-Command", $"& '{SingleQuoteMarks.Replace(cliPath, "$0$0")}' {loginCommand}"])
-            startInfo.ArgumentList.Add(argument);
+        foreach (string argument in arguments) startInfo.ArgumentList.Add(argument);
         return startInfo;
     }
 
     /// <summary>Opens the sign-in terminal; false when PowerShell couldn't be started. A missing CLI shows its error in the window.</summary>
     [ExcludeFromCodeCoverage(Justification = "Opens a real console window; its start info is built and tested in BuildSignInStartInfo.")]
-    public bool LaunchSignIn(CliTool tool)
+    public bool LaunchSignIn(CliTool tool) => Launch(BuildSignInStartInfo(tool));
+
+    /// <summary>Opens the installer window; false when PowerShell couldn't be started.</summary>
+    [ExcludeFromCodeCoverage(Justification = "Opens a real console window that downloads and runs an installer; its start info is built and tested in BuildInstallStartInfo.")]
+    public bool LaunchInstall(CliTool tool) => Launch(BuildInstallStartInfo(tool));
+
+    [ExcludeFromCodeCoverage(Justification = "Starts a real process.")]
+    private static bool Launch(ProcessStartInfo startInfo)
     {
         try
         {
-            Process.Start(BuildSignInStartInfo(tool))?.Dispose();
+            Process.Start(startInfo)?.Dispose();
             return true;
         }
         catch (Win32Exception)

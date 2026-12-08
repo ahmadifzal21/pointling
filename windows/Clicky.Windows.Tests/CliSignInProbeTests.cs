@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using Clicky.Windows.AI;
 using Clicky.Windows.Configuration;
 
@@ -272,6 +273,18 @@ public sealed class CliSignInProbeTests
         {
             Directory.Delete(profile, recursive: true);
         }
+    }
+
+    [Fact]
+    public void Install_RunsTheVendorsCommandInAVisibleWindow_CodexWithItsPolicyBypass()
+    {
+        CliSignInProbe probe = new(() => new ClickyConfiguration(), getSystemDirectory: () => @"C:\Windows\System32");
+        ProcessStartInfo claude = probe.BuildInstallStartInfo(CliTool.ClaudeCode);
+        Assert.Equal(@"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", claude.FileName);
+        Assert.Equal(["-NoExit", "-NoLogo", "-Command", "irm https://claude.ai/install.ps1 | iex"], claude.ArgumentList);
+        Assert.Equal((false, false), (claude.UseShellExecute, claude.CreateNoWindow));
+        Assert.Equal(["-NoExit", "-NoLogo", "-ExecutionPolicy", "Bypass", "-Command", "irm https://chatgpt.com/codex/install.ps1 | iex"],
+            probe.BuildInstallStartInfo(CliTool.Codex).ArgumentList);
     }
 
     [Fact]
