@@ -17,6 +17,9 @@ internal sealed class MeetingStop(Func<Task> stopAsync, Func<Task<string?>> save
         return saving;
     }
 
+    /// <summary>The last save failed and no retry has started: the controller lets the meeting go if its panel closes now.</summary>
+    internal bool LastSaveFailed => saving is { IsFaulted: true } or { IsCanceled: true };
+
     private async Task<string?> SaveAsync(bool stopFirst)
     {
         if (stopFirst) await stopAsync().ConfigureAwait(false);

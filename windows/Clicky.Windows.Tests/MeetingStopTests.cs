@@ -79,4 +79,36 @@ public sealed class MeetingStopTests
 
         Assert.Null(await rig.Stop.RunAsync());
     }
+
+    [Fact]
+    public async Task TheLastSaveFailed_AfterAThrownOrCancelledSave_NotBeforeAnyPress_WhileTheRetryRuns_OrOnceItWorked()
+    {
+        TaskCompletionSource<string?> retry = new();
+        Rig rig = new();
+        rig.SaveResults.Enqueue(() => throw new IOException("disk full"));
+        rig.SaveResults.Enqueue(() => Task.FromCanceled<string?>(new CancellationToken(canceled: true)));
+        rig.SaveResults.Enqueue(() => retry.Task);
+        Assert.False(rig.Stop.LastSaveFailed);
+
+        await Assert.ThrowsAsync<IOException>(rig.Stop.RunAsync);
+        Assert.True(rig.Stop.LastSaveFailed);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(rig.Stop.RunAsync);
+        Assert.True(rig.Stop.LastSaveFailed);
+
+        Task<string?> retrying = rig.Stop.RunAsync();
+        Assert.False(rig.Stop.LastSaveFailed);
+        retry.SetResult("notes.md");
+        Assert.Equal("notes.md", await retrying);
+        Assert.False(rig.Stop.LastSaveFailed);
+    }
+
+    [Fact]
+    public async Task TheLastSaveDidntFail_WhenThereWasNothingToSave()
+    {
+        Rig rig = new();
+        rig.SaveResults.Enqueue(() => Task.FromResult<string?>(null));
+
+        Assert.Null(await rig.Stop.RunAsync());
+        Assert.False(rig.Stop.LastSaveFailed);
+    }
 }
