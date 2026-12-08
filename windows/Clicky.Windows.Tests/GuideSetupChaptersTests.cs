@@ -47,14 +47,14 @@ public sealed class GuideSetupChaptersTests
     {
         GuideStep watch = TalkChapter.Steps(DefaultConfiguration)[1]; // Claude Code answers.
         CliStatus codexIn = Status(CliTool.Codex, true, CliSignIn.SignedIn);
-        Assert.Equal(GuideChapterId.SignIn, watch.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, false), codexIn))));
-        Assert.Equal(GuideChapterId.SignIn, watch.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedOut), codexIn))));
+        Assert.Equal(GuideChapterId.SetUp, watch.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, false), codexIn))));
+        Assert.Equal(GuideChapterId.SetUp, watch.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedOut), codexIn))));
         // An older CLI that can't say whether it's signed in (Unknown) may still answer: no detour.
         Assert.Null(watch.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, true), Status(CliTool.Codex, false)))));
 
         ClickyConfiguration api = new() { JobRouting = { Answer = ChatBackendKind.ApiEndpoint } };
         CliSignInReport noClis = Report(Status(CliTool.ClaudeCode, false), Status(CliTool.Codex, false));
-        Assert.Equal(GuideChapterId.SignIn, TalkChapter.Steps(api)[1].DivertTo(new GuideSignal.CliReportReady(noClis))); // No model yet.
+        Assert.Equal(GuideChapterId.SetUp, TalkChapter.Steps(api)[1].DivertTo(new GuideSignal.CliReportReady(noClis))); // No model yet.
         api.ApiEndpoint.Model = "a-vision-model";
         Assert.Null(TalkChapter.Steps(api)[1].DivertTo(new GuideSignal.CliReportReady(noClis)));
     }
@@ -76,7 +76,7 @@ public sealed class GuideSetupChaptersTests
     [Fact]
     public void AddAKey_OpensSettingsAtApiKeys_AndIsDoneOnceItIsOpen()
     {
-        GuideStep add = KeysChapter.Steps(DefaultConfiguration)[0];
+        GuideStep add = GuideChapters.Steps(GuideChapterId.Keys, DefaultConfiguration)[0]; // Keys isn't walked any more; its steps still load.
         Assert.Equal(GuideTarget.Element("Settings.Page.API keys"), add.Target);
         Assert.Equal(new GuideAction("Open Settings", GuideActionIds.OpenKeySettings), add.Action);
         Assert.Contains("ElevenLabs is best for talk-over", add.Body);
@@ -200,7 +200,7 @@ public sealed class GuideSetupChaptersTests
         Assert.Equal(("5.1", "Pick your main AI"), (main.Id, main.Title));
         Assert.Contains("a Claude or ChatGPT plan, or an API key. None yet? Get one first", main.Body);
         Assert.Equal(["Claude Code", "Codex", "API key"], main.Choices.Select(choice => choice.Label));
-        Assert.Equal("Choose your AI", GuideChapters.Name(GuideChapterId.SignIn));
+        Assert.Equal("Set up", GuideChapters.Name(GuideChapterId.SetUp));
 
         string?[] Details(GuideContext context) => [.. main.Choices.Select(choice => main.ChoiceState(choice.Id, context).Detail)];
         Assert.Equal(["Claude plan · Checking…", "ChatGPT plan · Checking…", null], Details(Context(DefaultConfiguration, null)));
@@ -555,7 +555,7 @@ public sealed class GuideSetupChaptersTests
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
         rig.Runner.Next();
         rig.Settle();
-        Assert.Equal((GuideChapterId.SignIn, "5.1"), (rig.Runner.CurrentChapter, rig.StepId));
+        Assert.Equal((GuideChapterId.SetUp, "5.1"), (rig.Runner.CurrentChapter, rig.StepId));
 
         // Back from the detour: no second probe, no second detour.
         int calls = rig.Clis.Calls;
@@ -577,7 +577,7 @@ public sealed class GuideSetupChaptersTests
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
         rig.Runner.Next();
         rig.Settle();
-        Assert.Equal((GuideChapterId.SignIn, "5.1"), (rig.Runner.CurrentChapter, rig.StepId));
+        Assert.Equal((GuideChapterId.SetUp, "5.1"), (rig.Runner.CurrentChapter, rig.StepId));
         rig.Configuration.ApiEndpoint.Model = "a-vision-model";
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
         rig.Runner.Next();
@@ -591,7 +591,7 @@ public sealed class GuideSetupChaptersTests
     {
         WatcherRig rig = new();
         rig.Clis.ClaudeInstalled = rig.Clis.ClaudeSignedIn = true;
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         rig.Settle();
         Assert.Equal("5.1", rig.StepId); // Picking is the user's call: a ready main doesn't finish it.
         Assert.Equal(CliSignIn.SignedIn, rig.Signals.LatestCliReport!.ClaudeCode.SignIn);
@@ -600,7 +600,7 @@ public sealed class GuideSetupChaptersTests
         rig.Settle();
         Assert.Equal("5.8", rig.StepId);
         rig.Runner.Next(); // Skipping the backup leaves it alone, and there is nothing to set up.
-        Assert.False(rig.Runner.IsOpen);
+        Assert.Equal(GuideChapterId.Talk, rig.Runner.CurrentChapter);
         Assert.Null(rig.Configuration.JobRouting.Fallback);
     });
 
@@ -609,7 +609,7 @@ public sealed class GuideSetupChaptersTests
     {
         WatcherRig rig = new(anthropicKeySet: true);
         rig.Clis.CodexInstalled = rig.Clis.CodexSignedIn = true; // Codex being ready doesn't finish Claude Code's steps.
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         rig.Settle();
         Assert.Equal("5.1", rig.StepId);
         Assert.Equal("ANTHROPIC_API_KEY in your environment will be billed instead of your Claude plan.", rig.Runner.CurrentHint);
@@ -630,7 +630,7 @@ public sealed class GuideSetupChaptersTests
 
         // Waiting on 5.4 for a sign-in, then the guide closes: the poll stops.
         rig.Clis.ClaudeSignedIn = false;
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         rig.Settle();
         rig.Runner.Next();
         StaTestThread.DrainDispatcher();
@@ -646,7 +646,7 @@ public sealed class GuideSetupChaptersTests
     {
         WatcherRig rig = new();
         rig.Clis.ClaudeInstalled = rig.Clis.ClaudeSignedIn = true;
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         rig.Settle();
         rig.Runner.Next();
         rig.Settle();
@@ -658,7 +658,7 @@ public sealed class GuideSetupChaptersTests
         rig.Clis.CodexInstalled = true;
         rig.PumpUntil(() => rig.StepId == "5.12");
         rig.Clis.CodexSignedIn = true;
-        rig.PumpUntil(() => !rig.Runner.IsOpen);
+        rig.PumpUntil(() => rig.Runner.CurrentChapter == GuideChapterId.Talk);
     });
 
     [Fact]
@@ -666,7 +666,7 @@ public sealed class GuideSetupChaptersTests
     {
         WatcherRig rig = new(clock: new JumpingClock());
         rig.Clis.ClaudeInstalled = true; // Installed, not signed in.
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         rig.Settle();
         rig.Runner.Next();
         rig.Settle();
@@ -681,7 +681,7 @@ public sealed class GuideSetupChaptersTests
     {
         WatcherRig rig = new();
         rig.Clis.Gate = new TaskCompletionSource();
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         StaTestThread.DrainDispatcher();
         Task report = rig.Watcher.Watching;
         rig.Runner.Next(); // Not probed yet: the install step shows and polls.
@@ -699,7 +699,7 @@ public sealed class GuideSetupChaptersTests
         // A probe that throws when cancelled ends quietly too.
         rig.Clis.Gate = new TaskCompletionSource();
         rig.Clis.ThrowWhenCancelled = true;
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         StaTestThread.DrainDispatcher();
         Task cancelledReport = rig.Watcher.Watching;
         rig.Runner.Close();

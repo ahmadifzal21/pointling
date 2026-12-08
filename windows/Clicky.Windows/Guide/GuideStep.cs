@@ -1,17 +1,21 @@
+using System.Text.Json.Serialization;
 using Clicky.Windows.AI;
 using Clicky.Windows.Configuration;
 
 namespace Clicky.Windows.Guide;
 
-/// <summary>The guide's chapters, in the order "Show me around" walks them.</summary>
+/// <summary>The guide's chapters, saved by name in guide.json; <see cref="GuideChapters.Order"/> is the order the tour walks them.</summary>
 internal enum GuideChapterId
 {
     Welcome,
     Talk,
     Dictate,
     Meetings,
+    // Never walked; kept so an older guide.json loads.
     Keys,
-    SignIn
+    // Saved under its old name, so older and newer builds read each other's guide.json.
+    [JsonStringEnumMemberName("signIn")]
+    SetUp
 }
 
 /// <summary>What opened the guide (or a chapter, for a divert); logged with guide_shown.</summary>

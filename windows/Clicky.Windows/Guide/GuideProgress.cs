@@ -56,9 +56,9 @@ internal sealed class GuideProgress
     /// <summary>First launch: never offered, and no conversation yet (so people upgrading from an older Clicky never see it).</summary>
     public bool ShouldOfferFirstRun(bool isHistoryEmpty) => !FirstRunOffered && isHistoryEmpty;
 
-    /// <summary>Where "Show me around…" opens: the first chapter after the launcher not finished yet, else Talk.</summary>
+    /// <summary>Where "Show me around…" opens: the first chapter after the launcher not finished yet, else Set up.</summary>
     public GuideChapterId ResumeChapter() =>
-        Enum.GetValues<GuideChapterId>().Skip(1).Where(chapter => !ChaptersDone.Contains(chapter)).DefaultIfEmpty(GuideChapterId.Talk).First();
+        GuideChapters.Order.Skip(1).Where(chapter => !ChaptersDone.Contains(chapter)).DefaultIfEmpty(GuideChapterId.SetUp).First();
 
     /// <summary>Saves the runner's progress as it happens: finished chapters, and the launcher once the user leaves it.</summary>
     public void Track(GuideRunner runner, string progressFilePath)

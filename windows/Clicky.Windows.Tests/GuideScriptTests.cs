@@ -13,7 +13,7 @@ public sealed class GuideScriptTests
     [Fact]
     public void EveryStep_HasAShortTitleAndBody_AndEveryChapterAName()
     {
-        foreach (GuideChapterId chapter in Enum.GetValues<GuideChapterId>())
+        foreach (GuideChapterId chapter in GuideChapters.Order)
         {
             IReadOnlyList<GuideStep> steps = GuideChapters.Steps(chapter, DefaultConfiguration);
             foreach (GuideStep step in steps.Append(WelcomeChapter.AllSet(DefaultConfiguration)))
@@ -67,7 +67,7 @@ public sealed class GuideScriptTests
     }
 
     [Fact]
-    public void WatchItPoint_IsDoneByALandingOrAnAnsweredTurn_AndASignInProblemDivertsToSignIn()
+    public void WatchItPoint_IsDoneByALandingOrAnAnsweredTurn_AndASignInProblemDivertsToSetUp()
     {
         GuideStep watch = TalkChapter.Steps(DefaultConfiguration)[1];
         Assert.True(watch.IsDone(new GuideSignal.PointerLanded()));
@@ -77,8 +77,8 @@ public sealed class GuideScriptTests
 
         const string notLoggedIn = "Pointling couldn't answer: Codex is not logged in or its login has expired.";
         const string notFound = "Pointling couldn't answer: Claude Code was not found at 'claude'.";
-        Assert.Equal(GuideChapterId.SignIn, watch.DivertTo(new GuideSignal.TurnFailed(notLoggedIn)));
-        Assert.Equal(GuideChapterId.SignIn, watch.DivertTo(new GuideSignal.TurnFailed(notFound)));
+        Assert.Equal(GuideChapterId.SetUp, watch.DivertTo(new GuideSignal.TurnFailed(notLoggedIn)));
+        Assert.Equal(GuideChapterId.SetUp, watch.DivertTo(new GuideSignal.TurnFailed(notFound)));
         Assert.Null(watch.DivertTo(new GuideSignal.TurnFailed("Pointling couldn't answer: timed out")));
         Assert.Null(watch.DivertTo(new GuideSignal.ReplyReady()));
         Assert.Equal(notLoggedIn, watch.StuckHint(new GuideSignal.TurnFailed(notLoggedIn)));

@@ -49,8 +49,8 @@ internal static class TalkChapter
                 // it up first, then come back and ask again. The pre-flight probe finds that out before the question fails.
                 DivertTo = signal => signal switch
                 {
-                    GuideSignal.TurnFailed failed when IsSignInProblem(failed.Text) => GuideChapterId.SignIn,
-                    GuideSignal.CliReportReady ready when !SignInChapter.IsReady(configuration.JobRouting.Answer, configuration, ready.Report) => GuideChapterId.SignIn,
+                    GuideSignal.TurnFailed failed when IsSignInProblem(failed.Text) => GuideChapterId.SetUp,
+                    GuideSignal.CliReportReady ready when !SignInChapter.IsReady(configuration.JobRouting.Answer, configuration, ready.Report) => GuideChapterId.SetUp,
                     _ => null
                 },
                 StuckHint = signal => (signal as GuideSignal.TurnFailed)?.Text

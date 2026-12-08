@@ -199,7 +199,7 @@ public sealed class GuidePresenterTests
         Assert.Equal(["remove TargetRing"], rig.OverlayCalls); // t1 has no target.
         Assert.Same(card, rig.Card);
         Assert.False(card.SuccessTick.HasAnimatedProperties);
-        Assert.Equal(("Talk to Pointling", "Hold to talk"), (card.ChapterText.Text, card.TitleText.Text));
+        Assert.Equal(("Try it: talk", "Hold to talk"), (card.ChapterText.Text, card.TitleText.Text));
 
         rig.Presenter.HandleSignal(new GuideSignal.TurnFailed("Didn't hear that."));
         Assert.Equal("Didn't hear that.", card.HintText.Text);
@@ -339,14 +339,14 @@ public sealed class GuidePresenterTests
                 () => true, System.Windows.Threading.Dispatcher.CurrentDispatcher, () => DateTimeOffset.Now, eventLog: null);
             List<GuideSignal> signals = [];
             guide.Signals.Published += signals.Add;
-            guide.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+            guide.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
 
             ClickButton(guide.Presenter.Card!.ChoiceButtons.Single(button => AutomationProperties.GetAutomationId(button) == "Guide.Choice.codex"));
             Assert.Equal(ChatBackendKind.CodexCli, store.CurrentConfiguration.JobRouting.Answer);
             Assert.Equal([new GuideSignal.ConfigChanged("jobRouting.answer"), new GuideSignal.ChoiceMade("5.1", "codex")], signals);
             Assert.Equal("5.3", guide.Runner.CurrentStep!.Id); // Install Codex: nothing has been probed here.
-            guide.Runner.SkipChapter(); // The last chapter: the "You're all set" card.
-            Assert.True(guide.Runner.IsOnFinishStep);
+            guide.Runner.SkipChapter(); // Set up comes before Try it: talk.
+            Assert.Equal(GuideChapterId.Talk, guide.Runner.CurrentChapter);
             guide.Runner.Start(GuideChapterId.Meetings, GuideTrigger.Tray); // Its steps that need a target ask the resolver.
             Assert.True(guide.Runner.IsOpen);
 
@@ -381,7 +381,7 @@ public sealed class GuidePresenterTests
             Assert.Equal(GuideChapterId.Welcome, guide.Runner.CurrentChapter);
             Assert.True(guide.Runner.IsOpen);
             guide.PublishTrayClick(new System.Drawing.Point(-29000, -28940)); // Done by clicking the tray icon.
-            Assert.Equal("1.1", guide.Runner.CurrentStep!.Id);
+            Assert.Equal("5.1", guide.Runner.CurrentStep!.Id);
             Assert.True(guide.Progress.FirstRunOffered);
             Assert.True(File.Exists(Path.Combine(folder, "events.jsonl")));
             guide.PublishOtherAppFocused();
@@ -400,7 +400,7 @@ public sealed class GuidePresenterTests
             guide.OfferFirstRun(history);
             Assert.False(guide.Runner.IsOpen); // Offered already.
             guide.ShowMeAround();
-            Assert.Equal(GuideChapterId.Talk, guide.Runner.CurrentChapter);
+            Assert.Equal(GuideChapterId.SetUp, guide.Runner.CurrentChapter);
             guide.Runner.Close();
 
             Directory.CreateDirectory(Path.Combine(folder, "other"));
