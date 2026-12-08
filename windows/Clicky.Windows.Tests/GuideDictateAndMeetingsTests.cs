@@ -114,6 +114,18 @@ public sealed class GuideDictateAndMeetingsTests
         return panel;
     }
 
+    [Fact] public void StopAndSave_InAMinimizedPanel_IsNotFound() => StaTestThread.Run(() =>
+    {
+        MeetingPanelWindow panel = ShowPanel([]);
+        GuideMeetingPanel.Watch(panel, _ => { }); // (Task C10 drops the second argument.)
+        GuideTargetResolver resolver = new(() => [panel], () => [Everywhere]);
+        GuideTarget stop = GuideTarget.Element(GuideMeetingPanel.StopId);
+        Assert.NotNull(resolver.Resolve(stop));
+        Descendants<Button>(panel).Single(button => AutomationProperties.GetName(button) == "Minimize meeting notes").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.Null(resolver.Resolve(stop));
+        panel.Close();
+    });
+
     [Fact]
     public void EveryMeetingStepsTarget_IsFoundInARealPanel_AndTheConsentClickIsHeard() => StaTestThread.Run(() =>
     {
