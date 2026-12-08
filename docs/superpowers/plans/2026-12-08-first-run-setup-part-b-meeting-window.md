@@ -309,6 +309,7 @@ button (B1).
 - [ ] **Step 5: Commit.** `git add windows/Clicky.Windows/Guide/GuideTargetResolver.cs windows/Clicky.Windows.Tests/GuideDictateAndMeetingsTests.cs AGENTS.md`,
   message "Guide: an element in a minimized window isn't on screen".
 
-Notes for later parts: "Close anyway" only closes the window; the meeting stays held as after any failed save today
-(the tray's Stop retries, and so does quitting Pointling). Dropping `WS_EX_TOOLWINDOW` puts the window in Alt+Tab and
+Notes for later parts: "Close anyway" lets the meeting go (ruling after B2's review, commit fd1d11f): the controller
+releases a meeting whose last save failed when its window closes (`MeetingStop.LastSaveFailed`), so the tray offers
+Start meeting notes again; Keep open is the way to retry. Dropping `WS_EX_TOOLWINDOW` puts the window in Alt+Tab and
 Task View; Phase 6 checks their thumbnails don't show the notes.
