@@ -475,7 +475,7 @@ public sealed class GuideSetupChaptersTests
         Assert.Equal(CliSignIn.SignedIn, rig.Signals.LatestCliReport!.ClaudeCode.SignIn);
         Assert.Null(rig.Runner.CurrentHint);
         rig.Runner.Next(); // Nothing to set up, and no backup to pick.
-        Assert.Equal(GuideChapterId.Talk, rig.Runner.CurrentChapter);
+        Assert.Equal((GuideChapterId.SetUp, SetUpChapter.VoiceStepId), (rig.Runner.CurrentChapter, rig.StepId));
         Assert.Null(rig.Configuration.JobRouting.Fallback);
     });
 
@@ -495,7 +495,7 @@ public sealed class GuideSetupChaptersTests
         rig.Clis.ClaudeInstalled = true;
         rig.PumpUntil(() => rig.StepId == "5.4"); // Installed, not signed in yet.
         rig.Clis.ClaudeSignedIn = true;
-        rig.PumpUntil(() => rig.Runner.CurrentChapter == GuideChapterId.Talk);
+        rig.PumpUntil(() => rig.StepId == SetUpChapter.VoiceStepId);
 
         // Back skips the setup that is done now: straight to the choice, which is only shown.
         rig.Runner.Back();
@@ -674,14 +674,14 @@ public sealed class GuideSetupActionsTests
                 starts.Add(startInfo);
                 return starts.Count == 1 ? null : new Process();
             };
-            actions[TalkChapter.OpenWoofLicenseActionId](); // Woof's licence: once with no process back, once with one.
-            actions[TalkChapter.OpenWoofLicenseActionId]();
+            actions[SetUpChapter.OpenWoofLicenseActionId](); // Woof's licence: once with no process back, once with one.
+            actions[SetUpChapter.OpenWoofLicenseActionId]();
         }
         finally
         {
             BackendRoutingPickerRows.StartProcess = originalStartProcess;
         }
-        Assert.All(starts, start => Assert.Equal((TalkChapter.WoofLicenseUrl, true), (start.FileName, start.UseShellExecute)));
+        Assert.All(starts, start => Assert.Equal((SetUpChapter.WoofLicenseUrl, true), (start.FileName, start.UseShellExecute)));
         Assert.Equal(2, starts.Count);
         Assert.Equal(7, actions.Count);
     });

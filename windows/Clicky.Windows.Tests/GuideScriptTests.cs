@@ -96,30 +96,36 @@ public sealed class GuideScriptTests
     }
 
     [Fact]
-    public void TheVoiceStep_OffersWoofWithItsLicenceAndKokoro_PickingWoofAcceptsTheLicence_AndShowsWoofsSetup()
+    public void TheVoiceStep_OffersWoofWithItsLicenceAndKokoro_PickingWoofAcceptsTheLicence_ShowsWoofsSetup_AndADivertSkipsItOnceChosen()
     {
-        GuideStep voice = TalkChapter.Steps(DefaultConfiguration)[^1];
-        Assert.Equal((TalkChapter.VoiceStepId, "Pointling's voice"), (voice.Id, voice.Title));
+        GuideStep voice = SetUpChapter.Steps(DefaultConfiguration).Single(step => step.Id == SetUpChapter.VoiceStepId);
+        Assert.Equal((SetUpChapter.VoiceStepId, "Pointling's voice"), (voice.Id, voice.Title));
+        Assert.Equal("Pick how Pointling sounds. Woof sets up in the background, adding Python if this PC has none. Change it later in Settings, Voice.", voice.Body);
         Assert.Equal(["Woof Juno", "Kokoro"], voice.Choices.Select(choice => choice.Label));
         GuideContext context = new(DefaultConfiguration, null);
         Assert.Equal("The most natural voice; free for personal, non-commercial use only — by choosing it you accept Underdog's licence",
-            voice.ChoiceState(TalkChapter.WoofChoice, context).Detail);
-        Assert.Equal("A good voice for any use, including work", voice.ChoiceState(TalkChapter.KokoroChoice, context).Detail);
-        Assert.Equal(new GuideAction("Read the licence", TalkChapter.OpenWoofLicenseActionId), voice.Action);
-        Assert.Equal("https://huggingface.co/LoyalAI/Underdog-Woof/blob/be702960539777fc3f698e54335276a8391b00f9/LICENSE", TalkChapter.WoofLicenseUrl);
+            voice.ChoiceState(SetUpChapter.WoofChoice, context).Detail);
+        Assert.Equal("A good voice for any use, including work", voice.ChoiceState(SetUpChapter.KokoroChoice, context).Detail);
+        Assert.Equal(new GuideAction("Read the licence", SetUpChapter.OpenWoofLicenseActionId), voice.Action);
+        Assert.Equal("https://huggingface.co/LoyalAI/Underdog-Woof/blob/be702960539777fc3f698e54335276a8391b00f9/LICENSE", SetUpChapter.WoofLicenseUrl);
 
         ClickyConfiguration configuration = new();
-        voice.Choose(TalkChapter.WoofChoice, configuration);
+        voice.Choose(SetUpChapter.WoofChoice, configuration);
         Assert.Equal((TextToSpeechEngineKind.WoofJuno, true), (configuration.Voice.VoiceEngine, configuration.Voice.WoofLicenseAccepted));
-        voice.Choose(TalkChapter.KokoroChoice, configuration);
+        voice.Choose(SetUpChapter.KokoroChoice, configuration);
         Assert.Equal((TextToSpeechEngineKind.Kokoro, true), (configuration.Voice.VoiceEngine, configuration.Voice.WoofLicenseAccepted));
 
-        Assert.True(voice.IsDone(new GuideSignal.ChoiceMade(TalkChapter.VoiceStepId, TalkChapter.KokoroChoice)));
-        Assert.False(voice.IsDone(new GuideSignal.ChoiceMade(TalkChapter.VoiceStepId, TalkChapter.WoofChoice))); // Stays to show the setup.
-        Assert.False(voice.IsDone(new GuideSignal.ChoiceMade(SignInChapter.MainStepId, TalkChapter.KokoroChoice)));
+        Assert.True(voice.IsDone(new GuideSignal.ChoiceMade(SetUpChapter.VoiceStepId, SetUpChapter.KokoroChoice)));
+        Assert.False(voice.IsDone(new GuideSignal.ChoiceMade(SetUpChapter.VoiceStepId, SetUpChapter.WoofChoice))); // Stays to show the setup.
+        Assert.False(voice.IsDone(new GuideSignal.ChoiceMade(SignInChapter.MainStepId, SetUpChapter.KokoroChoice)));
         Assert.Equal("Woof Juno is ready. Voice by Underdog Woof.", voice.StuckHint(new GuideSignal.VoiceStatus("Woof Juno is ready. Voice by Underdog Woof.")));
         Assert.Null(voice.StuckHint(new GuideSignal.VoiceStatus("Downloading voice model: 42%"))); // Kokoro's own progress isn't this step's.
         Assert.Null(voice.StuckHint(new GuideSignal.ReplyReady()));
+
+        GuideContext chosen = new(DefaultConfiguration, null) { Choices = new Dictionary<string, string> { [SetUpChapter.VoiceStepId] = SetUpChapter.KokoroChoice } };
+        Assert.True(voice.ShowWhen(chosen));                                 // first pass: Back still reaches it
+        Assert.False(voice.ShowWhen(chosen with { IsDiverted = true }));      // a divert's rerun skips it
+        Assert.True(voice.ShowWhen(new GuideContext(DefaultConfiguration, null) { IsDiverted = true }));
     }
 
     [Fact]

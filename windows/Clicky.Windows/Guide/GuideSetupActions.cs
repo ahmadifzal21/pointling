@@ -24,8 +24,8 @@ internal static class GuideSetupActions
         register(GuideActionIds.InstallCodex, () => launchInstall(CliTool.Codex));
         register(GuideActionIds.SignInClaude, () => launchSignIn(CliTool.ClaudeCode));
         register(GuideActionIds.SignInCodex, () => launchSignIn(CliTool.Codex));
-        register(TalkChapter.OpenWoofLicenseActionId, () =>
-            BackendRoutingPickerRows.StartProcess(new ProcessStartInfo(TalkChapter.WoofLicenseUrl) { UseShellExecute = true })?.Dispose());
+        register(SetUpChapter.OpenWoofLicenseActionId, () =>
+            BackendRoutingPickerRows.StartProcess(new ProcessStartInfo(SetUpChapter.WoofLicenseUrl) { UseShellExecute = true })?.Dispose());
 
         void OpenSettings(string page)
         {

@@ -15,7 +15,7 @@ internal static class GuideChapters
     public static IReadOnlyList<GuideStep> Steps(GuideChapterId chapter, ClickyConfiguration configuration) => chapter switch
     {
         GuideChapterId.Welcome => WelcomeChapter.Steps(configuration),
-        GuideChapterId.SetUp => SignInChapter.Steps(configuration),
+        GuideChapterId.SetUp => SetUpChapter.Steps(configuration),
         GuideChapterId.Talk => TalkChapter.Steps(configuration),
         GuideChapterId.Dictate => DictateChapter.Steps(configuration),
         GuideChapterId.Meetings => MeetingsChapter.Steps(configuration),

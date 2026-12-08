@@ -59,8 +59,8 @@ internal sealed class GuideRunner
     public string? CurrentHint { get; private set; }
     public bool IsDiverted => diverts.Count > 0;
 
-    /// <summary>What the steps are read against now, with the choices clicked since the guide started.</summary>
-    public GuideContext Context => context() with { Choices = choices };
+    /// <summary>What the steps are read against now, with the choices clicked since the guide started and whether a divert is running.</summary>
+    public GuideContext Context => context() with { Choices = choices, IsDiverted = IsDiverted };
 
     /// <summary>"Step n of N" within the chapter, counting only the steps that will show.</summary>
     public int StepNumber => IsOnFinishStep ? 1 : Enumerable.Range(0, stepIndex + 1).Count(index => IsShowable(steps[index]));

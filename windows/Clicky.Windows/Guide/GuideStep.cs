@@ -66,11 +66,13 @@ internal sealed record GuideChoiceState(string? Detail = null, bool IsEnabled = 
 
 /// <summary>
 /// What the guide knows right now, for steps that show (or label their choices) by it: the live configuration, the latest CLI
-/// report (null until probed), and the choices clicked since the guide started (step id to choice id).
+/// report (null until probed), the choices clicked since the guide started (step id to choice id), and whether a divert is
+/// running (<see cref="GuideRunner.IsDiverted"/>).
 /// </summary>
 internal sealed record GuideContext(ClickyConfiguration Configuration, CliSignInReport? Cli)
 {
     public IReadOnlyDictionary<string, string> Choices { get; init; } = new Dictionary<string, string>();
+    public bool IsDiverted { get; init; }
 }
 
 /// <summary>The card actions' ids; <see cref="ClickyGuide.RegisterAction"/> gives each one its handler.</summary>

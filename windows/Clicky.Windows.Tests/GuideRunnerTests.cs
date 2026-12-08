@@ -205,10 +205,11 @@ public sealed class GuideRunnerTests
 
         Assert.Equal(["shown SetUp Divert", "viewed SetUp s1", "changed"], rig.Events);
         Assert.True(rig.Runner.IsDiverted);
+        Assert.True(rig.Runner.Context.IsDiverted); // The steps see it, so a divert's rerun can skip what was chosen.
         Assert.True(rig.Runner.CanGoBack);
         rig.Do("s1");
         rig.Do("s2");
-        Assert.Equal(("t1", false), (rig.Current, rig.Runner.IsDiverted));
+        Assert.Equal(("t1", false, false), (rig.Current, rig.Runner.IsDiverted, rig.Runner.Context.IsDiverted));
         Assert.Contains("finished SetUp", rig.Events);
 
         rig.Do("signin");
