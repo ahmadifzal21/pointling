@@ -181,6 +181,13 @@ does this mean?" while circling a word just works.
 **Right-click** for the menu: the same pickers (Answer, Fallback, and the answering backend's row), Start with Windows, **Instant listening**, **Show conversation**, **Clear conversation history…**, Open config file, Ask about my screen…, Test pointing, Speak test line, Save debug
 screenshots, Quit Pointling.
 
+### The meeting notes window
+
+Right-click the tray icon > **Start meeting notes** opens a small window at the top right. It never takes the
+keyboard from your call and never shows in a screen share. **Stop & save** ends the meeting and writes the notes;
+**Open notes** then opens them. **–** sends the window to the taskbar (its button is **Pointling meeting notes**)
+while the notes keep running; click that button to bring it back where it was.
+
 ### Looking back at a conversation
 
 Rest the pointer at the **top centre of your main screen**. A thin bar appears and fills over half a second, then the

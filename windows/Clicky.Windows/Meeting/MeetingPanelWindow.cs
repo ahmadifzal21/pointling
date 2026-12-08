@@ -65,6 +65,7 @@ internal sealed class MeetingPanelWindow : Window
     private static readonly Brush Ink = Frozen(new SolidColorBrush(ScreenDrawingLayer.InkColor));
     private static readonly Brush TextBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xEC, 0xEE, 0xED)));
     private static readonly Brush QuietText = Frozen(new SolidColorBrush(Color.FromRgb(0xA4, 0xAA, 0xA7)));
+    private static readonly Brush HoverWash = Frozen(new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)));
 
     private static Brush Frozen(Brush brush)
     {
@@ -117,7 +118,7 @@ internal sealed class MeetingPanelWindow : Window
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
-        ShowInTaskbar = false;
+        ShowInTaskbar = true; // Its taskbar button is how the window comes back after –.
         ShowActivated = false;
         Topmost = true;
         SizeToContent = SizeToContent.Height;
@@ -129,6 +130,9 @@ internal sealed class MeetingPanelWindow : Window
         header.Children.Add(title);
         header.Children.Add(elapsedText);
         header.Children.Add(SourceButton());
+        Button minimizeButton = HeaderGlyphButton("\uE921", "Minimize meeting notes", TextBrush, () => WindowState = WindowState.Minimized);
+        DockPanel.SetDock(minimizeButton, Dock.Right);
+        header.Children.Add(minimizeButton);
         DockPanel.SetDock(stopButton, Dock.Right);
         header.Children.Add(stopButton);
         header.MouseLeftButtonDown += (_, _) => DragMove();
@@ -215,6 +219,42 @@ internal sealed class MeetingPanelWindow : Window
             BorderThickness = new Thickness(0),
             Cursor = Cursors.Hand
         };
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    private static Button HeaderGlyphButton(string glyph, string name, Brush hoverForeground, Action onClick)
+    {
+        FrameworkElementFactory content = new(typeof(ContentPresenter));
+        content.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        content.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        FrameworkElementFactory chrome = new(typeof(Border));
+        chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+        chrome.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
+        chrome.AppendChild(content);
+        Trigger hover = new() { Property = IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(BackgroundProperty, HoverWash));
+        hover.Setters.Add(new Setter(ForegroundProperty, hoverForeground));
+        Trigger disabled = new() { Property = IsEnabledProperty, Value = false };
+        disabled.Setters.Add(new Setter(OpacityProperty, 0.4));
+        // The resting colours come from a style: a value set on the button would outrank the template's hover setters.
+        Style restingColours = new(typeof(Button));
+        restingColours.Setters.Add(new Setter(ForegroundProperty, QuietText));
+        restingColours.Setters.Add(new Setter(BackgroundProperty, Brushes.Transparent));
+        Button button = new()
+        {
+            Content = glyph,
+            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 10,
+            Width = 28,
+            Margin = new Thickness(4, 0, 0, 0),
+            Style = restingColours,
+            Cursor = Cursors.Hand,
+            Focusable = false,
+            ToolTip = name,
+            Template = new ControlTemplate(typeof(Button)) { VisualTree = chrome, Triggers = { hover, disabled } }
+        };
+        AutomationProperties.SetName(button, name);
         button.Click += (_, _) => onClick();
         return button;
     }
@@ -501,7 +541,8 @@ internal sealed class MeetingPanelWindow : Window
     {
         base.OnSourceInitialized(eventArgs);
         handle = new WindowInteropHelper(this).Handle;
-        SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+        // A WS_EX_NOACTIVATE window gets a taskbar button only with WS_EX_APPWINDOW.
+        SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_APPWINDOW);
         Overlay.CaptureExclusion.Exclude(handle, "meeting panel");
         HwndSource.FromHwnd(handle).AddHook(OnWindowMessage); // A shown WPF window always has its source.
         isHotkeyRegistered = registerHotkey(handle);
@@ -531,7 +572,7 @@ internal sealed class MeetingPanelWindow : Window
 
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_NOACTIVATE = 0x08000000;
-    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_APPWINDOW = 0x00040000;
 
     [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowLong(IntPtr windowHandle, int index);
     [DllImport("user32.dll", SetLastError = true)] private static extern int SetWindowLong(IntPtr windowHandle, int index, int newLong);

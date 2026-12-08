@@ -1,8 +1,11 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
+using System.Windows.Interop;
+using System.Windows.Media;
 using Clicky.Windows.Meeting;
 
 namespace Clicky.Windows.Tests;
@@ -46,6 +49,8 @@ public sealed class MeetingPanelWindowTests
         public Button SourceButton => Descendants<Button>(Panel).Single(button => AutomationProperties.GetName(button) == "Switch what hears the meeting");
 
         public Button Button(string startsWith) => Descendants<Button>(Panel).First(button => button.Content is string text && text.StartsWith(startsWith));
+
+        public Button Named(string name) => Descendants<Button>(Panel).Single(button => AutomationProperties.GetName(button) == name);
     }
 
     /// <summary>Closes an opened list and lets its popup finish closing: the test thread's dispatcher shuts down right after.</summary>
@@ -56,6 +61,10 @@ public sealed class MeetingPanelWindowTests
     }
 
     private static void Click(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+    private static Color HoverForeground(Button button) => ((SolidColorBrush)button.Template.Triggers.OfType<Trigger>()
+        .Single(trigger => trigger.Property == UIElement.IsMouseOverProperty).Setters.OfType<Setter>()
+        .Single(setter => setter.Property == Control.ForegroundProperty).Value).Color;
 
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
     {
@@ -432,6 +441,32 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
+    public void Minimize_SendsTheWindowToItsTaskbarButton_WithoutTakingFocus_AndItComesBackWhereItWas() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        IntPtr handle = new WindowInteropHelper(rig.Panel).Handle;
+        Assert.True(rig.Panel.ShowInTaskbar);
+        Assert.Equal("Pointling meeting notes", rig.Panel.Title);
+        Assert.Equal(0x08000000 | 0x00040000, GetWindowLong(handle, -20) & (0x08000000 | 0x00040000 | 0x80)); // NOACTIVATE+APPWINDOW, no TOOLWINDOW
+        Button minimize = rig.Named("Minimize meeting notes");
+        Assert.Equal("\uE921", minimize.Content);
+        Assert.Equal("Minimize meeting notes", minimize.ToolTip);
+        Assert.Equal(Color.FromRgb(0xEC, 0xEE, 0xED), HoverForeground(minimize));
+        (double left, double top) = (rig.Panel.Left, rig.Panel.Top);
+        IntPtr activeBefore = GetActiveWindow();
+        Click(minimize);
+        Assert.True(IsIconic(handle));
+        Assert.Equal(WindowState.Minimized, rig.Panel.WindowState);
+        Assert.Equal(activeBefore, GetActiveWindow());
+        Assert.NotEqual(handle, GetForegroundWindow());
+        Assert.Empty(rig.Calls); // The notes keep running.
+        ShowWindow(handle, 4); // SW_SHOWNOACTIVATE: the taskbar's restore, without activation.
+        Assert.Equal(WindowState.Normal, rig.Panel.WindowState);
+        Assert.Equal((left, top), (rig.Panel.Left, rig.Panel.Top));
+        rig.Panel.Close();
+    });
+
+    [Fact]
     public void TheConsentNote_SaysWhatIsReadAndWhereTheAudioGoes()
     {
         Assert.Equal("Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes, and it reads the names shown " +
@@ -456,4 +491,21 @@ public sealed class MeetingPanelWindowTests
     [InlineData("a longer line of text", 10, "a longer…")]
     public void Shorten_CutsLongQuestionsWithAnEllipsis(string text, int maxLength, string expected) =>
         Assert.Equal(expected, MeetingPanelWindow.Shorten(text, maxLength));
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetActiveWindow();
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong(IntPtr windowHandle, int index);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr windowHandle);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(IntPtr windowHandle, int showCommand);
 }
