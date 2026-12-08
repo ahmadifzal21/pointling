@@ -190,7 +190,8 @@ while the notes keep running; click that button to bring it back where it was.
 
 **✕** asks first while the meeting runs: **Stop & save**, or **Keep running**. It's greyed out while the notes save; if
 saving failed it asks again: **Close anyway** closes the window without the notes, and the tray offers
-**Start meeting notes** again; **Keep open** keeps it. Once they're saved it just closes the window. The tray's
+**Start meeting notes** again; **Keep open** keeps it. Once they're saved it just closes the window. The taskbar button's **Close window**
+does what ✕ does. The tray's
 **Stop meeting notes** still stops and saves at once.
 
 ### Looking back at a conversation

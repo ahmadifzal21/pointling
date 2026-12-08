@@ -60,6 +60,8 @@ internal sealed class MeetingPanelWindow : Window
     internal const int HotkeyId = 0x4D45; // "ME"
     private const uint ModControl = 0x0002, ModShift = 0x0004, ModNoRepeat = 0x4000, VirtualKeySpace = 0x20;
     private const int WmHotkey = 0x0312;
+    private const int WmSysCommand = 0x0112;
+    private const int ScClose = 0xF060;
 
     // Frozen: shared statics must be usable from any UI thread.
     private static readonly Brush Ink = Frozen(new SolidColorBrush(ScreenDrawingLayer.InkColor));
@@ -607,6 +609,8 @@ internal sealed class MeetingPanelWindow : Window
 
     internal IntPtr OnWindowMessage(IntPtr windowHandle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        // SC_CLOSE, not WM_CLOSE: Window.Close() sends WM_CLOSE itself, so the window's own closes stay untouched.
+        if (message == WmSysCommand && (wParam.ToInt32() & 0xFFF0) == ScClose) { handled = true; if (closeButton.IsEnabled) CloseOrAsk(); return IntPtr.Zero; }
         if (message != WmHotkey || wParam.ToInt32() != HotkeyId) return IntPtr.Zero;
         handled = true;
         actions.AnswerNow();

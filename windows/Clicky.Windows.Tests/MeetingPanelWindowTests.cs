@@ -515,6 +515,26 @@ public sealed class MeetingPanelWindowTests
         Assert.Empty(rig.Calls);
     });
 
+    [Fact] public void TheTaskbarsCloseWindow_DoesWhatCloseDoes() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        bool handled = false;
+        rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled); // WM_SYSCOMMAND, SC_CLOSE
+        Assert.True(handled);
+        Assert.Equal("Stop and save your notes?", rig.Panel.CloseQuestion);
+        handled = false;
+        rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF020), IntPtr.Zero, ref handled); // SC_MINIMIZE stays Windows'.
+        Assert.False(handled);
+        rig.Panel.ShowSaving();
+        rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled);
+        Assert.True(handled);
+        Assert.Null(rig.Panel.CloseQuestion); // Off while saving, like ✕.
+        rig.Panel.ShowSaved(@"D:\meetings
+otes.md");
+        rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled);
+        Assert.False(rig.Panel.IsVisible);
+    });
+
     [Fact]
     public void TheHeader_KeepsStopAndSaveAndItsButtonsWhole_WithTheLongestSourceAndElapsedTime() => StaTestThread.Run(() =>
     {
