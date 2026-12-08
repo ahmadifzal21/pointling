@@ -12,6 +12,13 @@ What the tasks build on (checked in the code):
   `GuideTargetResolver.ResolveOwnElement` (`:94-105`).
 - The real-app checks for this part are in Phase 6 (owner present). If that check fails, stop and ask the owner; the
   spec's fallback (the pill above the clock) is not built without the owner's answer.
+- Ruling after B1's review (commit 9ddc1ce): the source line ("Local (Whisper base.en) ▾") has its own row directly
+  under the header, because the header's DockPanel gave Stop & save only what was left (0 DIPs with ✕). The header
+  holds the title and elapsed time on the left, Stop & save and – (and B2's ✕) on the right.
+  `MeetingPanelWindowTests.TheHeader_KeepsStopAndSaveAndItsButtonsWhole_WithTheLongestSourceAndElapsedTime` must stay
+  green as buttons are added: extend it to check every header button. B2's confirm row goes directly under the header,
+  above the source row. B2 also gives the header `Background = Brushes.Transparent`, so its empty middle drags the
+  window like the title does (the moved source line widened that gap).
 
 ### Task B1: Taskbar button and – (Minimize)
 
