@@ -109,7 +109,7 @@ public sealed class GuideDictateAndMeetingsTests
     private static MeetingPanelWindow ShowPanel(List<string> copied)
     {
         MeetingPanelWindow panel = new(new MeetingPanelActions(() => { }, () => { }, _ => { }, () => { }, text => { copied.Add(text); return true; }, _ => { },
-            TranscriberChoices: () => [], ChooseTranscriber: _ => { }), _ => true, _ => { }) { Opacity = 0 };
+            TranscriberChoices: () => [], ChooseTranscriber: _ => { }), _ => true, _ => { }, (_, _) => { }) { Opacity = 0 };
         panel.Show();
         return panel;
     }

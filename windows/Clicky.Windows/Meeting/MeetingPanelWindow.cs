@@ -79,6 +79,7 @@ internal sealed class MeetingPanelWindow : Window
     private readonly MeetingPanelActions actions;
     private readonly Func<IntPtr, bool> registerHotkey;
     private readonly Action<IntPtr> unregisterHotkey;
+    private readonly Action<IntPtr, bool> setTaskbarButtonFlashing;
     private readonly List<MeetingSuggestion> suggestions = [];
     private readonly List<MeetingLine> lines = [];
     private readonly StackPanel suggestionList = new();
@@ -113,16 +114,17 @@ internal sealed class MeetingPanelWindow : Window
     private IntPtr handle;
     private bool isHotkeyRegistered;
 
-    public MeetingPanelWindow(MeetingPanelActions actions) : this(actions, RegisterAnswerHotkey, UnregisterAnswerHotkey)
+    public MeetingPanelWindow(MeetingPanelActions actions) : this(actions, RegisterAnswerHotkey, UnregisterAnswerHotkey, SetTaskbarButtonFlashing)
     {
     }
 
-    /// <summary>Takes the hotkey calls so tests don't claim ctrl+shift+space on the user's desktop.</summary>
-    internal MeetingPanelWindow(MeetingPanelActions actions, Func<IntPtr, bool> registerHotkey, Action<IntPtr> unregisterHotkey)
+    /// <summary>Takes the hotkey and taskbar-flash calls so tests don't claim ctrl+shift+space or flash a real button.</summary>
+    internal MeetingPanelWindow(MeetingPanelActions actions, Func<IntPtr, bool> registerHotkey, Action<IntPtr> unregisterHotkey, Action<IntPtr, bool> setTaskbarButtonFlashing)
     {
         this.actions = actions;
         this.registerHotkey = registerHotkey;
         this.unregisterHotkey = unregisterHotkey;
+        this.setTaskbarButtonFlashing = setTaskbarButtonFlashing;
         Title = "Pointling meeting notes";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -485,6 +487,8 @@ internal sealed class MeetingPanelWindow : Window
         if (suggestion.State != MeetingSuggestionState.Passed) suggestions.Insert(0, suggestion);
         if (suggestions.Count > ShownSuggestionCount) suggestions.RemoveRange(ShownSuggestionCount, suggestions.Count - ShownSuggestionCount);
         RenderSuggestions();
+        // Only a Done answer: Thinking and Streaming can still end as Passed.
+        if (suggestion.State == MeetingSuggestionState.Done && WindowState == WindowState.Minimized) setTaskbarButtonFlashing(handle, true);
     }
 
     private void RenderSuggestions()
@@ -600,6 +604,12 @@ internal sealed class MeetingPanelWindow : Window
         if (!isHotkeyRegistered) SetStatus("Ctrl+Shift+Space is taken by another app: use the Answer now button.");
     }
 
+    protected override void OnStateChanged(EventArgs eventArgs)
+    {
+        base.OnStateChanged(eventArgs);
+        if (WindowState != WindowState.Minimized) setTaskbarButtonFlashing(handle, false);
+    }
+
     protected override void OnClosed(EventArgs eventArgs)
     {
         if (isHotkeyRegistered) unregisterHotkey(handle);
@@ -623,6 +633,28 @@ internal sealed class MeetingPanelWindow : Window
     [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Releases the real hotkey; tests pass a fake.")]
     private static void UnregisterAnswerHotkey(IntPtr windowHandle) => UnregisterHotKey(windowHandle, HotkeyId);
 
+    // Stop explicitly on restore: FLASHW_TIMERNOFG waits for the foreground, and this window never gets it.
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Flashes the real taskbar button; tests pass a fake.")]
+    private static void SetTaskbarButtonFlashing(IntPtr windowHandle, bool isFlashing)
+    {
+        FlashWindowInfo info = new() { Size = (uint)Marshal.SizeOf<FlashWindowInfo>(), WindowHandle = windowHandle, Flags = isFlashing ? FlashTray | FlashTimer : FlashStop, Count = 0 };
+        FlashWindowEx(ref info);
+    }
+
+    private const uint FlashStop = 0;
+    private const uint FlashTray = 0x2;
+    private const uint FlashTimer = 0x4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FlashWindowInfo
+    {
+        public uint Size;
+        public IntPtr WindowHandle;
+        public uint Flags;
+        public uint Count;
+        public uint TimeoutMilliseconds;
+    }
+
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_NOACTIVATE = 0x08000000;
     private const int WS_EX_APPWINDOW = 0x00040000;
@@ -631,4 +663,5 @@ internal sealed class MeetingPanelWindow : Window
     [DllImport("user32.dll", SetLastError = true)] private static extern int SetWindowLong(IntPtr windowHandle, int index, int newLong);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr windowHandle, int id, uint modifiers, uint virtualKey);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr windowHandle, int id);
+    [DllImport("user32.dll")] private static extern bool FlashWindowEx(ref FlashWindowInfo info);
 }

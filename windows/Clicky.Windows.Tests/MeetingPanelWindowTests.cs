@@ -21,6 +21,7 @@ public sealed class MeetingPanelWindowTests
         public bool CopySucceeds { get; set; } = true;
         public List<IntPtr> Registered { get; } = [];
         public List<IntPtr> Unregistered { get; } = [];
+        public List<(IntPtr Handle, bool IsFlashing)> Flashes { get; } = [];
         public MeetingPanelWindow Panel { get; }
 
         public List<MeetingTranscriberChoice> Choices { get; } = [new("Local (Whisper base.en)", "local"), new("Deepgram", "deepgram", IsCurrent: true)];
@@ -43,7 +44,8 @@ public sealed class MeetingPanelWindowTests
                     SameSpeakerAs: (lineId, speaker) => Calls.Add($"same {lineId} {speaker}"),
                     SomeoneElse: lineId => Calls.Add($"else {lineId}")) : null),
                 registerHotkey: handle => { Registered.Add(handle); return hotkeyFree; },
-                unregisterHotkey: handle => Unregistered.Add(handle)) { Opacity = 0 };
+                unregisterHotkey: handle => Unregistered.Add(handle),
+                setTaskbarButtonFlashing: (handle, isFlashing) => Flashes.Add((handle, isFlashing))) { Opacity = 0 };
             Panel.Show();
         }
 
@@ -464,6 +466,23 @@ public sealed class MeetingPanelWindowTests
         ShowWindow(handle, 4); // SW_SHOWNOACTIVATE: the taskbar's restore, without activation.
         Assert.Equal(WindowState.Normal, rig.Panel.WindowState);
         Assert.Equal((left, top), (rig.Panel.Left, rig.Panel.Top));
+        rig.Panel.Close();
+    });
+
+    [Fact]
+    public void AnAnswerReadyWhileMinimized_FlashesTheTaskbarButton_UntilTheWindowIsBack() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        IntPtr handle = new WindowInteropHelper(rig.Panel).Handle;
+        MeetingSuggestion ready = new(1, MeetingSuggestionKind.Automatic, Line("Speaker 1", "What's the budget?")) { Text = "About 40k.", State = MeetingSuggestionState.Done };
+        rig.Panel.ShowSuggestion(ready); // On screen: nothing to flash.
+        Click(rig.Named("Minimize meeting notes"));
+        rig.Panel.ShowSuggestion(new(2, MeetingSuggestionKind.Automatic, Line("Speaker 1", "Anything else?"))); // Thinking: may still pass.
+        Assert.Empty(rig.Flashes);
+        rig.Panel.ShowSuggestion(ready);
+        Assert.Equal([(handle, true)], rig.Flashes);
+        ShowWindow(handle, 4);
+        Assert.Equal([(handle, true), (handle, false)], rig.Flashes);
         rig.Panel.Close();
     });
 
