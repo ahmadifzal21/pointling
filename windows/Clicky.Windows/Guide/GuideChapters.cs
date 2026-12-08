@@ -15,11 +15,11 @@ internal static class GuideChapters
     public static IReadOnlyList<GuideStep> Steps(GuideChapterId chapter, ClickyConfiguration configuration) => chapter switch
     {
         GuideChapterId.Welcome => WelcomeChapter.Steps(configuration),
+        GuideChapterId.SetUp => SignInChapter.Steps(configuration),
         GuideChapterId.Talk => TalkChapter.Steps(configuration),
         GuideChapterId.Dictate => DictateChapter.Steps(configuration),
         GuideChapterId.Meetings => MeetingsChapter.Steps(configuration),
-        GuideChapterId.Keys => KeysChapter.Steps(configuration),
-        _ => SignInChapter.Steps(configuration)
+        _ => [] // Keys: kept so an older guide.json loads, never walked.
     };
 
     /// <summary>The small line above the card's title.</summary>

@@ -71,78 +71,8 @@ public sealed class GuideSetupChaptersTests
         Assert.False(typing.IsDone(new GuideSignal.TranscriptReady("hi")));
     }
 
-    // ---- Keys ----
-
     [Fact]
-    public void AddAKey_OpensSettingsAtApiKeys_AndIsDoneOnceItIsOpen()
-    {
-        GuideStep add = GuideChapters.Steps(GuideChapterId.Keys, DefaultConfiguration)[0]; // Keys isn't walked any more; its steps still load.
-        Assert.Equal(GuideTarget.Element("Settings.Page.API keys"), add.Target);
-        Assert.Equal(new GuideAction("Open Settings", GuideActionIds.OpenKeySettings), add.Action);
-        Assert.Contains("ElevenLabs is best for talk-over", add.Body);
-        Assert.True(add.IsDone(new GuideSignal.SettingsOpened(SettingsCatalog.ApiKeysPage)));
-        Assert.False(add.IsDone(new GuideSignal.SettingsOpened(SettingsCatalog.GeneralPage)));
-        Assert.False(add.IsDone(new GuideSignal.ReplyReady()));
-    }
-
-    [Fact]
-    public void GetPasteTest_RingsElevenLabsOrThePickedService_AndDeepgramGetsItsShowOnceLine()
-    {
-        GuideStep elevenLabs = KeysChapter.Steps(DefaultConfiguration)[1]; // Meetings are local: ElevenLabs, best for talk-over.
-        Assert.Equal(GuideTarget.Element("Setting.meeting.transcription.elevenLabs.apiKey"), elevenLabs.Target);
-        Assert.Equal("Get your ElevenLabs key, paste it here, then press Save or Test. Tip: give the key a credit limit.", elevenLabs.Body);
-        Assert.Equal(GuideActionIds.OpenKeySettings, elevenLabs.Action!.Id);
-
-        ClickyConfiguration deepgram = new();
-        deepgram.Meeting.Transcription.Provider = MeetingTranscriptionSettings.DeepgramProvider;
-        GuideStep deepgramStep = KeysChapter.Steps(deepgram)[1];
-        Assert.Equal(GuideTarget.Element("Setting.meeting.transcription.deepgram.apiKey"), deepgramStep.Target);
-        Assert.Contains("Copy it now: Deepgram shows it once.", deepgramStep.Body);
-
-        // Every paid service's key row is one of the config's key slots.
-        IReadOnlyList<string> slotPaths = [.. DefaultConfiguration.ApiKeySlots().Select(slot => slot.SettingName)];
-        foreach (string provider in MeetingTranscriptionSettings.Providers.Skip(1))
-        {
-            ClickyConfiguration picked = new();
-            picked.Meeting.Transcription.Provider = provider;
-            Assert.Equal(provider, KeysChapter.ChosenProvider(picked));
-            Assert.Contains(KeysChapter.KeyPath(provider), slotPaths);
-            Assert.Equal(GuideTarget.Element("Setting." + KeysChapter.KeyPath(provider)), KeysChapter.Steps(picked)[1].Target);
-        }
-    }
-
-    [Fact]
-    public void GetPasteTest_IsDoneWhenAnyKeyWorksOrIsSaved_AndAFailedTestSaysWhy()
-    {
-        ClickyConfiguration configuration = new();
-        GuideStep step = KeysChapter.Steps(configuration)[1];
-        Assert.True(step.IsDone(new GuideSignal.KeyChecked("meeting.transcription.deepgram.apiKey", true, "The key works (api.deepgram.com).")));
-        Assert.False(step.IsDone(new GuideSignal.KeyChecked("apiEndpoint.apiKey", false, "api.example.com turned the key down (HTTP 401). Check you copied the whole key.")));
-        Assert.Equal("api.example.com turned the key down (HTTP 401). Check you copied the whole key.",
-            step.StuckHint(new GuideSignal.KeyChecked("apiEndpoint.apiKey", false, "api.example.com turned the key down (HTTP 401). Check you copied the whole key.")));
-        Assert.Null(step.StuckHint(new GuideSignal.KeyChecked("apiEndpoint.apiKey", true, "The key works.")));
-
-        // A key row's save: done once the slot holds a key (Remove empties it, which is not done). The value is never looked at.
-        Assert.False(step.IsDone(new GuideSignal.ConfigChanged("dictation.api.apiKey")));
-        configuration.Dictation.Api.ApiKey = "encrypted:abc";
-        Assert.True(step.IsDone(new GuideSignal.ConfigChanged("dictation.api.apiKey")));
-        Assert.False(step.IsDone(new GuideSignal.ConfigChanged("dictation.api.baseUrl")));
-        Assert.False(step.IsDone(new GuideSignal.ReplyReady()));
-    }
-
-    [Fact]
-    public void UseItForMeetings_RingsTheTranscriptionService_AndIsDoneWhenItChanges()
-    {
-        GuideStep meetings = KeysChapter.Steps(DefaultConfiguration)[2];
-        Assert.Equal(GuideTarget.Element("Setting.meeting.transcription.provider"), meetings.Target);
-        Assert.Equal(new GuideAction("Open Settings", KeysChapter.OpenMeetingSettingsActionId), meetings.Action);
-        Assert.True(meetings.IsDone(new GuideSignal.ConfigChanged("meeting.transcription.provider")));
-        Assert.False(meetings.IsDone(new GuideSignal.ConfigChanged("meeting.transcription.language")));
-        Assert.False(meetings.IsDone(new GuideSignal.ReplyReady()));
-    }
-
-    [Fact]
-    public void EveryKeyRow_AndTheKeysChaptersTargets_AreFoundInTheRealSettingsWindow() => StaTestThread.Run(() =>
+    public void EveryKeyRow_AndTheApiKeyStepsRow_AreFoundInTheRealSettingsWindow() => StaTestThread.Run(() =>
     {
         TrayCompanionPanelWindowCoverageTests.DesignSystemApplication.EnsureStarted();
         string folder = Path.Combine(Path.GetTempPath(), "clicky-guide-keys-" + Guid.NewGuid().ToString("N"));
@@ -155,12 +85,8 @@ public sealed class GuideSetupChaptersTests
             GuideTargetResolver resolver = new(() => [window], () => [Everywhere]);
             window.ShowPage(SettingsCatalog.ApiKeysPage);
             window.UpdateLayout();
-            Assert.NotNull(resolver.Resolve(KeysChapter.Steps(store.CurrentConfiguration)[0].Target));
             foreach (ApiKeySlot slot in store.CurrentConfiguration.ApiKeySlots())
                 Assert.True(resolver.Resolve(GuideTarget.Element("Setting." + slot.SettingName)) is not null, $"{slot.SettingName}'s row isn't on the API keys page.");
-            window.ShowPage(SettingsCatalog.MeetingsPage);
-            window.UpdateLayout();
-            Assert.NotNull(resolver.Resolve(KeysChapter.Steps(store.CurrentConfiguration)[2].Target));
             // Choose your AI's key step rings the answering API's row on the Answering page, scrolled into view.
             window.ShowPage(SettingsCatalog.AnsweringPage);
             window.UpdateLayout();
@@ -790,15 +716,12 @@ public sealed class GuideSetupActionsTests
             });
 
         actions[TalkChapter.ChangeShortcutActionId]();
-        actions[GuideActionIds.OpenKeySettings]();
-        actions[KeysChapter.OpenMeetingSettingsActionId]();
         actions[GuideActionIds.OpenApiSettings]();
-        Assert.Equal([SettingsCatalog.GeneralPage, SettingsCatalog.ApiKeysPage, SettingsCatalog.MeetingsPage, SettingsCatalog.AnsweringPage], openedPages);
-        Assert.Empty(published); // Not before the page is laid out.
+        Assert.Equal([SettingsCatalog.GeneralPage, SettingsCatalog.AnsweringPage], openedPages);
+        Assert.Equal(0, marks); // Not before the page is laid out.
         StaTestThread.DrainDispatcher();
-        Assert.Equal([new GuideSignal.SettingsOpened(SettingsCatalog.GeneralPage), new GuideSignal.SettingsOpened(SettingsCatalog.ApiKeysPage),
-            new GuideSignal.SettingsOpened(SettingsCatalog.MeetingsPage), new GuideSignal.SettingsOpened(SettingsCatalog.AnsweringPage)], published);
-        Assert.Equal(4, marks);
+        Assert.Empty(published);
+        Assert.Equal(2, marks);
 
         published.Clear();
         actions[GuideActionIds.CopyInstallCommand]();
@@ -834,6 +757,6 @@ public sealed class GuideSetupActionsTests
         }
         Assert.All(starts, start => Assert.Equal((TalkChapter.WoofLicenseUrl, true), (start.FileName, start.UseShellExecute)));
         Assert.Equal(2, starts.Count);
-        Assert.Equal(9, actions.Count);
+        Assert.Equal(7, actions.Count);
     });
 }

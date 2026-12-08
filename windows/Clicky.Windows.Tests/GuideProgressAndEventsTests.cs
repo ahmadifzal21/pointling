@@ -82,6 +82,7 @@ public sealed class GuideProgressAndEventsTests : IDisposable
         Assert.Equal([GuideChapterId.Welcome, GuideChapterId.Talk, GuideChapterId.Dictate, GuideChapterId.Meetings, GuideChapterId.Keys, GuideChapterId.SetUp],
             progress.ChaptersDone);
         Assert.Equal(GuideChapterId.SetUp, progress.ResumeChapter());
+        Assert.Empty(GuideChapters.Steps(GuideChapterId.Keys, new ClickyConfiguration())); // Kept so the old id loads, never walked.
         progress.Save(path);
         Assert.Contains("\"signIn\"", File.ReadAllText(path)); // An older build reads it too.
     }

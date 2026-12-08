@@ -9,8 +9,8 @@ using Clicky.Windows.Tray;
 namespace Clicky.Windows.Guide;
 
 /// <summary>
-/// What the Talk, Keys and Choose your AI chapters' card buttons do: open Settings at a page (then, once it is laid out, publish
-/// <see cref="GuideSignal.SettingsOpened"/> and scroll to and ring the step's row), copy the Claude Code install command, start a CLI's
+/// What the Talk and Pick your AI chapters' card buttons do: open Settings at a page (then, once it is laid out, scroll to and ring
+/// the step's row), copy the Claude Code install command, start a CLI's
 /// sign-in console, open the Codex docs.
 /// </summary>
 internal static class GuideSetupActions
@@ -21,8 +21,6 @@ internal static class GuideSetupActions
         Action markTargetAgain, Action<string> copyText, Func<CliTool, bool> launchSignIn)
     {
         register(TalkChapter.ChangeShortcutActionId, () => OpenSettings(SettingsCatalog.GeneralPage));
-        register(GuideActionIds.OpenKeySettings, () => OpenSettings(SettingsCatalog.ApiKeysPage));
-        register(KeysChapter.OpenMeetingSettingsActionId, () => OpenSettings(SettingsCatalog.MeetingsPage));
         register(GuideActionIds.OpenApiSettings, () => OpenSettings(SettingsCatalog.AnsweringPage));
         register(GuideActionIds.CopyInstallCommand, () =>
             signals.Publish(new GuideSignal.ButtonClicked(TryCopy(copyText) ? SignInChapter.CopiedButtonName : SignInChapter.CopyFailedButtonName)));
@@ -37,11 +35,7 @@ internal static class GuideSetupActions
         {
             openSettingsPage(page);
             // Loaded runs after the layout pass, so the page's rows have their places on screen.
-            dispatcher.BeginInvoke(() =>
-            {
-                signals.Publish(new GuideSignal.SettingsOpened(page));
-                markTargetAgain();
-            }, DispatcherPriority.Loaded);
+            dispatcher.BeginInvoke(markTargetAgain, DispatcherPriority.Loaded);
         }
     }
 

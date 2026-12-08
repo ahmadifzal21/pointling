@@ -77,7 +77,6 @@ internal sealed record GuideContext(ClickyConfiguration Configuration, CliSignIn
 internal static class GuideActionIds
 {
     public const string OpenNotepad = "openNotepad";
-    public const string OpenKeySettings = "openKeySettings";
     public const string CopyInstallCommand = "copyInstallCommand";
     public const string SignInClaude = "signInClaude";
     public const string SignInCodex = "signInCodex";
