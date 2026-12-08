@@ -197,18 +197,20 @@ the download page, not Pointling.
   and almost every native file Pointling ships needs it (checked 8 Dec: `onnxruntime.dll`, `onnxruntime-genai.dll`,
   `foundry_local.dll`, `foundry-local-host.exe`, and the whisper, ggml and llama files). Installing Microsoft's
   redistributable needs admin rights, and Velopack's option for it shows the same admin prompt the .NET step did. So
-  the release copies the six files they import beside `Pointling.exe` (Microsoft calls this app-local deployment;
+  the release copies the six files they import beside `Pointling.exe`, and into each subfolder whose native files
+  import them (Whisper's and LLamaSharp's DLLs under `runtimes\` load with their own folder searched instead of
+  Pointling's; checked 8 Dec with `NativeLibrary.TryLoad`) (Microsoft calls this app-local deployment;
   Visual Studio's redistribution terms allow it): `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`,
   `msvcp140_1.dll` and `msvcp140_atomic_wait.dll` from `VC\Redist\MSVC\<version>\x64\Microsoft.VC14*.CRT`, and
   `vcomp140.dll` from `...\x64\Microsoft.VC14*.OpenMP`. `release.yml` and `publish.ps1 -Installer` find those
   folders with `vswhere` by that pattern, never a fixed name: GitHub's build machine (image `windows-2025-vs2026`)
   has Visual Studio 2026 with the redistributable component, the owner's PC has Visual Studio 2022, and the folder
-  names carry the version (checked 8 Dec). The step fails if a folder is missing. Windows looks in the app's own
-  folder first, so these copies are used even where an older runtime is installed.
+  names carry the version (checked 8 Dec). The step fails if a folder is missing. Windows looks in a DLL's own
+  folder (or the app's) before System32, so these copies are used even where an older runtime is installed.
 - **A build check instead of a clean test PC.** The owner's PC already has .NET and the C++ runtime, and Windows 11
   Home has no Sandbox or Hyper-V. So after publish, a step reads the import list of every `.dll` and `.exe` in the
   folder (for example with Visual Studio's `dumpbin /dependents`) and fails if one imports a `vcruntime140*`,
-  `msvcp140*`, `vcomp140` or `concrt140` file the folder doesn't have. A package update that needs a new runtime
+  `msvcp140*`, `vcomp140` or `concrt140` file its own folder doesn't have. A package update that needs a new runtime
   file then breaks the build, not a client's PC. (Checked 8 Dec on a trial self-contained build: it needs the same
   six files. .NET's own native files, and WPF's private `vcruntime140_cor3.dll`, need only Windows.)
 - Measure and record in the PR: Setup size before (175 MB for 1.2.1) and after (expected +30 to 40 MB), and the
@@ -458,7 +460,8 @@ chapter, as today.
 10. Install uses the vendors' PowerShell commands, not winget (missing on some PCs).
 11. The meeting card offers This PC, ElevenLabs, AssemblyAI and Deepgram; compatible services stay in Settings.
 12. The version is 1.3.0.
-13. Microsoft's C++ runtime ships beside `Pointling.exe` (six files copied from Visual Studio at build time); a
+13. Microsoft's C++ runtime ships beside `Pointling.exe` and the native files in subfolders that import it (six
+    files copied from Visual Studio at build time); a
     build check and a "loaded from Pointling's own folder" check stand in for a clean test PC.
 14. New installs start with no backup AI and no separate hard-question AI; existing users keep their settings.
 15. A first tour left open keeps Pointling visible in screen shares until it's closed or Pointling exits; no time

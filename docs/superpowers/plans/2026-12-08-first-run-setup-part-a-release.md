@@ -19,7 +19,8 @@ Decisions:
 
 **Interfaces:**
 - Produces `add-cpp-runtime.ps1 -PublishFolder <folder>`: throws on any failure; on success prints
-  `Copied 6 C++ runtime files (<version>) from <crt> and <openmp>` and `Import check passed: <N> .dll/.exe files`.
+  `Copied 6 C++ runtime files (<version>) from <crt> and <openmp>`, one `Copied <file names> into <subfolder>` line per
+  subfolder that needed copies, and `Import check passed: <N> .dll/.exe files`.
 - Produces `-SelfTest`: prints the three paths it found, then `SELF-TEST PASSED`. Consumed by A2 and A3.
 
 - [ ] **Step 1: Write the failing self-check.** Write the `-SelfTest` block first. `Assert-Equal` is a plain helper that
@@ -55,10 +56,13 @@ Find-CppRuntimeFolders | Out-Host
   - Main run:
     1. Throw unless `$PublishFolder\Pointling.exe` exists.
     2. Copy the five CRT files and `vcomp140.dll` beside `Pointling.exe` with `-Force`; a missing source file throws.
-    3. Run `dumpbin /nologo /dependents` on every `.dll` and `.exe`, subfolders too (DLLs under `runtimes\` find the
-       runtime in the exe's folder). A non-zero exit code throws.
-    4. Throw if no file imports `vcruntime140*` at all (a parse that read nothing must not pass).
-    5. Throw listing every missing import, followed by "add it to the copy list here and to CREDITS.md".
+    3. Run `dumpbin /nologo /dependents` on every `.dll` and `.exe`, subfolders too. A non-zero exit code throws.
+    4. Copy into every other folder that holds a file importing any of the six the ones its files import (Ruling, 8
+       Dec: Whisper's and LLamaSharp's DLLs under `runtimes\` load through `NativeLibrary.TryLoad` with their own
+       folder searched instead of the exe's, so a copy beside the exe alone leaves them on System32's runtime or none).
+    5. Throw if no file imports `vcruntime140*` at all (a parse that read nothing must not pass).
+    6. Throw listing every import its own folder doesn't have, followed by "add it to the copy list here and to
+       CREDITS.md".
   - AGENTS.md row: `windows/add-cpp-runtime.ps1`, about 90 lines: what it copies and checks, `-SelfTest`, its two callers.
 - [ ] **Step 4: Run it and see it pass.** Same command. Expected: the CRT and OpenMP paths under `14.44.35112`, the
   dumpbin path, then `SELF-TEST PASSED`.
@@ -136,7 +140,7 @@ if ($yml -match '--framework|--self-contained false') { throw 'still framework-d
   - CREDITS.md, two rows in the Libraries table:
 ```
 | [.NET runtime](https://github.com/dotnet/runtime), [WPF](https://github.com/dotnet/wpf) and [Windows Forms](https://github.com/dotnet/winforms), shipped inside Pointling's installer | MIT |
-| Microsoft Visual C++ runtime (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `msvcp140_1.dll`, `msvcp140_atomic_wait.dll`, `vcomp140.dll`), copied from Visual Studio beside `Pointling.exe` | [Visual Studio redistribution terms](https://learn.microsoft.com/visualstudio/releases/2026/redistribution) |
+| Microsoft Visual C++ runtime (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `msvcp140_1.dll`, `msvcp140_atomic_wait.dll`, `vcomp140.dll`), copied from Visual Studio beside `Pointling.exe` and the native libraries that use them | [Visual Studio redistribution terms](https://learn.microsoft.com/visualstudio/releases/2026/redistribution) |
 ```
   - csproj comment: "`publish.ps1 -Giveaway`/`-Installer` and release.yml publish self-contained, with the C++ runtime
     files".

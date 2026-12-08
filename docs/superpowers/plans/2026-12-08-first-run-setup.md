@@ -49,7 +49,8 @@ with this plan; it holds the reasons.
    history and guide.json intact. The updater reads GitHub, so this can't be tried before the tag: Phase 7 has the
    owner update an installed 1.2.1 copy right after tagging, before telling anyone.
 2. **A PC with an older Visual C++ runtime installed.** Pointling must load its own copies. Phase 6 step 4 checks every
-   `vcruntime140*`, `msvcp140*` and `vcomp140` module comes from Pointling's folder.
+   `vcruntime140*`, `msvcp140*` and `vcomp140` module comes from Pointling's folder or its subfolders, after a
+   dictation (Whisper) and a clean-up run (LLamaSharp), whose DLLs under `runtimes\` search their own folder.
 3. **Claude Code or Codex installed while Pointling runs, from the user's own terminal.** The next question must work
    without a restart. Task C2's test covers the lookup every caller uses (`CliChatProcess`, `ClaudeSessionProcess`,
    `AgentJobManager`, the sign-in probe).
@@ -127,9 +128,9 @@ verify-clicky-windows skill with an isolated config. Record each result for the 
      build it without the owner's answer.
 4. **Self-contained build (A2):** `pwsh -File windows\publish.ps1 -Installer -Version 1.3.0-test -Smoke` (it moves the
    mouse) ends with `SMOKE PASSED`. Start `windows\publish\<sha>-selfcontained\Pointling.exe`, ask a question (it hears
-   and speaks), then run
+   and speaks), dictate a sentence (Whisper) with the clean-up model on (LLamaSharp), then run
    `(Get-Process Pointling).Modules | ? ModuleName -match '^(coreclr|vcruntime140|msvcp140|vcomp140)' | Select ModuleName, FileName`:
-   every path is in that folder, none in `Program Files\dotnet` or `System32`. Don't run the Setup on the owner's
+   every path is in that folder or its subfolders, none in `Program Files\dotnet` or `System32`. Don't run the Setup on the owner's
    account: it would replace an installed 1.2.1 that Review Focus 1 needs.
 5. **Install button (C3, C6):** only if the owner has a Windows account or PC without Claude Code or Codex: Install
    installs it and the card ticks without restarting Pointling. Otherwise rely on the C2 and C3 tests.
