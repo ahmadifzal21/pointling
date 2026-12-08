@@ -66,6 +66,7 @@ internal sealed class MeetingPanelWindow : Window
     private static readonly Brush TextBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xEC, 0xEE, 0xED)));
     private static readonly Brush QuietText = Frozen(new SolidColorBrush(Color.FromRgb(0xA4, 0xAA, 0xA7)));
     private static readonly Brush HoverWash = Frozen(new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)));
+    private static readonly Brush RecordingRed = Frozen(new SolidColorBrush(Color.FromRgb(0xF2, 0x6D, 0x6D)));
 
     private static Brush Frozen(Brush brush)
     {
@@ -94,6 +95,13 @@ internal sealed class MeetingPanelWindow : Window
     };
     private readonly TextBlock sourceText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button stopButton;
+    private readonly Button closeButton;
+    private readonly WrapPanel closeQuestionRow = new() { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly TextBlock closeQuestionText = new() { Foreground = TextBrush, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6) };
+    private readonly Button closeConfirmButton;
+    private readonly Button closeDismissButton;
+    /// <summary>Never cleared: after a failed save the window can only be saving, failed again or saved, and ✕ checks saved first.</summary>
+    private bool saveFailed;
     private readonly ToggleButton micToggle;
     private bool micMutedInCall;
     private readonly Button answerButton;
@@ -124,17 +132,28 @@ internal sealed class MeetingPanelWindow : Window
         SizeToContent = SizeToContent.Height;
         Width = 400;
 
-        TextBlock title = new() { Text = "● Meeting notes", Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0x6D, 0x6D)), FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        TextBlock title = new() { Text = "● Meeting notes", Foreground = RecordingRed, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         stopButton = PanelButton("Stop & save", StopOrOpenNotes);
-        DockPanel header = new() { LastChildFill = false, Cursor = Cursors.SizeAll };
+        // Transparent rather than none: the empty middle drags the window like the title does.
+        DockPanel header = new() { LastChildFill = false, Cursor = Cursors.SizeAll, Background = Brushes.Transparent };
         header.Children.Add(title);
         header.Children.Add(elapsedText);
+        closeButton = HeaderGlyphButton("\uE8BB", "Close meeting notes", RecordingRed, CloseOrAsk);
+        DockPanel.SetDock(closeButton, Dock.Right);
+        header.Children.Add(closeButton);
         Button minimizeButton = HeaderGlyphButton("\uE921", "Minimize meeting notes", TextBrush, () => WindowState = WindowState.Minimized);
         DockPanel.SetDock(minimizeButton, Dock.Right);
         header.Children.Add(minimizeButton);
         DockPanel.SetDock(stopButton, Dock.Right);
         header.Children.Add(stopButton);
         header.MouseLeftButtonDown += (_, _) => DragMove();
+        // The answers get their words only when ✕ asks: the guide tags whatever reads "Stop & save" when the meeting starts.
+        closeConfirmButton = PanelButton("", () => { if (saveFailed) Close(); else StopOrOpenNotes(); });
+        closeConfirmButton.Margin = new Thickness(0, 0, 8, 0);
+        closeDismissButton = PanelButton("", () => closeQuestionRow.Visibility = Visibility.Collapsed);
+        closeQuestionRow.Children.Add(closeQuestionText);
+        // One piece, so a row too narrow for the question and both answers wraps the answers together.
+        closeQuestionRow.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6), Children = { closeConfirmButton, closeDismissButton } });
 
         Button consentButton = PanelButton("Copy consent note", () => { });
         consentButton.Click += (_, _) => { if (actions.CopyText(ConsentNoteFor(CloudServiceName, ReadsNames))) SetStatus("Consent note copied: paste it in the meeting chat."); };
@@ -180,6 +199,7 @@ internal sealed class MeetingPanelWindow : Window
 
         StackPanel content = new();
         content.Children.Add(header);
+        content.Children.Add(closeQuestionRow);
         content.Children.Add(SourceButton()); // Its own row: beside the title, a long source line squeezed Stop & save to nothing.
         content.Children.Add(controls);
         content.Children.Add(suggestionList);
@@ -517,10 +537,37 @@ internal sealed class MeetingPanelWindow : Window
             Close();
             return;
         }
-        stopButton.IsEnabled = answerButton.IsEnabled = searchButton.IsEnabled = false;
-        SetStatus("Saving the transcript and writing the notes…");
+        ShowSaving();
         actions.Stop();
     }
+
+    /// <summary>Stop &amp; save was pressed, here or in the tray: ✕ is off until the save ends, so a failed save is never hidden.</summary>
+    public void ShowSaving()
+    {
+        stopButton.IsEnabled = answerButton.IsEnabled = searchButton.IsEnabled = closeButton.IsEnabled = false;
+        closeQuestionRow.Visibility = Visibility.Collapsed;
+        SetStatus("Saving the transcript and writing the notes…");
+    }
+
+    /// <summary>
+    /// ✕: once the notes are saved it closes the window without opening them; before that it asks in the row under the header
+    /// (a dialog would take focus from the call).
+    /// </summary>
+    private void CloseOrAsk()
+    {
+        if (savedNotesPath is not null)
+        {
+            Close();
+            return;
+        }
+        (closeQuestionText.Text, closeConfirmButton.Content, closeDismissButton.Content) = saveFailed
+            ? ("Your notes aren't saved. Close anyway?", "Close anyway", "Keep open")
+            : ("Stop and save your notes?", "Stop & save", "Keep running");
+        closeQuestionRow.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>What ✕'s row asks while it shows, else null.</summary>
+    internal string? CloseQuestion => closeQuestionRow.Visibility == Visibility.Visible ? closeQuestionText.Text : null;
 
     /// <summary>The meeting has ended and its notes are saved: the panel offers them.</summary>
     public void ShowSaved(string notesFilePath)
@@ -528,14 +575,15 @@ internal sealed class MeetingPanelWindow : Window
         savedNotesPath = notesFilePath;
         SetStatus($"Notes saved: {notesFilePath}");
         stopButton.Content = "Open notes";
-        stopButton.IsEnabled = true;
+        stopButton.IsEnabled = closeButton.IsEnabled = true;
     }
 
     /// <summary>Saving failed (a full disk, a locked folder): Stop can be tried again, and saves the same notes.</summary>
     public void ShowSaveFailed(string message)
     {
+        saveFailed = true;
         SetStatus($"Couldn't save the notes: {message.TrimEnd('.')}. Press Stop & save to try again.");
-        stopButton.IsEnabled = true;
+        stopButton.IsEnabled = closeButton.IsEnabled = true;
     }
 
     protected override void OnSourceInitialized(EventArgs eventArgs)

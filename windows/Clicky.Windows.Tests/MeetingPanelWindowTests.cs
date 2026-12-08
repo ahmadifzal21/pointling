@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
+using Clicky.Windows.Guide;
 using Clicky.Windows.Meeting;
 
 namespace Clicky.Windows.Tests;
@@ -467,6 +468,54 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
+    public void Close_WhileRunning_AsksInARow_ItsStopAndSaveIsTodays_ThenClosesOnceSaved() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        GuideMeetingPanel.Watch(rig.Panel, _ => { }); // As at meeting start. (Task C10 drops the second argument.)
+        Button close = rig.Named("Close meeting notes");
+        Assert.Equal("\uE8BB", close.Content);
+        Assert.Equal("Close meeting notes", close.ToolTip);
+        Assert.Equal(Color.FromRgb(0xF2, 0x6D, 0x6D), HoverForeground(close)); // ✕ turns red.
+        Click(close);
+        Assert.Equal("Stop and save your notes?", rig.Panel.CloseQuestion);
+        Assert.Single(Descendants<Button>(rig.Panel), button => AutomationProperties.GetAutomationId(button) == GuideMeetingPanel.StopId); // The tour's target stays the header's.
+        Click(rig.Button("Keep running"));
+        Assert.Null(rig.Panel.CloseQuestion);
+        Assert.Empty(rig.Calls);
+        Click(close);
+        Click(Descendants<Button>(rig.Panel).Last(button => button.Content as string == "Stop & save"));
+        Assert.Equal(["stop"], rig.Calls);
+        Assert.Equal("Saving the transcript and writing the notes…", rig.Panel.Status);
+        Assert.Null(rig.Panel.CloseQuestion);
+        Assert.False(close.IsEnabled);
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md");
+        Assert.True(rig.Panel.IsVisible); // Stays until ✕ or Open notes.
+        Click(close);
+        Assert.False(rig.Panel.IsVisible);
+        Assert.Empty(rig.Opened);
+    });
+
+    [Fact]
+    public void Close_IsOffWhileSaving_FromTheTrayToo_AndAfterAFailedSaveAsksFirst() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        Button close = rig.Named("Close meeting notes");
+        rig.Panel.ShowSaving(); // The tray's Stop meeting notes.
+        Assert.False(close.IsEnabled);
+        Assert.False(rig.Button("Stop & save").IsEnabled);
+        rig.Panel.ShowSaveFailed("disk full");
+        Assert.True(close.IsEnabled);
+        Click(close);
+        Assert.Equal("Your notes aren't saved. Close anyway?", rig.Panel.CloseQuestion);
+        Click(rig.Button("Keep open"));
+        Assert.Null(rig.Panel.CloseQuestion);
+        Click(close);
+        Click(rig.Button("Close anyway"));
+        Assert.False(rig.Panel.IsVisible);
+        Assert.Empty(rig.Calls);
+    });
+
+    [Fact]
     public void TheHeader_KeepsStopAndSaveAndItsButtonsWhole_WithTheLongestSourceAndElapsedTime() => StaTestThread.Run(() =>
     {
         Rig rig = new();
@@ -474,6 +523,7 @@ public sealed class MeetingPanelWindowTests
         rig.Panel.SetElapsed(TimeSpan.FromSeconds(5025)); // 1:23:45
         Button stop = rig.Button("Stop & save");
         Button minimize = rig.Named("Minimize meeting notes");
+        Button close = rig.Named("Close meeting notes");
         void AssertWhole(Button button)
         {
             rig.Panel.UpdateLayout();
@@ -484,9 +534,11 @@ public sealed class MeetingPanelWindowTests
         }
         AssertWhole(stop);
         AssertWhole(minimize);
+        AssertWhole(close);
         rig.Panel.ShowSaved(@"D:\meetings\notes.md"); // Open notes takes Stop & save's place.
         AssertWhole(stop);
         AssertWhole(minimize);
+        AssertWhole(close);
         rig.Panel.Close();
     });
 

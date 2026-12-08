@@ -56,7 +56,11 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
 
     public void Toggle()
     {
-        if (run is { } running) _ = StopAsync(running);
+        if (run is { } running)
+        {
+            running.Panel?.ShowSaving(); // As after the panel's own Stop & save: its ✕ stays off until the save ends.
+            _ = StopAsync(running);
+        }
         else Start();
     }
 

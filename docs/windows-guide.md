@@ -188,6 +188,10 @@ keyboard from your call and never shows in a screen share. **Stop & save** ends 
 **Open notes** then opens them. **–** sends the window to the taskbar (its button is **Pointling meeting notes**)
 while the notes keep running; click that button to bring it back where it was.
 
+**✕** asks first while the meeting runs: **Stop & save**, or **Keep running**. It's greyed out while the notes save; if
+saving failed it asks again (**Close anyway** or **Keep open**); once they're saved it just closes the window. The tray's
+**Stop meeting notes** still stops and saves at once.
+
 ### Looking back at a conversation
 
 Rest the pointer at the **top centre of your main screen**. A thin bar appears and fills over half a second, then the
