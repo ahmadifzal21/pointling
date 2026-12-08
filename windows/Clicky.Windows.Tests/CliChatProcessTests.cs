@@ -154,6 +154,46 @@ public class CliChatProcessTests
         Assert.Equal(2, Assert.Throws<System.ComponentModel.Win32Exception>(() => CliChatProcess.ResolveForStart("pointling-no-such-cli")).NativeErrorCode);
     }
 
+    [Fact]
+    public void ResolveForStart_FindsAProgramInstalledSinceStart_OnTheSavedPathsThenLocalBin_AndKeepsAFullPath()
+    {
+        string processDirectory = Directory.CreateTempSubdirectory("clicky-path-").FullName;
+        string userDirectory = Directory.CreateTempSubdirectory("clicky-path-").FullName;
+        string machineDirectory = Directory.CreateTempSubdirectory("clicky-path-").FullName;
+        string profile = Directory.CreateTempSubdirectory("clicky-path-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(profile, ".local", "bin"));
+            File.WriteAllText(Path.Combine(userDirectory, "codex.exe"), "");
+            File.WriteAllText(Path.Combine(machineDirectory, "tool.exe"), "");
+            File.WriteAllText(Path.Combine(profile, ".local", "bin", "claude.exe"), "");
+            Func<string, EnvironmentVariableTarget, string?> environment = (name, target) => (name, target) switch
+            {
+                ("PATH", EnvironmentVariableTarget.Process) => processDirectory,
+                ("PATH", EnvironmentVariableTarget.User) => userDirectory,
+                ("PATH", EnvironmentVariableTarget.Machine) => machineDirectory,
+                ("USERPROFILE", EnvironmentVariableTarget.Process) => profile,
+                _ => null,
+            };
+
+            Assert.Equal(Path.Combine(userDirectory, "codex.exe"), CliChatProcess.ResolveForStart("codex", environment));
+            Assert.Equal(Path.Combine(machineDirectory, "tool.exe"), CliChatProcess.ResolveForStart("tool", environment));
+            Assert.Equal(Path.Combine(profile, ".local", "bin", "claude.exe"), CliChatProcess.ResolveForStart("claude", environment));
+
+            File.WriteAllText(Path.Combine(processDirectory, "codex.exe"), "");
+            Assert.Equal(Path.Combine(processDirectory, "codex.exe"), CliChatProcess.ResolveForStart("codex", environment));
+            Assert.Equal(@"C:\tools\codex.exe", CliChatProcess.ResolveForStart(@"C:\tools\codex.exe", environment));
+            // No profile: no relative .local\bin.
+            Assert.Equal(2, Assert.Throws<System.ComponentModel.Win32Exception>(
+                () => CliChatProcess.ResolveForStart("claude", (n, _) => n == "PATH" ? processDirectory : null)).NativeErrorCode);
+        }
+        finally
+        {
+            foreach (string directory in new[] { processDirectory, userDirectory, machineDirectory, profile })
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("opus", true)]
     [InlineData("claude-sonnet-4.5", true)]

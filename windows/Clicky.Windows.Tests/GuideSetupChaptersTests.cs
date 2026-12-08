@@ -467,7 +467,7 @@ public sealed class GuideSetupChaptersTests
 
         public WatcherRig(Func<TimeSpan, CancellationToken, Task>? pollDelay = null, TimeProvider? clock = null, bool anthropicKeySet = false)
         {
-            CliSignInProbe probe = new(() => Configuration, Clis.RunAsync, name => name == "ANTHROPIC_API_KEY" && anthropicKeySet ? "set" : null)
+            CliSignInProbe probe = new(() => Configuration, Clis.RunAsync, (name, _) => name == "ANTHROPIC_API_KEY" && anthropicKeySet ? "set" : null)
             {
                 Delay = pollDelay ?? ((_, cancellationToken) => Task.Delay(1, cancellationToken)),
                 TimeProvider = clock ?? TimeProvider.System

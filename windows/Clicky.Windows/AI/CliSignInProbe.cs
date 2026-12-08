@@ -35,7 +35,7 @@ internal delegate Task<(string Output, int ExitCode)> CliCommandRunner(
 /// PATH the way the chat backends find it. Output it doesn't recognise is <see cref="CliSignIn.Unknown"/>, never a guess.
 /// </summary>
 internal sealed class CliSignInProbe(Func<ClickyConfiguration> getConfiguration, CliCommandRunner? runCommand = null,
-    Func<string, string?>? getEnvironmentVariable = null, Func<string>? getSystemDirectory = null)
+    Func<string, EnvironmentVariableTarget, string?>? getEnvironmentVariable = null, Func<string>? getSystemDirectory = null)
 {
     public static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
@@ -45,7 +45,7 @@ internal sealed class CliSignInProbe(Func<ClickyConfiguration> getConfiguration,
     /// <summary>PowerShell ends a single-quoted string at any of these (curly quotes too); doubling one keeps it literal.</summary>
     private static readonly Regex SingleQuoteMarks = new("['‘’‚‛]", RegexOptions.CultureInvariant);
     private readonly CliCommandRunner runCommand = runCommand ?? RunProcessAsync;
-    private readonly Func<string, string?> getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
+    private readonly Func<string, EnvironmentVariableTarget, string?> getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
     private readonly Func<string> getSystemDirectory = getSystemDirectory ?? (() => Environment.SystemDirectory);
 
     /// <summary>Waits between polls; tests replace it (with <see cref="TimeProvider"/>) so 15 minutes pass at once.</summary>
@@ -102,7 +102,7 @@ internal sealed class CliSignInProbe(Func<ClickyConfiguration> getConfiguration,
     /// </summary>
     internal ProcessStartInfo BuildSignInStartInfo(CliTool tool)
     {
-        string cliPath = CliChatProcess.ResolveExecutablePath(GetExecutablePath(tool), getEnvironmentVariable("PATH"));
+        string cliPath = CliChatProcess.ResolveExecutablePath(GetExecutablePath(tool), CliChatProcess.ProgramSearchPath(getEnvironmentVariable));
         string loginCommand = tool == CliTool.ClaudeCode ? "auth login" : "login";
         var startInfo = new ProcessStartInfo(Path.Combine(getSystemDirectory(), "WindowsPowerShell", "v1.0", "powershell.exe"))
         {
@@ -147,7 +147,7 @@ internal sealed class CliSignInProbe(Func<ClickyConfiguration> getConfiguration,
         ? getConfiguration().ClaudeCodeCli.ExecutablePath
         : getConfiguration().CodexCli.ExecutablePath;
 
-    private bool IsSet(string variableName) => !string.IsNullOrWhiteSpace(getEnvironmentVariable(variableName));
+    private bool IsSet(string variableName) => !string.IsNullOrWhiteSpace(getEnvironmentVariable(variableName, EnvironmentVariableTarget.Process));
 
     private async Task<(string Output, int ExitCode)?> RunOrNullOnTimeoutAsync(
         string executablePath, string[] arguments, CancellationToken cancellationToken)

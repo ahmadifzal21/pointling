@@ -181,9 +181,20 @@ internal sealed partial class CliChatProcess : IDisposable
     /// The full path to start, or "not found" (error 2, which the backends already report): given a bare name, CreateProcess
     /// would also look in Pointling's own folder and the current directory, where a planted claude.exe could wait.
     /// </summary>
-    internal static string ResolveForStart(string fileName)
+    internal static string ResolveForStart(string fileName) => ResolveForStart(fileName, Environment.GetEnvironmentVariable);
+
+    /// <summary>
+    /// The saved User and Machine PATH are read fresh on every lookup, so a CLI installed since Pointling started is found;
+    /// %USERPROFILE%\.local\bin is where Claude Code's native installer puts claude.exe.
+    /// </summary>
+    internal static string ProgramSearchPath(Func<string, EnvironmentVariableTarget, string?> getEnvironmentVariable) =>
+        string.Join(Path.PathSeparator, getEnvironmentVariable("PATH", EnvironmentVariableTarget.Process),
+            getEnvironmentVariable("PATH", EnvironmentVariableTarget.User), getEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine),
+            getEnvironmentVariable("USERPROFILE", EnvironmentVariableTarget.Process) is { Length: > 0 } profile ? Path.Combine(profile, ".local", "bin") : null);
+
+    internal static string ResolveForStart(string fileName, Func<string, EnvironmentVariableTarget, string?> getEnvironmentVariable)
     {
-        string resolved = ResolveExecutablePath(fileName, Environment.GetEnvironmentVariable("PATH"));
+        string resolved = ResolveExecutablePath(fileName, ProgramSearchPath(getEnvironmentVariable));
         return Path.IsPathRooted(resolved) ? resolved : throw new Win32Exception(2, $"{fileName} wasn't found on PATH.");
     }
 

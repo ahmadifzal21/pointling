@@ -45,7 +45,7 @@ public sealed class CliSignInProbeTests
 
     private static CliSignInProbe CreateProbe(FakeRunner runner, Dictionary<string, string>? environment = null, ClickyConfiguration? configuration = null) =>
         new(() => configuration ?? new ClickyConfiguration(), runner.RunAsync,
-            variableName => environment is not null && environment.TryGetValue(variableName, out string? value) ? value : null);
+            (variableName, _) => environment is not null && environment.TryGetValue(variableName, out string? value) ? value : null);
 
     [Fact]
     public async Task BothInstalledAndSignedIn_ReportsVersionsAndSignedIn_UsingEachCliStatusCommandWithTheTimeout()
@@ -182,7 +182,7 @@ public sealed class CliSignInProbeTests
     {
         ManualClock clock = new();
         List<TimeSpan> delays = [];
-        CliSignInProbe probe = new(() => new ClickyConfiguration(), runner.RunAsync, _ => null)
+        CliSignInProbe probe = new(() => new ClickyConfiguration(), runner.RunAsync, (_, _) => null)
         {
             TimeProvider = clock,
             Delay = (delay, _) =>
@@ -227,7 +227,7 @@ public sealed class CliSignInProbeTests
     {
         FakeRunner runner = BothSignedIn().Reply("codex login status", "Not logged in", exitCode: 1);
         using CancellationTokenSource cancellation = new();
-        CliSignInProbe probe = new(() => new ClickyConfiguration(), runner.RunAsync, _ => null)
+        CliSignInProbe probe = new(() => new ClickyConfiguration(), runner.RunAsync, (_, _) => null)
         {
             Delay = (_, _) =>
             {
@@ -243,7 +243,7 @@ public sealed class CliSignInProbeTests
     public void SignIn_RunsEachCliOwnLoginInAVisibleWindow()
     {
         CliSignInProbe probe = new(() => new ClickyConfiguration { CodexCli = { ExecutablePath = "C:\\Program Files\\it's $here\u2019\\codex.cmd" } },
-            getEnvironmentVariable: _ => "", getSystemDirectory: () => @"C:\Windows\System32");
+            getEnvironmentVariable: (_, _) => "", getSystemDirectory: () => @"C:\Windows\System32");
 
         // PowerShell with -NoExit keeps the window open after the login ends, so a failed login's error stays readable.
         var claudeStartInfo = probe.BuildSignInStartInfo(CliTool.ClaudeCode);
@@ -256,6 +256,22 @@ public sealed class CliSignInProbeTests
         // A path with spaces, quotes (PowerShell also ends a string at a curly one) and a $ stays one literal path: each quote doubled.
         var codexStartInfo = probe.BuildSignInStartInfo(CliTool.Codex);
         Assert.Equal(["-NoExit", "-NoLogo", "-Command", "& 'C:\\Program Files\\it''s $here\u2019\u2019\\codex.cmd' login"], codexStartInfo.ArgumentList);
+
+        // Claude Code's native installer puts claude.exe in the profile's .local\bin, which an older PATH doesn't list.
+        string profile = Directory.CreateTempSubdirectory("clicky-profile-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(profile, ".local", "bin"));
+            File.WriteAllText(Path.Combine(profile, ".local", "bin", "claude.exe"), "");
+            CliSignInProbe installedProbe = new(() => new ClickyConfiguration(),
+                getEnvironmentVariable: (name, _) => name == "USERPROFILE" ? profile : "", getSystemDirectory: () => @"C:\Windows\System32");
+            Assert.Equal(["-NoExit", "-NoLogo", "-Command", $"& '{Path.Combine(profile, ".local", "bin", "claude.exe")}' auth login"],
+                installedProbe.BuildSignInStartInfo(CliTool.ClaudeCode).ArgumentList);
+        }
+        finally
+        {
+            Directory.Delete(profile, recursive: true);
+        }
     }
 
     [Fact]
