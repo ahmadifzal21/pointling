@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Windows.Threading;
 using Clicky.Windows.AI;
 using Clicky.Windows.Guide.Chapters;
@@ -10,24 +9,21 @@ namespace Clicky.Windows.Guide;
 
 /// <summary>
 /// What the Talk and Pick your AI chapters' card buttons do: open Settings at a page (then, once it is laid out, scroll to and ring
-/// the step's row), copy the Claude Code install command, start a CLI's
-/// sign-in console, open the Codex docs.
+/// the step's row), start a CLI's installer or its sign-in console.
 /// </summary>
 internal static class GuideSetupActions
 {
     /// <param name="register"><see cref="ClickyGuide.RegisterAction"/>.</param>
     /// <param name="markTargetAgain"><see cref="GuidePresenter.MarkTargetAgain"/>.</param>
-    public static void Register(Action<string, Action> register, GuideSignalHub signals, Dispatcher dispatcher, Action<string> openSettingsPage,
-        Action markTargetAgain, Action<string> copyText, Func<CliTool, bool> launchSignIn)
+    public static void Register(Action<string, Action> register, Dispatcher dispatcher, Action<string> openSettingsPage,
+        Action markTargetAgain, Func<CliTool, bool> launchInstall, Func<CliTool, bool> launchSignIn)
     {
         register(TalkChapter.ChangeShortcutActionId, () => OpenSettings(SettingsCatalog.GeneralPage));
         register(GuideActionIds.OpenApiSettings, () => OpenSettings(SettingsCatalog.AnsweringPage));
-        register(GuideActionIds.CopyInstallCommand, () =>
-            signals.Publish(new GuideSignal.ButtonClicked(TryCopy(copyText) ? SignInChapter.CopiedButtonName : SignInChapter.CopyFailedButtonName)));
+        register(GuideActionIds.InstallClaude, () => launchInstall(CliTool.ClaudeCode));
+        register(GuideActionIds.InstallCodex, () => launchInstall(CliTool.Codex));
         register(GuideActionIds.SignInClaude, () => launchSignIn(CliTool.ClaudeCode));
         register(GuideActionIds.SignInCodex, () => launchSignIn(CliTool.Codex));
-        register(GuideActionIds.OpenCodexDocs, () =>
-            BackendRoutingPickerRows.StartProcess(new ProcessStartInfo(SignInChapter.CodexDocsUrl) { UseShellExecute = true })?.Dispose());
         register(TalkChapter.OpenWoofLicenseActionId, () =>
             BackendRoutingPickerRows.StartProcess(new ProcessStartInfo(TalkChapter.WoofLicenseUrl) { UseShellExecute = true })?.Dispose());
 
@@ -36,20 +32,6 @@ internal static class GuideSetupActions
             openSettingsPage(page);
             // Loaded runs after the layout pass, so the page's rows have their places on screen.
             dispatcher.BeginInvoke(markTargetAgain, DispatcherPriority.Loaded);
-        }
-    }
-
-    /// <summary>Another app holding the clipboard makes setting it fail now and then.</summary>
-    private static bool TryCopy(Action<string> copyText)
-    {
-        try
-        {
-            copyText(SignInChapter.InstallCommand);
-            return true;
-        }
-        catch (ExternalException)
-        {
-            return false;
         }
     }
 }

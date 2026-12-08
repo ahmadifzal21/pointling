@@ -107,7 +107,7 @@ public sealed class GuideCardWindowTests
         card.Close();
 
         GuideCardWindow unwired = new(Animated);
-        unwired.ShowStep(Content(HoldStep with { Action = new GuideAction("Copy", GuideActionIds.CopyInstallCommand) }), celebrate: false);
+        unwired.ShowStep(Content(HoldStep with { Action = new GuideAction("Install", GuideActionIds.InstallClaude) }), celebrate: false);
         Click(unwired.ActionButton); // Nobody listening: nothing happens.
         unwired.Close();
     });
