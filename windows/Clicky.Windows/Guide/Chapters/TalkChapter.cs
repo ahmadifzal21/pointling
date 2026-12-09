@@ -4,10 +4,13 @@ using Clicky.Windows.Input;
 namespace Clicky.Windows.Guide.Chapters;
 
 /// <summary>
-/// Chapter 1, talk to Clicky: hold to talk, watch it point, hands-free, then typing. Each step is done by doing it.
+/// The "Try it: talk" chapter: hold to talk (done when Pointling answers or points), hands-free, then typing. Each step is
+/// done by doing it.
 /// </summary>
 internal static class TalkChapter
 {
+    public const string HoldToTalkStepId = "1.1";
+
     /// <summary>Opens Settings at General, where the push-to-talk shortcut is.</summary>
     public const string ChangeShortcutActionId = "openShortcutSettings";
 
@@ -17,22 +20,10 @@ internal static class TalkChapter
         string talkShortcut = string.Join(" + ", talkKeys);
         return
         [
-            new("1.1", "Hold to talk", $"Hold {talkShortcut}, ask \"What's on my screen?\", then let go.")
+            new(HoldToTalkStepId, "Hold to talk", $"Hold {talkShortcut}, ask \"What's on my screen?\", then let go. Pointling answers out loud and points at what it means.")
             {
                 Keys = talkKeys,
                 Action = new GuideAction("Change shortcut", ChangeShortcutActionId),
-                IsDone = signal => signal is GuideSignal.TranscriptReady { Transcript.Length: > 0 },
-                StuckHint = signal => signal switch
-                {
-                    GuideSignal.GestureAction { Action: PushToTalkGestureAction.StopAndDiscard } => "Keep holding while you talk.",
-                    GuideSignal.TurnFailed failed => failed.Text,
-                    GuideSignal.NoTalkKeyYet => "Keys not working? Press Change shortcut to pick others.",
-                    GuideSignal.ModelProgress progress => progress.Status,
-                    _ => null
-                }
-            },
-            new("1.2", "Watch it point", "Pointling answers out loud and flies to what it means.")
-            {
                 IsDone = signal => signal is GuideSignal.PointerLanded or GuideSignal.TurnEnded { Answered: true },
                 // A main AI that can't answer (a missing or signed-out CLI, an API without an address or model): choose and set
                 // it up first, then come back and ask again. The pre-flight probe finds that out before the question fails.
@@ -42,7 +33,14 @@ internal static class TalkChapter
                     GuideSignal.CliReportReady ready when !SignInChapter.IsReady(configuration.JobRouting.Answer, configuration, ready.Report) => GuideChapterId.SetUp,
                     _ => null
                 },
-                StuckHint = signal => (signal as GuideSignal.TurnFailed)?.Text
+                StuckHint = signal => signal switch
+                {
+                    GuideSignal.GestureAction { Action: PushToTalkGestureAction.StopAndDiscard } => "Keep holding while you talk.",
+                    GuideSignal.TurnFailed failed => failed.Text,
+                    GuideSignal.NoTalkKeyYet => "Keys not working? Press Change shortcut to pick others.",
+                    GuideSignal.ModelProgress progress => progress.Status,
+                    _ => null
+                }
             },
             new("1.3", "Talk hands-free", $"Tap {talkShortcut} twice, talk, then tap once to send. Press it while Pointling speaks to stop it.")
             {

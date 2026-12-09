@@ -42,26 +42,26 @@ public sealed class GuideSetupChaptersTests
     }
 
     [Fact]
-    public void WatchItPoint_DivertsToPickYourAi_WhenThePreflightFindsTheMainAiCantAnswer()
+    public void HoldToTalk_DivertsToPickYourAi_WhenThePreflightFindsTheMainAiCantAnswer()
     {
-        GuideStep watch = TalkChapter.Steps(DefaultConfiguration)[1]; // Claude Code answers.
+        GuideStep hold = TalkChapter.Steps(DefaultConfiguration)[0]; // Claude Code answers.
         CliStatus codexIn = Status(CliTool.Codex, true, CliSignIn.SignedIn);
-        Assert.Equal(GuideChapterId.SetUp, watch.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, false), codexIn))));
-        Assert.Equal(GuideChapterId.SetUp, watch.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedOut), codexIn))));
+        Assert.Equal(GuideChapterId.SetUp, hold.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, false), codexIn))));
+        Assert.Equal(GuideChapterId.SetUp, hold.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedOut), codexIn))));
         // An older CLI that can't say whether it's signed in (Unknown) may still answer: no detour.
-        Assert.Null(watch.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, true), Status(CliTool.Codex, false)))));
+        Assert.Null(hold.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, true), Status(CliTool.Codex, false)))));
 
         ClickyConfiguration api = new() { JobRouting = { Answer = ChatBackendKind.ApiEndpoint } };
         CliSignInReport noClis = Report(Status(CliTool.ClaudeCode, false), Status(CliTool.Codex, false));
-        Assert.Equal(GuideChapterId.SetUp, TalkChapter.Steps(api)[1].DivertTo(new GuideSignal.CliReportReady(noClis))); // No model yet.
+        Assert.Equal(GuideChapterId.SetUp, TalkChapter.Steps(api)[0].DivertTo(new GuideSignal.CliReportReady(noClis))); // No model yet.
         api.ApiEndpoint.Model = "a-vision-model";
-        Assert.Null(TalkChapter.Steps(api)[1].DivertTo(new GuideSignal.CliReportReady(noClis)));
+        Assert.Null(TalkChapter.Steps(api)[0].DivertTo(new GuideSignal.CliReportReady(noClis)));
     }
 
     [Fact]
     public void PreferTyping_PointsAtTheTray_AndIsDoneWhenATypedTurnStarts()
     {
-        GuideStep typing = TalkChapter.Steps(DefaultConfiguration)[3];
+        GuideStep typing = TalkChapter.Steps(DefaultConfiguration)[2];
         Assert.Equal(("1.4", "Prefer typing?"), (typing.Id, typing.Title));
         Assert.Contains("Shift+Enter sends", typing.Body);
         Assert.Equal(GuideTarget.TrayIcon, typing.Target);
@@ -436,7 +436,7 @@ public sealed class GuideSetupChaptersTests
     public void HoldToTalk_HintsAfter20Seconds_UnlessTheKeysGoDownOrTheStepChanges() => StaTestThread.Run(() =>
     {
         WatcherRig rig = new();
-        rig.Configuration.JobRouting.Answer = ChatBackendKind.ApiEndpoint; // Set up: the pre-flight on 1.2 finds nothing to fix.
+        rig.Configuration.JobRouting.Answer = ChatBackendKind.ApiEndpoint; // Set up: the pre-flight on 1.1 finds nothing to fix.
         rig.Configuration.ApiEndpoint.Model = "a-vision-model";
         rig.TalkKeyDelay = _ => Task.CompletedTask;
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
@@ -444,7 +444,8 @@ public sealed class GuideSetupChaptersTests
         Assert.Equal("Keys not working? Press Change shortcut to pick others.", rig.Runner.CurrentHint);
         Assert.Equal([GuideStepWatcher.NoTalkKeyDelay], rig.Delays);
 
-        // The keys going down means they work: the wait stops.
+        // The keys going down means they work: the wait stops, and the pre-flight carries on.
+        rig.Published.Clear();
         rig.TalkKeyDelay = cancellationToken => Task.Delay(Timeout.Infinite, cancellationToken);
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
         Task waiting = rig.Watcher.Watching;
@@ -453,6 +454,7 @@ public sealed class GuideSetupChaptersTests
         rig.Signals.Publish(new GuideSignal.ShortcutHeld(true));
         StaTestThread.WaitFor(waiting);
         Assert.Null(rig.Runner.CurrentHint);
+        Assert.Contains(rig.Published, signal => signal is GuideSignal.CliReportReady);
 
         // A delay that ends after the step changed says nothing.
         rig.Published.Clear();
@@ -461,19 +463,18 @@ public sealed class GuideSetupChaptersTests
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
         Task lateWaiting = rig.Watcher.Watching;
         rig.Runner.Next();
-        rig.Signals.Publish(new GuideSignal.ShortcutHeld(true)); // On 1.2 the keys change nothing.
+        rig.Signals.Publish(new GuideSignal.ShortcutHeld(true)); // On 1.3 the keys change nothing.
         late.SetResult();
         StaTestThread.WaitFor(lateWaiting);
-        Assert.Equal(("1.2", null), (rig.StepId, rig.Runner.CurrentHint));
+        Assert.Equal(("1.3", null), (rig.StepId, rig.Runner.CurrentHint));
         Assert.DoesNotContain(rig.Published, signal => signal is GuideSignal.NoTalkKeyYet);
     });
 
     [Fact]
-    public void ThePreflight_DivertsWatchItPointToPickYourAi_OncePerStart_WhenTheMainAiCantAnswer() => StaTestThread.Run(() =>
+    public void ThePreflight_DivertsHoldToTalkToPickYourAi_OncePerStart_WhenTheMainAiCantAnswer() => StaTestThread.Run(() =>
     {
-        WatcherRig rig = new(); // Claude Code answers; nothing is installed.
+        WatcherRig rig = new() { TalkKeyDelay = _ => Task.CompletedTask }; // Claude Code answers; nothing is installed.
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
-        rig.Runner.Next();
         rig.Settle();
         Assert.Equal((GuideChapterId.SetUp, "5.1"), (rig.Runner.CurrentChapter, rig.StepId));
 
@@ -481,28 +482,46 @@ public sealed class GuideSetupChaptersTests
         int calls = rig.Clis.Calls;
         rig.Runner.SkipChapter();
         rig.Settle();
-        Assert.Equal((GuideChapterId.Talk, "1.2", calls), (rig.Runner.CurrentChapter, rig.StepId, rig.Clis.Calls));
+        Assert.Equal((GuideChapterId.Talk, TalkChapter.HoldToTalkStepId, calls), (rig.Runner.CurrentChapter, rig.StepId, rig.Clis.Calls));
 
         // A fresh start checks again; Codex signed in answers, so it stays.
         rig.Clis.CodexInstalled = rig.Clis.CodexSignedIn = true;
         rig.Configuration.JobRouting.Answer = ChatBackendKind.CodexCli;
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
-        rig.Runner.Next();
         rig.Settle();
         Assert.True(rig.Clis.Calls > calls);
-        Assert.Equal((GuideChapterId.Talk, "1.2"), (rig.Runner.CurrentChapter, rig.StepId));
+        Assert.Equal((GuideChapterId.Talk, TalkChapter.HoldToTalkStepId), (rig.Runner.CurrentChapter, rig.StepId));
 
         // The API answers: it needs an address and a model, not a CLI.
         rig.Configuration.JobRouting.Answer = ChatBackendKind.ApiEndpoint;
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
-        rig.Runner.Next();
         rig.Settle();
         Assert.Equal((GuideChapterId.SetUp, "5.1"), (rig.Runner.CurrentChapter, rig.StepId));
         rig.Configuration.ApiEndpoint.Model = "a-vision-model";
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
-        rig.Runner.Next();
         rig.Settle();
-        Assert.Equal((GuideChapterId.Talk, "1.2"), (rig.Runner.CurrentChapter, rig.StepId));
+        Assert.Equal((GuideChapterId.Talk, TalkChapter.HoldToTalkStepId), (rig.Runner.CurrentChapter, rig.StepId));
+        rig.Runner.Close();
+    });
+
+    [Fact]
+    public void ADivert_RerunsSetUp_WithoutTheCardsChosenThisTour_ThenBackToHoldToTalk() => StaTestThread.Run(() =>
+    {
+        WatcherRig rig = new() { TalkKeyDelay = _ => Task.CompletedTask }; // Claude Code answers; nothing is installed.
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
+        rig.Settle();
+        Assert.Equal(5, rig.Runner.StepCount); // Pick your AI, install, sign in, the voice, meeting transcripts.
+        rig.Signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.VoiceStepId, SetUpChapter.KokoroChoice));
+        rig.Signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.MeetingTranscriptsStepId, MeetingTranscriptionSettings.LocalProvider));
+        Assert.Equal(5, rig.Runner.StepCount); // Not diverted: chosen cards still show on this pass.
+
+        rig.Runner.SkipChapter(); // Hold to talk's pre-flight finds Claude Code missing.
+        rig.Settle();
+        Assert.Equal((GuideChapterId.SetUp, "5.1", 3), (rig.Runner.CurrentChapter, rig.StepId, rig.Runner.StepCount));
+
+        rig.Runner.SkipChapter();
+        rig.Settle();
+        Assert.Equal((GuideChapterId.Talk, TalkChapter.HoldToTalkStepId), (rig.Runner.CurrentChapter, rig.StepId));
         rig.Runner.Close();
     });
 

@@ -54,41 +54,38 @@ public sealed class GuideScriptTests
     }
 
     [Fact]
-    public void HoldToTalk_IsDoneByAHeardQuestion_AndAQuickTapOrAFailureSaysWhy()
+    public void HoldToTalk_IsDoneWhenPointlingAnswersOrPoints_AndASignInProblemDivertsToSetUp()
     {
         GuideStep hold = TalkChapter.Steps(DefaultConfiguration)[0];
-        Assert.True(hold.IsDone(new GuideSignal.TranscriptReady("What's on my screen?")));
-        Assert.False(hold.IsDone(new GuideSignal.TranscriptReady("")));
+        Assert.Equal([TalkChapter.HoldToTalkStepId, "1.3", "1.4"], TalkChapter.Steps(DefaultConfiguration).Select(step => step.Id));
+        Assert.Equal((TalkChapter.HoldToTalkStepId, "Hold to talk"), (hold.Id, hold.Title));
+        Assert.Equal("Hold Ctrl + Alt, ask \"What's on my screen?\", then let go. Pointling answers out loud and points at what it means.", hold.Body);
+        Assert.True(hold.IsDone(new GuideSignal.PointerLanded()));
+        Assert.True(hold.IsDone(new GuideSignal.TurnEnded(Answered: true)));
+        Assert.False(hold.IsDone(new GuideSignal.TurnEnded(Answered: false)));
+        Assert.False(hold.IsDone(new GuideSignal.TranscriptReady("What's on my screen?")));
         Assert.False(hold.IsDone(new GuideSignal.ReplyReady()));
-        Assert.Equal("Keep holding while you talk.", hold.StuckHint(new GuideSignal.GestureAction(PushToTalkGestureAction.StopAndDiscard, EndsHandsFree: false)));
-        Assert.Null(hold.StuckHint(new GuideSignal.GestureAction(PushToTalkGestureAction.StartListening, EndsHandsFree: false)));
-        Assert.Equal("Pointling couldn't answer: boom", hold.StuckHint(new GuideSignal.TurnFailed("Pointling couldn't answer: boom")));
-        Assert.Null(hold.StuckHint(new GuideSignal.ReplyReady()));
-    }
-
-    [Fact]
-    public void WatchItPoint_IsDoneByALandingOrAnAnsweredTurn_AndASignInProblemDivertsToSetUp()
-    {
-        GuideStep watch = TalkChapter.Steps(DefaultConfiguration)[1];
-        Assert.True(watch.IsDone(new GuideSignal.PointerLanded()));
-        Assert.True(watch.IsDone(new GuideSignal.TurnEnded(Answered: true)));
-        Assert.False(watch.IsDone(new GuideSignal.TurnEnded(Answered: false)));
-        Assert.False(watch.IsDone(new GuideSignal.ReplyReady()));
 
         const string notLoggedIn = "Pointling couldn't answer: Codex is not logged in or its login has expired.";
         const string notFound = "Pointling couldn't answer: Claude Code was not found at 'claude'.";
-        Assert.Equal(GuideChapterId.SetUp, watch.DivertTo(new GuideSignal.TurnFailed(notLoggedIn)));
-        Assert.Equal(GuideChapterId.SetUp, watch.DivertTo(new GuideSignal.TurnFailed(notFound)));
-        Assert.Null(watch.DivertTo(new GuideSignal.TurnFailed("Pointling couldn't answer: timed out")));
-        Assert.Null(watch.DivertTo(new GuideSignal.ReplyReady()));
-        Assert.Equal(notLoggedIn, watch.StuckHint(new GuideSignal.TurnFailed(notLoggedIn)));
-        Assert.Null(watch.StuckHint(new GuideSignal.ReplyReady()));
+        Assert.Equal(GuideChapterId.SetUp, hold.DivertTo(new GuideSignal.TurnFailed(notLoggedIn)));
+        Assert.Equal(GuideChapterId.SetUp, hold.DivertTo(new GuideSignal.TurnFailed(notFound)));
+        Assert.Null(hold.DivertTo(new GuideSignal.TurnFailed("Pointling couldn't answer: timed out")));
+        Assert.Null(hold.DivertTo(new GuideSignal.ReplyReady()));
+
+        GuideSignal.GestureAction stopAndDiscard = new(PushToTalkGestureAction.StopAndDiscard, EndsHandsFree: false);
+        Assert.Equal("Keep holding while you talk.", hold.StuckHint(stopAndDiscard));
+        Assert.Null(hold.StuckHint(new GuideSignal.GestureAction(PushToTalkGestureAction.StartListening, EndsHandsFree: false)));
+        Assert.Equal("Pointling couldn't answer: boom", hold.StuckHint(new GuideSignal.TurnFailed("Pointling couldn't answer: boom")));
+        Assert.Equal("Keys not working? Press Change shortcut to pick others.", hold.StuckHint(new GuideSignal.NoTalkKeyYet()));
+        Assert.Equal("Downloading live speech model: 42%", hold.StuckHint(new GuideSignal.ModelProgress("Downloading live speech model: 42%")));
+        Assert.Null(hold.StuckHint(new GuideSignal.ReplyReady()));
     }
 
     [Fact]
     public void HandsFree_IsDoneWhenTheTapThatEndsHandsFreeListeningSendsTheTurn()
     {
-        GuideStep handsFree = TalkChapter.Steps(DefaultConfiguration)[2];
+        GuideStep handsFree = TalkChapter.Steps(DefaultConfiguration)[1];
         Assert.True(handsFree.IsDone(new GuideSignal.GestureAction(PushToTalkGestureAction.StopAndAnswer, EndsHandsFree: true)));
         Assert.False(handsFree.IsDone(new GuideSignal.GestureAction(PushToTalkGestureAction.StopAndAnswer, EndsHandsFree: false)));
         Assert.False(handsFree.IsDone(new GuideSignal.GestureAction(PushToTalkGestureAction.StopAndDiscard, EndsHandsFree: true)));

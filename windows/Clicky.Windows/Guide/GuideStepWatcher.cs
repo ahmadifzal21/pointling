@@ -5,8 +5,8 @@ namespace Clicky.Windows.Guide;
 
 /// <summary>
 /// The waiting a step needs, run only while that step shows and cancelled when it changes or the guide closes (the runner has
-/// no timers): hold to talk (1.1) hints after 20 s without the talk shortcut; the first time Talk 1.2 shows after a start, a
-/// silent CLI probe lets 1.2 divert to "Choose your AI" when the main AI can't answer; 5.1 reports both CLIs (for its choices
+/// no timers): hold to talk (1.1) hints after 20 s without the talk shortcut, and the first time it shows after a start, a
+/// silent CLI probe lets it divert to "Pick your AI" when the main AI can't answer; 5.1 reports both CLIs (for its choices
 /// and the setup steps' <see cref="GuideStep.ShowWhen"/>); each install / sign-in step polls its own CLI every 5 s until it is
 /// installed or signed in (<see cref="SignInChapter.CliWaits"/>). Results go through the signal hub, on the thread that showed
 /// the step (the UI thread in the app).
@@ -18,7 +18,7 @@ internal sealed class GuideStepWatcher
     private readonly GuideSignalHub signals;
     private readonly CliSignInProbe probe;
     private CancellationTokenSource stepCancellation = new();
-    private string? watchedStepId;
+    private CancellationTokenSource talkKeyHintCancellation = new();
     private bool hasPreflighted;
     private bool isGoingBack;
 
@@ -33,7 +33,7 @@ internal sealed class GuideStepWatcher
         runner.Closed += (_, _) => Watch(null);
         signals.Published += signal =>
         {
-            if (signal is GuideSignal.ShortcutHeld { IsHeld: true } && watchedStepId == "1.1") Watch(null); // The keys work.
+            if (signal is GuideSignal.ShortcutHeld { IsHeld: true }) talkKeyHintCancellation.Cancel(); // The keys work; the pre-flight carries on.
         };
     }
 
@@ -49,11 +49,11 @@ internal sealed class GuideStepWatcher
         stepCancellation.Cancel();
         stepCancellation = new CancellationTokenSource();
         CancellationToken cancellationToken = stepCancellation.Token;
-        watchedStepId = stepId;
+        talkKeyHintCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Watching = stepId switch
         {
-            "1.1" => HintWithoutTalkKeyAsync(cancellationToken),
-            "1.2" when !hasPreflighted => PreflightAsync(cancellationToken),
+            TalkChapter.HoldToTalkStepId => Task.WhenAll(HintWithoutTalkKeyAsync(talkKeyHintCancellation.Token),
+                hasPreflighted ? Task.CompletedTask : PreflightAsync(cancellationToken)),
             SignInChapter.MainStepId => ReportAsync(cancellationToken),
             { } id when SignInChapter.CliWaits.TryGetValue(id, out (CliTool Tool, bool SignedIn) wait) => WaitForAsync(wait.Tool,
                 wait.SignedIn ? status => status.SignIn == CliSignIn.SignedIn : status => status.IsInstalled, cancellationToken),
@@ -73,7 +73,7 @@ internal sealed class GuideStepWatcher
         }
     }
 
-    /// <summary>Once per guide start: coming back to 1.2 from the sign-in detour doesn't send the user there again.</summary>
+    /// <summary>Once per guide start: coming back to Hold to talk from the Set up detour doesn't send the user there again.</summary>
     private Task PreflightAsync(CancellationToken cancellationToken)
     {
         hasPreflighted = true;
