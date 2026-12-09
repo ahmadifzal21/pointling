@@ -116,7 +116,7 @@ internal sealed class GuidePresenter
         }
         shownHint = runner.CurrentHint;
         shownChoiceStates = ChoiceStates(step);
-        string chapterName = runner.IsOnFinishStep ? "Finished" : GuideChapters.Name(runner.CurrentChapter);
+        string chapterName = runner.IsOnFinishStep ? "Done" : GuideChapters.Name(runner.CurrentChapter);
         Card.ShowStep(new GuideCardContent(chapterName, step, shownHint, runner.StepNumber, runner.StepCount, runner.CanGoBack) { ChoiceStates = shownChoiceStates },
             celebrateNextStep);
         celebrateNextStep = false;

@@ -209,7 +209,7 @@ public sealed class GuidePresenterTests
         Assert.Equal(Visibility.Collapsed, card.HintText.Visibility);
 
         rig.Runner.Next();
-        Assert.Equal("Finished", card.ChapterText.Text);
+        Assert.Equal("Done", card.ChapterText.Text);
         rig.Runner.Close();
     });
 

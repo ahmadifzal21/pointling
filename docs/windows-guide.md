@@ -121,15 +121,19 @@ Keep the previous zip until the new build has run for a day: it is the way back.
 4. Windows may ask for microphone access. If Pointling only ever hears silence, check **Settings > Privacy & security >
    Microphone > Let desktop apps access your microphone**.
 5. A small card opens beside the tray icon and offers **Show me around**: a short tour that has you actually do each
-   thing. The chapters are talking (hold the shortcut, watch Pointling point, type a question, then pick Pointling's voice:
-   **Woof Juno**, the most natural voice, free for personal, non-commercial use only, so picking it accepts Underdog's
-   licence and sets it up while the card shows the progress; or **Kokoro**, for any use including work), dictating into another
-   app, a practice run of meeting notes, adding a service key, and choosing the AI that answers (Claude Code, Codex or
-   an API key) and an optional backup. Every card has
-   **Next** and **Back**, **Skip chapter** and **×**. A step you complete for real gets a tick and moves on; nothing
-   moves on by itself otherwise. The tour never speaks. **Later** closes it, and the tray's **Show me around…** reopens
-   it at the first chapter you haven't finished. It only opens by itself on a first launch (no conversation history
-   yet); its progress is in `guide.json` next to the settings file.
+   thing. **Set up** comes first: pick the AI that answers (Claude Code, Codex or an API key); cards to install it (an
+   **Install** button), sign in, or enter your API's address, key and model show only when it still needs them. Then
+   Pointling's voice: **Woof Juno**, the most natural voice, free for personal, non-commercial use only, so picking it
+   accepts Underdog's licence and sets it up in the background, adding Python if this PC has none, while the card shows
+   the progress; or **Kokoro**, for any use including work. Then meeting transcripts: **This PC**, free and private, or
+   ElevenLabs, AssemblyAI or Deepgram with your own key. Then **Try it**: talk (hold the shortcut and ask, and Pointling
+   answers out loud and points; then talking hands-free and typing a question), dictate (**Open Notepad**, then dictate;
+   done when your words land in Notepad) and a practice run of meeting notes (start it from the tray, say a sentence,
+   then press **Stop & save**, which the card points at). The last card, **You're all set**, closes with **Done**.
+   Every card has **Next** and **Back**, **Skip chapter** and **×**. A step you complete for real gets a tick and
+   moves on; nothing moves on by itself otherwise. The tour never speaks. **Later** closes it, and the tray's
+   **Show me around…** reopens it at the first chapter you haven't finished. It only opens by itself on a first launch
+   (no conversation history yet); its progress is in `guide.json` next to the settings file.
 
 Only one Pointling runs at a time; starting it again does nothing.
 

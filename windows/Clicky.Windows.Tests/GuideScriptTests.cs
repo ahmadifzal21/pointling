@@ -1,3 +1,4 @@
+using Clicky.Windows.AI;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Guide;
 using Clicky.Windows.Guide.Chapters;
@@ -51,6 +52,30 @@ public sealed class GuideScriptTests
         Assert.True(launcher.IsDone(new GuideSignal.TrayClicked(10, 10)));
         Assert.False(launcher.IsDone(new GuideSignal.ReplyReady()));
         Assert.Equal("Done", WelcomeChapter.AllSet(DefaultConfiguration).NextLabel);
+    }
+
+    [Fact]
+    public void TheTour_RunsWelcomeSetUpAndEachTryIt_ToYoureAllSet()
+    {
+        CliSignInReport claudeSignedIn = new(new CliStatus(CliTool.ClaudeCode, true, "1.0", CliSignIn.SignedIn),
+            new CliStatus(CliTool.Codex, false, null, CliSignIn.Unknown), false, false);
+        Assert.Equal(["Welcome 0.1", "Set up 5.1", "Set up 1.5", "Set up 4.1", "Try it: talk 1.1", "Try it: talk 1.3", "Try it: talk 1.4",
+            "Try it: dictate 2.1", "Try it: meeting notes 3.1", "Try it: meeting notes 3.2", "0.done"], Walk(claudeSignedIn));
+        Assert.Equal(13, Walk(null).Count); // not probed: Install Claude Code and Sign in too
+        Assert.Equal("Hold Ctrl + Alt any time. Right-click Pointling to type, start meeting notes or see the tour again. Pointling now stays hidden in screen shares.",
+            WelcomeChapter.AllSet(DefaultConfiguration).Body);
+    }
+
+    /// <summary>Every card a first run shows, pressing Next on each until the guide closes.</summary>
+    private static List<string> Walk(CliSignInReport? report)
+    {
+        GuideRunner runner = new(chapter => GuideChapters.Steps(chapter, DefaultConfiguration), _ => true,
+            () => WelcomeChapter.AllSet(DefaultConfiguration), () => DateTimeOffset.Now, () => new GuideContext(DefaultConfiguration, report));
+        List<string> viewed = [];
+        runner.StepViewed += (chapter, step) => viewed.Add(runner.IsOnFinishStep ? step.Id : $"{GuideChapters.Name(chapter)} {step.Id}");
+        runner.Start(GuideChapterId.Welcome, GuideTrigger.FirstRun);
+        while (runner.IsOpen) runner.Next();
+        return viewed;
     }
 
     [Fact]
