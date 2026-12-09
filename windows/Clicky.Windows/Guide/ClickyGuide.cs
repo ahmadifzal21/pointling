@@ -25,6 +25,7 @@ internal sealed class ClickyGuide
             target => resolver.Resolve(target) is not null, () => WelcomeChapter.AllSet(configurationStore.CurrentConfiguration), clock,
             () => new GuideContext(configurationStore.CurrentConfiguration, Signals.LatestCliReport));
         Progress.Track(Runner, progressFilePath);
+        Runner.Closed += (_, _) => Overlay.CaptureExclusion.SetFirstTourShowing(false); // ×, Later, Done or Skip on the last card
         eventLog?.Attach(Runner);
         Presenter = new GuidePresenter(Runner, resolver, overlay, createCard, areAnimationsOn, dispatcher);
         Signals.Published += Presenter.HandleSignal;
@@ -41,11 +42,17 @@ internal sealed class ClickyGuide
     /// <summary>After "tray ready": the launcher card, on first launch only.</summary>
     public void OfferFirstRun(ConversationLog history)
     {
-        if (Progress.ShouldOfferFirstRun(isHistoryEmpty: history.Sessions().Count == 0)) Runner.Start(GuideChapterId.Welcome, GuideTrigger.FirstRun);
+        if (!Progress.ShouldOfferFirstRun(isHistoryEmpty: history.Sessions().Count == 0)) return;
+        Overlay.CaptureExclusion.SetFirstTourShowing(true); // Only the very first tour shows Pointling in screen shares.
+        Runner.Start(GuideChapterId.Welcome, GuideTrigger.FirstRun);
     }
 
     /// <summary>Tray "Show me around…": the first chapter not finished yet.</summary>
-    public void ShowMeAround() => Runner.Start(Progress.ResumeChapter(), GuideTrigger.Tray);
+    public void ShowMeAround()
+    {
+        Overlay.CaptureExclusion.SetFirstTourShowing(false); // Start doesn't raise Closed for a first tour still open.
+        Runner.Start(Progress.ResumeChapter(), GuideTrigger.Tray);
+    }
 
     /// <summary>What a card action (<see cref="GuideActionIds"/>) does; the app registers the real ones.</summary>
     public void RegisterAction(string id, Action run) => actions[id] = run;

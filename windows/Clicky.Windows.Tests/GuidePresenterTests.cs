@@ -354,6 +354,44 @@ public sealed class GuidePresenterTests
     });
 
     [Fact]
+    public void TheFirstTour_ShowsPointlingInScreenShares_UntilItEnds_AndATrayTourNever() => StaTestThread.Run(() =>
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "clicky-guide-share-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(folder, "first"));
+        Directory.CreateDirectory(Path.Combine(folder, "second"));
+        List<uint> testWindowAffinities = [];
+        Window recorder = OverlayCaptureExclusionTests.OffScreenWindow();
+        try
+        {
+            CaptureExclusion.Register(recorder, "recorder", (_, affinity) => { testWindowAffinities.Add(affinity); return true; });
+            using ClickyConfigurationStore firstStore = ClickyConfigurationStore.LoadOrCreate(Path.Combine(folder, "first", ClickyConfigurationStore.ConfigurationFileName));
+            using ClickyConfigurationStore secondStore = ClickyConfigurationStore.LoadOrCreate(Path.Combine(folder, "second", ClickyConfigurationStore.ConfigurationFileName));
+            ClickyGuide NewGuide(ClickyConfigurationStore store) => new(store, new GuideTargetResolver(() => [], () => [OffScreenMonitor()]),
+                new GuideOverlay(() => { }, (_, _, _) => { }, _ => { }, _ => { }, () => { }, () => { }), () => new GuideCardWindow(Animated),
+                () => true, System.Windows.Threading.Dispatcher.CurrentDispatcher, () => DateTimeOffset.Now, eventLog: null);
+            ClickyGuide first = NewGuide(firstStore), second = NewGuide(secondStore);
+            ConversationLog history = new(Path.Combine(folder, "history"));
+
+            first.OfferFirstRun(history);
+            first.Runner.Close();          // "Later" on the very first card
+            first.ShowMeAround();
+            first.Runner.Close();          // reopened from the tray: stays hidden
+            second.OfferFirstRun(history);
+            second.ShowMeAround();         // a tray restart ends it
+            Assert.True(second.Runner.IsOpen);
+            second.Runner.Close();
+
+            Assert.Equal([0x11u, 0u, 0x11u, 0u, 0x11u], testWindowAffinities);
+        }
+        finally
+        {
+            CaptureExclusion.SetFirstTourShowing(false);
+            recorder.Close();
+            Directory.Delete(folder, recursive: true);
+        }
+    });
+
+    [Fact]
     public void TheAppsGuide_SavesAChoiceThroughTheStore_ThenTellsTheStep() => StaTestThread.Run(() =>
     {
         string folder = Path.Combine(Path.GetTempPath(), "clicky-guide-choice-" + Guid.NewGuid().ToString("N"));
