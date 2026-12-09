@@ -105,9 +105,9 @@ function Test-Launch([string]$name, [string]$configPath, [string[]]$required) {
 }
 
 $userConfig = Join-Path $env:APPDATA 'Clicky\clicky.config.json'
+# No 'Correction model ready': the clean-up model loads only when the dictation notepad first asks for it.
 $defaultPassed = Test-Launch 'default' $userConfig @(
-    'ONNX Runtime preloaded from', 'Kokoro loaded and warmed up', 'Kokoro pre-rendered', 'Foundry Local .* loaded and warmed up',
-    'Correction model ready')
+    'ONNX Runtime preloaded from', 'Kokoro loaded and warmed up', 'Kokoro pre-rendered', 'Foundry Local .* loaded and warmed up')
 # Whisper only loads when it is the chosen engine; its warm-up is a real transcription of silence.
 $whisperConfig = Join-Path $env:TEMP "clicky-smoke-whisper-$sha.json"
 $config = Get-Content $userConfig -Raw | ConvertFrom-Json
