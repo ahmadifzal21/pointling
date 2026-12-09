@@ -29,6 +29,8 @@ public partial class App : Application
 
     private Mutex? singleInstanceMutex;
     private TrayContextMenu? trayContextMenu;
+    private DispatcherTimer? meetingDetectorTimer; // Polls for a call starting (Meeting/MeetingDetector).
+
     private TrayIconManager? trayIconManager;
     private ClickyAppParts? clickyAppParts;
     private bool isExiting; // Set when OnExit starts; the dispatcher's HasShutdownStarted only turns true after OnExit.
@@ -275,6 +277,18 @@ public partial class App : Application
         parts.MeetingController = meetingController;
         parts.ToggleMeeting = meetingController.Toggle;
         parts.ApplyMeetingShortcutSetting(clickyConfigurationStore.CurrentConfiguration);
+        Meeting.MeetingDetector meetingDetector = new(Meeting.MeetingDetector.ReadMicrophoneUsers, Meeting.MeetingWindowFinder.EnumerateTopLevelWindows,
+            [ExcludeFromCodeCoverage] () => clickyConfigurationStore.CurrentConfiguration.Meeting,
+            [ExcludeFromCodeCoverage] () => meetingController.IsRunning || guide.Runner.IsOpen);
+        meetingDetector.MeetingNoticed += [ExcludeFromCodeCoverage] (app) =>
+        {
+            (string title, string body, (string Label, Action Run)[] choices) = Meeting.MeetingDetector.Offer(app,
+                [ExcludeFromCodeCoverage] () => { if (!meetingController.IsRunning) meetingController.Toggle(); },
+                [ExcludeFromCodeCoverage] () => clickyConfigurationStore.UpdateAndSave([ExcludeFromCodeCoverage] (configuration) => configuration.Meeting.IgnoredApps.Add(app)));
+            ResultCardWindow.ShowQuestion(title, body, choices);
+        };
+        meetingDetectorTimer = new DispatcherTimer(TimeSpan.FromSeconds(3), DispatcherPriority.Background,
+            [ExcludeFromCodeCoverage] (_, _) => meetingDetector.Poll(), Dispatcher);
         clickyConfigurationStore.ConfigurationChanged += parts.ApplyMeetingShortcutSetting;
         // Automatic updates (Velopack): checked quietly, installed at the next start, or now by Restart once Clicky is free.
         Updates.IUpdateChannel updateChannel = Updates.VelopackUpdateChannel.Create();

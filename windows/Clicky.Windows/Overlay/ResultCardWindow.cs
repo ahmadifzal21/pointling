@@ -17,7 +17,7 @@ internal sealed class ResultCardWindow : Window
 {
     private static ResultCardWindow? shownCard;
 
-    private ResultCardWindow(string title, string body, string? actionLabel, Action? action, Func<string, bool> copyText)
+    private ResultCardWindow(string title, string body, Func<ResultCardWindow, IEnumerable<Button>> createButtons)
     {
         Title = "Pointling result";
         WindowStyle = WindowStyle.None;
@@ -29,19 +29,8 @@ internal sealed class ResultCardWindow : Window
         Topmost = true;
         SizeToContent = SizeToContent.WidthAndHeight;
 
-        Button copyButton = CardButton("Copy");
-        copyButton.Click += (_, _) => { if (copyText(body)) copyButton.Content = "Copied"; };
-        Button closeButton = CardButton("Close");
-        closeButton.Click += (_, _) => Close();
         StackPanel buttons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
-        if (actionLabel is not null && action is not null)
-        {
-            Button actionButton = CardButton(actionLabel);
-            actionButton.Click += (_, _) => { action(); Close(); };
-            buttons.Children.Add(actionButton);
-        }
-        buttons.Children.Add(copyButton);
-        buttons.Children.Add(closeButton);
+        foreach (Button button in createButtons(this)) buttons.Children.Add(button);
 
         StackPanel content = new();
         if (title.Length > 0)
@@ -64,6 +53,23 @@ internal sealed class ResultCardWindow : Window
         };
     }
 
+    /// <summary>The result's buttons: its action (which closes the card), Copy, Close.</summary>
+    private static IEnumerable<Button> ResultButtons(ResultCardWindow card, string body, string? actionLabel, Action? action, Func<string, bool> copyText)
+    {
+        if (actionLabel is not null && action is not null) yield return ClosingButton(card, actionLabel, action);
+        Button copyButton = CardButton("Copy");
+        copyButton.Click += (_, _) => { if (copyText(body)) copyButton.Content = "Copied"; };
+        yield return copyButton;
+        yield return ClosingButton(card, "Close", () => { });
+    }
+
+    private static Button ClosingButton(ResultCardWindow card, string label, Action run)
+    {
+        Button button = CardButton(label);
+        button.Click += (_, _) => { run(); card.Close(); };
+        return button;
+    }
+
     private static Button CardButton(string text) => new()
     {
         Content = text,
@@ -80,10 +86,16 @@ internal sealed class ResultCardWindow : Window
         Show(title, body, actionLabel, action, CompanionActions.Copy);
 
     /// <param name="copyText">What Copy does; tests pass a fake so the user's clipboard is left alone.</param>
-    internal static ResultCardWindow Show(string title, string body, string? actionLabel, Action? action, Func<string, bool> copyText)
+    internal static ResultCardWindow Show(string title, string body, string? actionLabel, Action? action, Func<string, bool> copyText) =>
+        ShowCard(new ResultCardWindow(title, body, card => ResultButtons(card, body, actionLabel, action, copyText)));
+
+    /// <summary>A question with a button per answer, each closing the card (the meeting offer); shown like a result.</summary>
+    public static ResultCardWindow ShowQuestion(string title, string body, IEnumerable<(string Label, Action Run)> choices) =>
+        ShowCard(new ResultCardWindow(title, body, card => [.. choices.Select(choice => ClosingButton(card, choice.Label, choice.Run))]));
+
+    private static ResultCardWindow ShowCard(ResultCardWindow card)
     {
         shownCard?.Close();
-        ResultCardWindow card = new(title, body, actionLabel, action, copyText);
         card.Loaded += (_, _) =>
         {
             Rect workArea = SystemParameters.WorkArea;

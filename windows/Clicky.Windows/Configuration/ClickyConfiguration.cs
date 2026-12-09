@@ -281,6 +281,15 @@ public sealed class MeetingSettings
     /// </summary>
     public string Shortcut { get; set; } = "ctrl+alt+m";
 
+    /// <summary>
+    /// Offer to take notes when a call app starts using the microphone (Windows' list of apps using it now, plus the browser's
+    /// call window for Meet and the web apps). Only the app's name is read; nothing is recorded until Start notes is pressed.
+    /// </summary>
+    public bool AutoDetect { get; set; } = true;
+
+    /// <summary>Call apps never offered again ("Never for Zoom" on the offer), by the name the offer showed.</summary>
+    public List<string> IgnoredApps { get; set; } = [];
+
     /// <summary>Suggest an answer by itself when someone on the call finishes a question (the panel can switch it off too).</summary>
     public bool AutoAnswer { get; set; } = true;
 
