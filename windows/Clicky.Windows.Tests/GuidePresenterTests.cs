@@ -384,9 +384,8 @@ public sealed class GuidePresenterTests
             Assert.Equal("5.1", guide.Runner.CurrentStep!.Id);
             Assert.True(guide.Progress.FirstRunOffered);
             Assert.True(File.Exists(Path.Combine(folder, "events.jsonl")));
-            guide.PublishOtherAppFocused();
             guide.PublishDictationFinished(Clicky.Windows.Input.TextInsertionResult.FocusMoved);
-            Assert.Equal([new GuideSignal.TrayClicked(-29000, -28940), new GuideSignal.OtherAppFocused(), new GuideSignal.DictationFinished(Clicky.Windows.Input.TextInsertionResult.FocusMoved)], signals);
+            Assert.Equal([new GuideSignal.TrayClicked(-29000, -28940), new GuideSignal.DictationFinished(Clicky.Windows.Input.TextInsertionResult.FocusMoved)], signals);
             store.UpdateAndSave(configuration => configuration.PushToTalkShortcut = "ctrl+shift");
             Assert.Equal(new GuideSignal.ConfigChanged("pushToTalkShortcut"), signals[^1]);
             guide.Runner.Close();

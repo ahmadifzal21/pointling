@@ -252,8 +252,7 @@ public partial class App : Application
                 [ExcludeFromCodeCoverage] () => DateTimeOffset.Now));
         parts.GuideSignals = guide.Signals;
         _ = guide.Signals.FollowTurnsAsync(typedScreenQuestionRunner.TurnEventLog.Follow(0, parts.AppExitCancellation.Token));
-        // Dictate anywhere: another app coming forward, the note landing (or why not), and the card's "Open Notepad".
-        overlayManager.OtherAppCameForward += guide.PublishOtherAppFocused;
+        // Dictate anywhere: the note landing (or why not), and the card's "Open Notepad".
         parts.DictationNotepadSession.Finished += guide.PublishDictationFinished;
         guide.RegisterAction(Guide.GuideActionIds.OpenNotepad,
             [ExcludeFromCodeCoverage] () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Tray.BackendRoutingPickerRows.NotepadPath) { UseShellExecute = true })?.Dispose());

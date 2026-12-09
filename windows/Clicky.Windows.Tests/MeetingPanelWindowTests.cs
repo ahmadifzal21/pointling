@@ -490,7 +490,7 @@ public sealed class MeetingPanelWindowTests
     public void Close_WhileRunning_AsksInARow_ItsStopAndSaveIsTodays_ThenClosesOnceSaved() => StaTestThread.Run(() =>
     {
         Rig rig = new();
-        GuideMeetingPanel.Watch(rig.Panel, _ => { }); // As at meeting start. (Task C10 drops the second argument.)
+        GuideMeetingPanel.Watch(rig.Panel); // As at meeting start.
         Button close = rig.Named("Close meeting notes");
         Assert.Equal("\uE8BB", close.Content);
         Assert.Equal("Close meeting notes", close.ToolTip);

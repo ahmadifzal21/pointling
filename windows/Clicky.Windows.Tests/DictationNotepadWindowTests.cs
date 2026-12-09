@@ -7,7 +7,6 @@ using System.Windows.Media.Imaging;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
 using Clicky.Windows.Guide;
-using Clicky.Windows.Guide.Chapters;
 using Clicky.Windows.Overlay;
 
 namespace Clicky.Windows.Tests;
@@ -26,7 +25,7 @@ public sealed class DictationNotepadWindowTests
     });
 
     [Fact]
-    /// <summary>The guide's step 2.3 finds the model picker by its name; here, beside the Esc test, so two notepads never hold Esc at once.</summary>
+    /// <summary>The guide finds the notepad's model picker by its name; here, beside the Esc test, so two notepads never hold Esc at once.</summary>
     public void TheGuide_FindsTheModelPickerByItsName() => StaTestThread.Run(() =>
     {
         string folder = Path.Combine(Path.GetTempPath(), "clicky-guide-notepad-" + Guid.NewGuid().ToString("N"));
@@ -37,11 +36,11 @@ public sealed class DictationNotepadWindowTests
             DictationNotepadWindow notepad = new(IntPtr.Zero, store) { Opacity = 0, Left = -20000, Top = -20000 };
             notepad.Show();
             GuideTargetResolver resolver = new(() => [notepad], () => [new DisplayMonitor("ALL", new PixelRect(-40000, -40000, 40000, 40000), new PixelRect(-40000, -40000, 40000, 40000), 96, 96, true)]);
-            Assert.NotNull(resolver.Resolve(DictateChapter.Steps(new ClickyConfiguration())[2].Target));
+            Assert.NotNull(resolver.Resolve(GuideTarget.Named("Dictation model")));
             notepad.FadeOutAndClose();
-            Assert.Null(resolver.Resolve(DictateChapter.Steps(new ClickyConfiguration())[2].Target)); // Fading out: the step hides at once.
+            Assert.Null(resolver.Resolve(GuideTarget.Named("Dictation model"))); // Fading out: the step hides at once.
             notepad.Close();
-            Assert.Null(resolver.Resolve(DictateChapter.Steps(new ClickyConfiguration())[2].Target)); // Closed: the step hides.
+            Assert.Null(resolver.Resolve(GuideTarget.Named("Dictation model"))); // Closed: the step hides.
         }
         finally
         {
