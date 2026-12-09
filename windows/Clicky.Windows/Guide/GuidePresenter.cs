@@ -88,6 +88,7 @@ internal sealed class GuidePresenter
         if (states.SequenceEqual(shownChoiceStates)) return;
         shownChoiceStates = states;
         Card!.SetChoiceStates(states); // Open means a step was shown, which made the card.
+        PlaceCard(); // A choice's detail can grow the card; keep it inside the work area.
     }
 
     /// <summary>Only the Set up cards show the speech model's status, and only until it is ready.</summary>

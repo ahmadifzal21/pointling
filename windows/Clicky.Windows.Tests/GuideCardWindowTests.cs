@@ -49,6 +49,26 @@ public sealed class GuideCardWindowTests
     });
 
     [Fact]
+    public void ALongerStepAfterAShortOne_MeasuresItsOwnText_NotTheLastStepsText() => StaTestThread.Run(() =>
+    {
+        GuideStep longStep = new("1.4", "Prefer typing?", string.Join(" ", Enumerable.Repeat("Right-click the tray icon and pick Ask about my screen.", 6)));
+        GuideCardWindow fresh = new(ReducedMotion);
+        fresh.ShowStep(Content(longStep), celebrate: false);
+        double expected = fresh.CardSize.Height;
+        fresh.Close();
+
+        GuideCardWindow card = new(ReducedMotion);
+        card.ShowStep(Content(new GuideStep("1.3", "Short", "One line.")), celebrate: false);
+        double shortHeight = card.CardSize.Height;
+        card.ShowStep(Content(longStep), celebrate: false);
+
+        Assert.True(card.CardSize.Height > shortHeight);
+        Assert.Equal(expected, card.CardSize.Height, 1.0); // Was the short step's height, so the buttons hung below the card.
+        Assert.Equal(expected, card.CardShell.Height, 1.0);
+        card.Close();
+    });
+
+    [Fact]
     public void TheButtons_AskTheRunner_AndTheLaunchersLaterButtonCloses() => StaTestThread.Run(() =>
     {
         GuideCardWindow card = new(Animated);

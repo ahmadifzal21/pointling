@@ -312,6 +312,8 @@ internal sealed partial class GuideCardWindow : Window
 
     private double MeasureShellHeight()
     {
+        // New text only dirties its TextBlock; without a layout pass the panels above it return the last step's cached size.
+        UpdateLayout();
         CardContent.Measure(new Size(CardShell.Width - CardShell.BorderThickness.Left - CardShell.BorderThickness.Right, double.PositiveInfinity));
         return CardContent.DesiredSize.Height + CardShell.BorderThickness.Top + CardShell.BorderThickness.Bottom;
     }
