@@ -385,7 +385,7 @@ internal sealed class DictationNotepadWindow : Window, Clicky.Windows.Voice.IDic
         base.OnSourceInitialized(eventArgs);
         IntPtr handle = new WindowInteropHelper(this).Handle;
         SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
-        CaptureExclusion.Exclude(handle, "dictation notepad");
+        CaptureExclusion.Register(this, "dictation notepad");
         // Esc cancels while the notepad is open, like the companion panel. A hotkey because the notepad never has focus; it
         // also keeps that Esc from reaching the app being dictated into. It fails if the panel holds Esc: the X still works.
         HwndSource.FromHwnd(handle).AddHook(HandleWindowMessage);

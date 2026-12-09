@@ -337,7 +337,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
 
         Assert.True(rig.Panel.IsVisible);
         Assert.Equal([(PanelHandle(rig.Panel), 0x11u)], exclusionCalls); // WDA_EXCLUDEFROMCAPTURE
-        Assert.Contains(traceListener.Messages, message => message.Contains("Could not exclude the Pointling panel from screen capture."));
+        Assert.Contains(traceListener.Messages, message => message.Contains("Could not exclude the Pointling panel from screen capture:"));
         rig.Panel.HidePanel();
     });
 

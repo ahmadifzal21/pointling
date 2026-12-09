@@ -350,11 +350,8 @@ public partial class CompanionPanelWindow : Window
         int extendedWindowStyle = GetWindowLong(panelWindowHandle, GWL_EXSTYLE);
         SetWindowLong(panelWindowHandle, GWL_EXSTYLE, extendedWindowStyle | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
 
-        // Like the Mac's SCContentFilter, keep Clicky's own panel out of the screenshots the model sees.
-        if (!ExcludeFromCapture(panelWindowHandle, WDA_EXCLUDEFROMCAPTURE))
-        {
-            System.Diagnostics.Trace.TraceWarning("Could not exclude the Pointling panel from screen capture.");
-        }
+        // Like the Mac's SCContentFilter, keep the panel out of screenshots (shown in screen shares only during the first tour).
+        Overlay.CaptureExclusion.Register(this, "Pointling panel", ExcludeFromCapture);
 
         panelHwndSource = HwndSource.FromHwnd(panelWindowHandle);
         panelHwndSource.AddHook(HandlePanelWindowMessage);
@@ -485,7 +482,6 @@ public partial class CompanionPanelWindow : Window
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_SHOWWINDOW = 0x0040;
-    private const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
     private static readonly IntPtr HWND_TOPMOST = new(-1);
 
     internal delegate IntPtr LowLevelMouseProc(int hookCode, IntPtr mouseMessage, IntPtr mouseHookStructPointer);

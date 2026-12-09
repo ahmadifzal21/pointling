@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using Clicky.Windows.Display;
 using Clicky.Windows.Meeting;
 using Clicky.Windows.Overlay;
 
@@ -116,6 +117,28 @@ public sealed class OverlayCaptureExclusionTests
         {
             CaptureExclusion.SetFirstTourShowing(false);
             meetingWindow.Close();
+        }
+    });
+
+    [Fact]
+    public void WindowsOpenedDuringTheFirstTour_StartVisible_AndHideWhenItEnds() => StaTestThread.Run(() =>
+    {
+        CaptureExclusion.SetFirstTourShowing(true);
+        ResultCardWindow card = ResultCardWindow.Show("A command", "dir /s", null, null, _ => true);
+        PixelRect offScreen = new(-20000, -20000, -19800, -19850);
+        CursorOverlayWindow overlay = new(new DisplayMonitor("TESTDISPLAY", offScreen, offScreen, 96, 96, false), () => { });
+        try
+        {
+            overlay.Show();
+            Assert.Equal((0u, 0u), (ReadAffinity(card), ReadAffinity(overlay)));
+            CaptureExclusion.SetFirstTourShowing(false);
+            Assert.Equal((0x11u, 0x11u), (ReadAffinity(card), ReadAffinity(overlay)));
+        }
+        finally
+        {
+            CaptureExclusion.SetFirstTourShowing(false);
+            overlay.Close();
+            card.Close();
         }
     });
 

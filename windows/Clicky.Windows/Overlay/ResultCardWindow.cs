@@ -101,7 +101,7 @@ internal sealed class ResultCardWindow : Window
         base.OnSourceInitialized(eventArgs);
         IntPtr handle = new WindowInteropHelper(this).Handle;
         SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
-        CaptureExclusion.Exclude(handle, "result card");
+        CaptureExclusion.Register(this, "result card");
     }
 
     private const int GWL_EXSTYLE = -20;

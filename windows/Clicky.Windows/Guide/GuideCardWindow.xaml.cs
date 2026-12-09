@@ -385,7 +385,7 @@ internal sealed partial class GuideCardWindow : Window
         base.OnSourceInitialized(eventArgs);
         IntPtr handle = new WindowInteropHelper(this).Handle;
         SetWindowLong(handle, GwlExStyle, GetWindowLong(handle, GwlExStyle) | WsExNoActivate | WsExToolWindow);
-        Overlay.CaptureExclusion.Exclude(handle, "guide card");
+        Overlay.CaptureExclusion.Register(this, "guide card");
     }
 
     private const int GwlExStyle = -20;
