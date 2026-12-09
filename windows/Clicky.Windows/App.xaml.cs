@@ -243,7 +243,8 @@ public partial class App : Application
 
         // The guide ("Show me around"): steps finished by doing the real thing, on the buddy's overlay and a card of its own.
         Guide.ClickyGuide guide = new(clickyConfigurationStore,
-            new Guide.GuideTargetResolver([ExcludeFromCodeCoverage] () => this.Windows.OfType<Window>(), [ExcludeFromCodeCoverage] () => displayMonitorCatalog.Monitors),
+            new Guide.GuideTargetResolver([ExcludeFromCodeCoverage] () => this.Windows.OfType<Window>(), [ExcludeFromCodeCoverage] () => displayMonitorCatalog.Monitors,
+                new Guide.GuideTrayMenu([ExcludeFromCodeCoverage] () => trayContextMenu?.ContextMenuStrip)),
             new Guide.GuideOverlay(overlayManager.ShowTransiently, overlayManager.PointAt, overlayManager.Draw, overlayManager.RemoveMarks,
                 overlayManager.ClearDrawing, overlayManager.ScheduleTransientHide),
             [ExcludeFromCodeCoverage] () => new Guide.GuideCardWindow(Guide.GuideCardLook.FromSystem()), [ExcludeFromCodeCoverage] () => SystemParameters.ClientAreaAnimation,

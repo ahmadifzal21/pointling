@@ -18,7 +18,10 @@ internal sealed class TrayContextMenu : IDisposable
     private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Forms.ToolStripMenuItem OptionItem, BackendPickerOption Option)> backendOptionMenuItems = [];
     private readonly List<(BackendRoutingPickerRow PickerRow, System.Windows.Forms.ToolStripMenuItem Submenu)> pickerSubmenus = [];
 
-    private readonly System.Windows.Forms.ToolStripMenuItem meetingMenuItem = new("Start meeting notes");
+    internal const string AskAboutScreenText = "Ask about my screen…";
+    internal const string StartMeetingText = "Start meeting notes";
+
+    private readonly System.Windows.Forms.ToolStripMenuItem meetingMenuItem = new(StartMeetingText);
     private readonly System.Windows.Forms.ToolStripMenuItem restartToUpdateMenuItem = new() { Visible = false };
 
     public System.Windows.Forms.ContextMenuStrip ContextMenuStrip { get; } = new();
@@ -33,7 +36,7 @@ internal sealed class TrayContextMenu : IDisposable
     ];
 
     /// <summary>The meeting item starts a meeting, or stops the running one.</summary>
-    public void SetMeetingRunning(bool isRunning) => meetingMenuItem.Text = isRunning ? "Stop meeting notes" : "Start meeting notes";
+    public void SetMeetingRunning(bool isRunning) => meetingMenuItem.Text = isRunning ? "Stop meeting notes" : StartMeetingText;
 
     internal string? MeetingMenuText => meetingMenuItem.Text;
 
@@ -114,7 +117,7 @@ internal sealed class TrayContextMenu : IDisposable
             meetingMenuItem.Click += (_, _) => meetingRequested();
             ContextMenuStrip.Items.Add(meetingMenuItem);
         }
-        ContextMenuStrip.Items.Add("Ask about my screen…", image: null, onClick: (_, _) => askAboutScreenRequested());
+        ContextMenuStrip.Items.Add(AskAboutScreenText, image: null, onClick: (_, _) => askAboutScreenRequested());
         // Debug: flies to known spots on every monitor to check pointing at the user's scaling settings.
         ContextMenuStrip.Items.Add("Test pointing", image: null, onClick: (_, _) => testPointingRequested());
         // Debug: speaks a line with the configured voice, to hear the voice and check that push-to-talk interrupts it.

@@ -30,6 +30,7 @@ internal sealed class ClickyGuide
         Presenter = new GuidePresenter(Runner, resolver, overlay, createCard, areAnimationsOn, dispatcher);
         Signals.Published += Presenter.HandleSignal;
         Presenter.ActionRequested += RunAction;
+        RegisterAction(GuideActionIds.ShowTrayMenu, Presenter.MarkTargetAgain); // Opens the tray menu again and rings its item.
         Presenter.ChoiceRequested += MakeChoice;
         Signals.WatchConfiguration(configurationStore);
     }

@@ -117,6 +117,8 @@ internal sealed class GuidePresenter
     {
         GuideStep step = runner.CurrentStep!;
         spot = null;
+        resolver.CloseTrayMenu();
+        if (step.Target.Kind == GuideTargetKind.TrayMenuItem) resolver.BringIntoView(step.Target);
         MarkTarget(flyThere: areAnimationsOn());
         redrawTimer.Stop();
         redrawTimer.Start();
@@ -146,6 +148,7 @@ internal sealed class GuidePresenter
         if (!runner.IsOpen)
         {
             redrawTimer.Stop();
+            resolver.CloseTrayMenu();
             overlay.ClearDrawing();
             Card!.Dismiss(); // Only an open guide closes, and opening it made the card.
             Card = null;
@@ -179,8 +182,10 @@ internal sealed class GuidePresenter
         if ((spot?.Monitor ?? resolver.PrimaryMonitor) is not { } monitor) return;
         double scale = monitor.DpiScaleX;
         Size cardSize = Card!.CardSize;
+        // Beside an open tray menu, not over it.
+        GuideCardSide preferred = runner.CurrentStep!.Target.Kind == GuideTargetKind.TrayMenuItem ? GuideCardSide.Left : GuideCardSide.Above;
         (int left, int top, GuideCardSide? side) = GuideCardPlacement.Place(monitor.WorkArea, spot?.Bounds,
-            (int)Math.Ceiling(cardSize.Width * scale), (int)Math.Ceiling(cardSize.Height * scale), GuideCardSide.Above, (int)Math.Round(CardGapDips * scale));
+            (int)Math.Ceiling(cardSize.Width * scale), (int)Math.Ceiling(cardSize.Height * scale), preferred, (int)Math.Round(CardGapDips * scale));
         Card.MoveTo(left - (int)Math.Round(Card.ShadowMargin.Left * scale), top - (int)Math.Round(Card.ShadowMargin.Top * scale), side);
     }
 }

@@ -10,10 +10,11 @@ internal static class MeetingsChapter
 {
     public static IReadOnlyList<GuideStep> Steps(ClickyConfiguration configuration) =>
     [
-        new("3.1", "Try meeting notes", "Right-click Pointling and choose Start meeting notes. No call needed: this is a practice run.")
+        new("3.1", "Try meeting notes", "In Pointling's menu, choose Start meeting notes. No call needed: this is a practice run.")
         {
-            Target = GuideTarget.TrayIcon,
-            Bubble = "Right-click me",
+            Target = GuideTarget.MenuItem(Tray.TrayContextMenu.StartMeetingText),
+            Bubble = "Click here",
+            Action = new GuideAction("Show me", GuideActionIds.ShowTrayMenu),
             IsDone = signal => signal is GuideSignal.MeetingRunning { IsRunning: true }
         },
         new("3.2", "Say a sentence, then stop", "Your words appear as Me. In a real call, paste the consent note in the chat first. Then press Stop & save.")

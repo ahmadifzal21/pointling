@@ -24,12 +24,14 @@ internal sealed class GuideTargetResolver
 
     private readonly Func<IEnumerable<Window>> openWindows;
     private readonly Func<IReadOnlyList<DisplayMonitor>> monitors;
+    private readonly GuideTrayMenu? trayMenu;
     private (int X, int Y)? lastTrayClick;
 
-    public GuideTargetResolver(Func<IEnumerable<Window>> openWindows, Func<IReadOnlyList<DisplayMonitor>> monitors)
+    public GuideTargetResolver(Func<IEnumerable<Window>> openWindows, Func<IReadOnlyList<DisplayMonitor>> monitors, GuideTrayMenu? trayMenu = null)
     {
         this.openWindows = openWindows;
         this.monitors = monitors;
+        this.trayMenu = trayMenu;
     }
 
     /// <summary>Remembers where the tray icon was clicked: the only reliable way to know where the icon is.</summary>
@@ -41,13 +43,19 @@ internal sealed class GuideTargetResolver
     public GuideTargetSpot? Resolve(GuideTarget target) => target.Kind switch
     {
         GuideTargetKind.TrayIcon => ResolveTrayIcon(),
+        GuideTargetKind.TrayMenuItem => ResolveTrayMenuItem(target.Name!) ?? ResolveTrayIcon(),
         GuideTargetKind.OwnElement => ResolveOwnElement(target),
         _ => null
     };
 
-    /// <summary>Scrolls one of Clicky's own elements into view (a Settings row below the fold) and lays it out, so its ring lands on it.</summary>
+    /// <summary>
+    /// Scrolls one of Clicky's own elements into view (a Settings row below the fold) and lays it out, so its ring lands on it;
+    /// a tray menu item's menu is opened at the tray icon.
+    /// </summary>
     public void BringIntoView(GuideTarget target)
     {
+        if (target.Kind == GuideTargetKind.TrayMenuItem && ResolveTrayIcon() is { } icon)
+            trayMenu?.Open(new System.Drawing.Point((int)icon.Center.X, (int)icon.Center.Y));
         if (target.Kind != GuideTargetKind.OwnElement) return;
         foreach (Window window in openWindows())
         {
@@ -58,8 +66,18 @@ internal sealed class GuideTargetResolver
         }
     }
 
+    /// <summary>Closes the tray menu if the guide opened it.</summary>
+    public void CloseTrayMenu() => trayMenu?.Close();
+
     /// <summary>The main monitor, else the first: where a card with no target goes.</summary>
     public DisplayMonitor? PrimaryMonitor => monitors().FirstOrDefault(monitor => monitor.IsPrimary) ?? monitors().FirstOrDefault();
+
+    /// <summary>A square the height of the item's row at its left end, so the ring is item-sized however wide the menu is.</summary>
+    private GuideTargetSpot? ResolveTrayMenuItem(string text)
+    {
+        if (trayMenu?.ItemBounds(text) is not { } row || MonitorAt(row.Left, (row.Top + row.Bottom) / 2.0) is not { } monitor) return null;
+        return new GuideTargetSpot(new PixelRect(row.Left, row.Top, row.Left + row.Height, row.Bottom), monitor);
+    }
 
     private GuideTargetSpot? ResolveTrayIcon()
     {
