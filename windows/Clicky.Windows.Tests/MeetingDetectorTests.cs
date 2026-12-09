@@ -110,6 +110,10 @@ public sealed class MeetingDetectorTests
         rig.Settings.AutoDetect = true;
         rig.Poll(2);
         Assert.Equal(["Slack"], rig.Offers);
+
+        MeetingDetector unheard = new(() => [@"C:#slack#slack.exe"], () => [], () => new MeetingSettings(), () => false);
+        unheard.Poll();
+        unheard.Poll(); // Offered with nobody listening: nothing happens.
     }
 
     [Fact]

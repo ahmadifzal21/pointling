@@ -300,6 +300,13 @@ public sealed class InputKeyboardHookCoverageTests
 
         keyboardHook.ChangeMeetingShortcut(null); // Not running: applied at once.
         Assert.Equal(KeyboardHookTestNative.ChainedResult, nativeMethods.SendKey(VK_M, WM_SYSKEYDOWN));
+
+        FakeKeyboardHookNativeMethods unheardNative = new();
+        using GlobalPushToTalkKeyboardHook unheard = new(PushToTalkShortcut.Default, NoReinstall, unheardNative);
+        unheard.ChangeMeetingShortcut(new PushToTalkShortcut(PushToTalkModifierKeys.Control, VK_M));
+        Assert.True(unheard.Start());
+        unheardNative.SendKey(VK_LCONTROL, WM_KEYDOWN);
+        Assert.Equal((IntPtr)1, unheardNative.SendKey(VK_M, WM_KEYDOWN)); // Pressed with nobody listening: still swallowed.
     }
 
     [Fact]

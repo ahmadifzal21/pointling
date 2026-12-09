@@ -96,12 +96,16 @@ public sealed class GuidePresenterTests
         Assert.Equal(spot, resolver.Resolve(GuideTarget.TrayIcon));
     }
 
-    [Fact]
-    public void AClickOnTheTaskbarStrip_IsWhereTheTrayIconIs()
+    [Theory]
+    [InlineData("bottom", -29000, -28940)]
+    [InlineData("top", -29000, -29980)]
+    [InlineData("left", -29980, -29000)]
+    [InlineData("right", -28100, -29000)]
+    public void AClickOnTheTaskbarStrip_IsWhereTheTrayIconIs(string taskbarEdge, int x, int y)
     {
-        GuideTargetResolver resolver = new(() => [], () => [OffScreenMonitor()]);
-        resolver.Observe(new GuideSignal.TrayClicked(-29000, -28940));
-        Assert.Equal(new PixelRect(-29016, -28956, -28984, -28924), resolver.Resolve(GuideTarget.TrayIcon)!.Bounds);
+        GuideTargetResolver resolver = new(() => [], () => [OffScreenMonitor(taskbarEdge)]);
+        resolver.Observe(new GuideSignal.TrayClicked(x, y));
+        Assert.Equal(new PixelRect(x - 16, y - 16, x + 16, y + 16), resolver.Resolve(GuideTarget.TrayIcon)!.Bounds);
     }
 
     [Fact]
