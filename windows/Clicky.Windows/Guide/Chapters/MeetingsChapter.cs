@@ -10,7 +10,7 @@ internal static class MeetingsChapter
 {
     public static IReadOnlyList<GuideStep> Steps(ClickyConfiguration configuration) =>
     [
-        new("3.1", "Try meeting notes", "In Pointling's menu, choose Start meeting notes. No call needed: this is a practice run.")
+        new("3.1", "Try meeting notes", "Right-click Pointling in the tray and choose Start meeting notes. No call needed: this is a practice run.")
         {
             Target = GuideTarget.MenuItem(Tray.TrayContextMenu.StartMeetingText),
             Bubble = "Click here",

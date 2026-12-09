@@ -3,6 +3,7 @@ using System.Windows.Forms;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Display;
 using Clicky.Windows.Guide;
+using Clicky.Windows.Tray;
 
 namespace Clicky.Windows.Tests;
 
@@ -59,7 +60,7 @@ public sealed class GuideTrayMenuTests
         GuideTargetResolver resolver = new(() => [], () => monitors, new GuideTrayMenu(() => menu));
         GuideTarget meeting = GuideTarget.MenuItem("Start meeting notes");
         GuideTargetSpot icon = resolver.Resolve(GuideTarget.TrayIcon)!;
-        Assert.Equal(icon, resolver.Resolve(meeting)); // Closed: the tray icon.
+        Assert.Equal(icon with { Bubble = "Right-click me" }, resolver.Resolve(meeting)); // Closed: right-click the tray icon.
 
         resolver.BringIntoView(meeting);
         Assert.True(menu.Visible);
@@ -71,7 +72,7 @@ public sealed class GuideTrayMenuTests
 
         resolver.CloseTrayMenu();
         Assert.False(menu.Visible);
-        Assert.Equal(icon, resolver.Resolve(meeting));
+        Assert.Equal(icon with { Bubble = "Right-click me" }, resolver.Resolve(meeting));
 
         monitors.Clear();
         resolver.BringIntoView(meeting); // No tray icon to open it at.
@@ -84,39 +85,67 @@ public sealed class GuideTrayMenuTests
 
     [Fact]
     [Trait("Category", "RealDesktop")] // Shows a real menu on the screen for a moment.
-    public void AMenuItemStep_OpensTheMenu_PutsTheCardBesideIt_AndTheNextStepOrClosingShutsIt() => StaTestThread.Run(() =>
+    public void AMenuItemStep_FollowsTheUser_FromTheChevronToTheIconToTheMenu_AndShowMeOpensIt() => StaTestThread.Run(() =>
     {
         using ContextMenuStrip menu = Menu();
         Dictionary<GuideChapterId, IReadOnlyList<GuideStep>> chapters = new()
         {
             [GuideChapterId.Meetings] =
             [
-                new GuideStep("m1", "Try meeting notes", "Choose it.") { Target = GuideTarget.MenuItem("Start meeting notes"), Action = new GuideAction("Show me", GuideActionIds.ShowTrayMenu) },
+                new GuideStep("m1", "Try meeting notes", "Right-click it.") { Target = GuideTarget.MenuItem("Start meeting notes"), Bubble = "Click here",
+                    Action = new GuideAction("Show me", GuideActionIds.ShowTrayMenu) },
                 new GuideStep("m2", "Then stop", "Press Stop.")
             ]
         };
-        GuideTargetResolver resolver = new(() => [], () => [Everywhere], new GuideTrayMenu(() => menu));
+        TrayIconLocation where = new(null, new PixelRect(100, 39960, 132, 39992)); // The icon hides behind the ^.
+        Tray.TrayIconLocator locator = new(() => where, TimeSpan.FromMilliseconds(10));
+        GuideTargetResolver resolver = new(() => [], () => [Everywhere], new GuideTrayMenu(() => menu), locator);
         GuideRunner runner = new(chapter => chapters.TryGetValue(chapter, out IReadOnlyList<GuideStep>? steps) ? steps : [], _ => true,
             () => new GuideStep("done", "All set", "Bye."), () => DateTimeOffset.Now, () => new GuideContext(new ClickyConfiguration(), null));
-        GuideOverlay overlay = new(() => { }, (_, _, _) => { }, _ => { }, _ => { }, () => { }, () => { });
-        GuidePresenter presenter = new(runner, resolver, overlay, () => new GuideCardWindow(new GuideCardLook(false, false, true)), () => false,
-            System.Windows.Threading.Dispatcher.CurrentDispatcher);
+        List<string> points = [];
+        GuideOverlay overlay = new(() => { }, (x, y, bubble) => points.Add($"{x},{y} {bubble}"), _ => { }, _ => { }, () => { }, () => { });
+        GuidePresenter presenter = new(runner, resolver, overlay, () => new GuideCardWindow(new GuideCardLook(false, false, true)), () => true,
+            System.Windows.Threading.Dispatcher.CurrentDispatcher) { FollowInterval = TimeSpan.FromMilliseconds(20) };
 
         runner.Start(GuideChapterId.Meetings, GuideTrigger.Tray);
+        Assert.False(menu.Visible); // The user opens it: the guide shows the way.
+        Assert.True(presenter.IsFollowingTray);
+        Assert.Equal(["116,39976 Click here"], points); // The ^ first.
+
+        where = new TrayIconLocation(new PixelRect(200, 39000, 232, 39032), null); // The user opened the flyout.
+        PumpUntil(() => points.Count == 2);
+        Assert.Equal("216,39016 Right-click me", points[1]);
+
+        presenter.MarkTargetAgain(); // "Show me" opens the menu for the user.
         Assert.True(menu.Visible);
+        PumpUntil(() => points.Count == 3);
+        Assert.EndsWith(" Click here", points[2]);
         System.Drawing.Rectangle row = menu.RectangleToScreen(menu.Items[1].Bounds);
         (int left, _) = presenter.Card!.ScreenPosition;
         Assert.True(left + 24 + presenter.Card.CardSize.Width <= row.Left, "The card sits left of the menu, not over it.");
 
-        menu.Close(); // The user clicked away; "Show me" opens it again.
-        presenter.MarkTargetAgain();
-        Assert.True(menu.Visible);
-
         runner.Next();
         Assert.False(menu.Visible);
+        Assert.False(presenter.IsFollowingTray);
+        Assert.Null(locator.Latest);
         runner.Back();
-        Assert.True(menu.Visible);
+        Assert.False(menu.Visible); // Coming back doesn't open it again.
+        Assert.True(presenter.IsFollowingTray);
         runner.Close();
-        Assert.False(menu.Visible);
+        Assert.False(presenter.IsFollowingTray);
     });
+
+    /// <summary>Pumps the dispatcher until the condition holds (timers and async continuations run meanwhile), failing after 5 s.</summary>
+    private static void PumpUntil(Func<bool> condition)
+    {
+        System.Windows.Threading.DispatcherFrame frame = new();
+        System.Windows.Threading.DispatcherTimer poll = new(TimeSpan.FromMilliseconds(5), System.Windows.Threading.DispatcherPriority.Background,
+            (_, _) => { if (condition()) frame.Continue = false; }, System.Windows.Threading.Dispatcher.CurrentDispatcher);
+        System.Windows.Threading.DispatcherTimer giveUp = new(TimeSpan.FromSeconds(5), System.Windows.Threading.DispatcherPriority.Background,
+            (_, _) => frame.Continue = false, System.Windows.Threading.Dispatcher.CurrentDispatcher);
+        if (!condition()) System.Windows.Threading.Dispatcher.PushFrame(frame);
+        poll.Stop();
+        giveUp.Stop();
+        Assert.True(condition());
+    }
 }

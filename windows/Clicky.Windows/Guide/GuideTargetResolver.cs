@@ -6,7 +6,8 @@ using Clicky.Windows.Tray;
 namespace Clicky.Windows.Guide;
 
 /// <summary>Where a step's target is on screen, in physical virtual-screen pixels, and the monitor it is on.</summary>
-internal sealed record GuideTargetSpot(PixelRect Bounds, DisplayMonitor Monitor)
+/// <param name="Bubble">What the buddy says there instead of the step's own bubble (the ^ asks to be clicked first).</param>
+internal sealed record GuideTargetSpot(PixelRect Bounds, DisplayMonitor Monitor, string? Bubble = null)
 {
     public Point Center => new((Bounds.Left + Bounds.Right) / 2.0, (Bounds.Top + Bounds.Bottom) / 2.0);
 }
@@ -25,10 +26,13 @@ internal sealed class GuideTargetResolver
     private readonly Func<IEnumerable<Window>> openWindows;
     private readonly Func<IReadOnlyList<DisplayMonitor>> monitors;
     private readonly GuideTrayMenu? trayMenu;
+    private readonly Tray.TrayIconLocator? trayIconLocator;
     private (int X, int Y)? lastTrayClick;
 
-    public GuideTargetResolver(Func<IEnumerable<Window>> openWindows, Func<IReadOnlyList<DisplayMonitor>> monitors, GuideTrayMenu? trayMenu = null)
+    public GuideTargetResolver(Func<IEnumerable<Window>> openWindows, Func<IReadOnlyList<DisplayMonitor>> monitors, GuideTrayMenu? trayMenu = null,
+        Tray.TrayIconLocator? trayIconLocator = null)
     {
+        this.trayIconLocator = trayIconLocator;
         this.openWindows = openWindows;
         this.monitors = monitors;
         this.trayMenu = trayMenu;
@@ -43,7 +47,7 @@ internal sealed class GuideTargetResolver
     public GuideTargetSpot? Resolve(GuideTarget target) => target.Kind switch
     {
         GuideTargetKind.TrayIcon => ResolveTrayIcon(),
-        GuideTargetKind.TrayMenuItem => ResolveTrayMenuItem(target.Name!) ?? ResolveTrayIcon(),
+        GuideTargetKind.TrayMenuItem => ResolveTrayMenuItem(target.Name!) ?? (ResolveTrayIcon() is { } icon ? icon with { Bubble = icon.Bubble ?? "Right-click me" } : null),
         GuideTargetKind.OwnElement => ResolveOwnElement(target),
         _ => null
     };
@@ -66,6 +70,9 @@ internal sealed class GuideTargetResolver
         }
     }
 
+    /// <summary>Follows the tray icon exactly (through UI Automation) while a step points at it or its menu.</summary>
+    public void TrackTrayIcon(bool isOn) => trayIconLocator?.Track(isOn);
+
     /// <summary>Closes the tray menu if the guide opened it.</summary>
     public void CloseTrayMenu() => trayMenu?.Close();
 
@@ -79,8 +86,18 @@ internal sealed class GuideTargetResolver
         return new GuideTargetSpot(new PixelRect(row.Left, row.Top, row.Left + row.Height, row.Bottom), monitor);
     }
 
+    /// <summary>
+    /// The icon where Explorer says it is; while it hides in the closed flyout, the ^ that opens it ("Click here"); without
+    /// UI Automation's answer, the last click on the taskbar strip, else the estimated notification-area end of the taskbar.
+    /// </summary>
     private GuideTargetSpot? ResolveTrayIcon()
     {
+        if (trayIconLocator?.Latest is { } location)
+        {
+            if (location.Icon is { } icon && MonitorAt(icon.Left, icon.Top) is { } iconMonitor) return new GuideTargetSpot(icon, iconMonitor);
+            if (location.Chevron is { } chevron && MonitorAt(chevron.Left, chevron.Top) is { } chevronMonitor)
+                return new GuideTargetSpot(chevron, chevronMonitor, "Click here");
+        }
         // A click inside the work area was in the hidden-icons flyout, which closes again: nothing stays there.
         // shortcut: an overflowed or auto-hidden icon gets the estimate; upgrade to Shell_NotifyIconGetRect if that is not close enough.
         if (lastTrayClick is { } click && MonitorAt(click.X, click.Y) is { } clickMonitor && !IsInside(clickMonitor.WorkArea, click.X, click.Y))
