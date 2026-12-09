@@ -47,13 +47,13 @@ public sealed class WoofAvailabilityTests : IDisposable
     [Fact]
     public void TheTour_OffersKokoroOnly_WithNoLicenceToRead()
     {
-        GuideStep voice = TalkChapter.Steps(new ClickyConfiguration())[^1];
-        Assert.Equal(TalkChapter.VoiceStepId, voice.Id);
+        GuideStep voice = SetUpChapter.VoiceStep();
+        Assert.Equal(SetUpChapter.VoiceStepId, voice.Id);
         Assert.Equal(["Kokoro"], voice.Choices.Select(choice => choice.Label));
         Assert.Null(voice.Action);
         Assert.DoesNotContain("Woof", voice.Body);
         Assert.True(voice.Body.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length <= 26);
-        Assert.True(voice.IsDone(new GuideSignal.ChoiceMade(TalkChapter.VoiceStepId, TalkChapter.KokoroChoice)));
+        Assert.True(voice.IsDone(new GuideSignal.ChoiceMade(SetUpChapter.VoiceStepId, SetUpChapter.KokoroChoice)));
     }
 
     [Fact]

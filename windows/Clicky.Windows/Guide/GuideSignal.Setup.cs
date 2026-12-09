@@ -20,9 +20,6 @@ internal abstract partial record GuideSignal
     /// <summary>Settings' Test checked a key: whether it works and the row's message (ApiKeyCheck's words; never the key).</summary>
     public sealed record KeyChecked(string SettingName, bool Works, string Message) : GuideSignal;
 
-    /// <summary>A guide action opened Settings at this page, and the page has been laid out.</summary>
-    public sealed record SettingsOpened(string Page) : GuideSignal;
-
     /// <summary>The CLI probe's report on both Claude Code and Codex (sign-in 5.1, and the pre-flight before Talk 1.2).</summary>
     public sealed record CliReportReady(CliSignInReport Report) : GuideSignal;
 

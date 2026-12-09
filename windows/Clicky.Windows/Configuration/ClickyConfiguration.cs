@@ -172,13 +172,13 @@ public sealed class JobBackendRouting
     /// Tried once when the routed backend throws or times out. Null disables fallback.
     /// Ignored when it's the same backend that just failed.
     /// </summary>
-    public ChatBackendKind? Fallback { get; set; } = ChatBackendKind.CodexCli;
+    public ChatBackendKind? Fallback { get; set; } = null;
 
     /// <summary>
     /// Questions the keyword rule calls complex (why / explain / write / fix / plan…, or more than 12 words) go to this backend;
     /// the rest go to <see cref="Answer"/>. Null, or the same as Answer, sends every question to Answer (E12 T12.5).
     /// </summary>
-    public ChatBackendKind? Complex { get; set; } = ChatBackendKind.CodexCli;
+    public ChatBackendKind? Complex { get; set; } = null;
 
     /// <summary>A question with more words than this counts as complex even without a keyword (1 to 200).</summary>
     public int ComplexWordCount { get; set; } = Companion.QuestionComplexityRule.LongQuestionWordCount;

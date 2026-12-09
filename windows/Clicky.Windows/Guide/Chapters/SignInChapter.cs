@@ -4,27 +4,18 @@ using Clicky.Windows.Configuration;
 namespace Clicky.Windows.Guide.Chapters;
 
 /// <summary>
-/// Chapter 5, choose your AI: pick the main AI (Claude Code, Codex or an API key), set up only what it is missing, then pick
-/// an optional backup and set that up too. Picking is the consent: it writes jobRouting.answer / .fallback (and keeps
-/// .complex in step); Next and Skip chapter change nothing. Setup steps show by <see cref="GuideStep.ShowWhen"/>, against the
-/// live configuration and the CLI report <see cref="GuideStepWatcher"/> gets on 5.1, so a choice re-plans what follows.
+/// The Set up chapter's AI steps: Pick your AI (Claude Code, Codex or an API key), then set up only what it is missing. Picking
+/// is the consent: it writes jobRouting.answer (and keeps .fallback and .complex in step); a backup is picked in Settings or the
+/// tray, not here. Next and Skip chapter change nothing. Setup steps show by <see cref="GuideStep.ShowWhen"/>, against the live
+/// configuration and the CLI report <see cref="GuideStepWatcher"/> gets on 5.1, so a choice re-plans what follows.
 /// </summary>
 internal static class SignInChapter
 {
-    public const string InstallCommand = "irm https://claude.ai/install.ps1 | iex";
-    public const string CodexDocsUrl = "https://developers.openai.com/codex/cli";
-
-    /// <summary>What the Copy action publishes (as <see cref="GuideSignal.ButtonClicked"/>) when it worked or didn't.</summary>
-    public const string CopiedButtonName = "Install command copied";
-    public const string CopyFailedButtonName = "Install command not copied";
-
     public const string MainStepId = "5.1";
-    public const string BackupStepId = "5.8";
 
     public const string ClaudeChoice = "claude";
     public const string CodexChoice = "codex";
     public const string ApiChoice = "api";
-    public const string NoBackupChoice = "none";
 
     /// <summary>The API presets: format and base URL only (model names go stale). Custom changes nothing.</summary>
     public static readonly IReadOnlyList<(string Id, string Label, string? Format, string? BaseUrl)> ApiPresets =
@@ -36,88 +27,69 @@ internal static class SignInChapter
         ("custom", "Custom", null, null)
     ];
 
-    /// <summary>The first setup step's number for the main AI (5.2-5.7) and the backup (5.9-5.14).</summary>
-    private const int MainSetupFirst = 2;
-    private const int BackupSetupFirst = 9;
-
     /// <summary>The CLI each install / sign-in step waits for (the watcher polls it): installed, or signed in.</summary>
-    public static readonly IReadOnlyDictionary<string, (CliTool Tool, bool SignedIn)> CliWaits = new[] { MainSetupFirst, BackupSetupFirst }
-        .SelectMany(first => new[]
-        {
-            ($"5.{first}", (CliTool.ClaudeCode, false)),($"5.{first + 1}", (CliTool.Codex, false)),
-            ($"5.{first + 2}", (CliTool.ClaudeCode, true)), ($"5.{first + 3}", (CliTool.Codex, true))
-        })
-        .ToDictionary(step => step.Item1, step => step.Item2);
+    public static readonly IReadOnlyDictionary<string, (CliTool Tool, bool SignedIn)> CliWaits = new Dictionary<string, (CliTool Tool, bool SignedIn)>
+    {
+        ["5.2"] = (CliTool.ClaudeCode, false), ["5.3"] = (CliTool.Codex, false),
+        ["5.4"] = (CliTool.ClaudeCode, true), ["5.5"] = (CliTool.Codex, true)
+    };
+
+    private const string BlockedInstallHint = "Still not installed? A company PC may block installs; press Back and choose API key, which needs nothing installed.";
 
     private static readonly GuideChoice[] BackendChoices = [new(ClaudeChoice, "Claude Code"), new(CodexChoice, "Codex"), new(ApiChoice, "API key")];
 
     public static IReadOnlyList<GuideStep> Steps(ClickyConfiguration configuration) =>
     [
-        new(MainStepId, "Pick your main AI",
-            "Pointling uses an AI you already pay for: a Claude or ChatGPT plan, or an API key. None yet? Get one first, then come back.")
+        new(MainStepId, "Pick your AI", "Pointling answers with an AI you already pay for. Pick one, and Pointling sets up whatever it still needs.")
         {
             Choices = BackendChoices,
             ChoiceState = (choice, context) => choice switch
             {
                 ClaudeChoice => new("Claude plan · " + DescribeCli(context.Cli?.ClaudeCode)),
                 CodexChoice => new("ChatGPT plan · " + DescribeCli(context.Cli?.Codex)),
-                _ => new(IsApiSetUp(context.Configuration.ApiEndpoint) ? "Set up" : null)
+                _ => new("OpenAI, Anthropic, OpenRouter or a model on this PC" + (IsApiSetUp(context.Configuration.ApiEndpoint) ? " · Set up" : ""))
             },
             Choose = (choice, chosen) => SetMain(chosen.JobRouting, Backend(choice)),
             IsDone = signal => signal is GuideSignal.ChoiceMade { StepId: MainStepId },
             // shortcut: reads the configuration the chapter was built from; a hand edit of the file replaces it. Rebuilt each time the chapter starts.
             StuckHint = signal => signal is GuideSignal.CliReportReady ready ? EnvironmentKeyWarning(ready.Report, configuration.JobRouting.Answer) : null
         },
-        .. SetupSteps(MainSetupFirst, context => context.Configuration.JobRouting.Answer),
-        new(BackupStepId, "Pick a backup (optional)",
-            "If your main AI fails or hits its limit, Pointling asks this one instead. Optional: skip it now and add one later in Settings.")
-        {
-            Choices = [.. BackendChoices, new(NoBackupChoice, "No backup")],
-            ChoiceState = BackupChoiceState,
-            Choose = (choice, chosen) => SetBackup(chosen.JobRouting, choice == NoBackupChoice ? null : Backend(choice)),
-            IsDone = signal => signal is GuideSignal.ChoiceMade { StepId: BackupStepId }
-        },
-        // Only a backup picked here is set up: Next on 5.8 leaves the configured one alone.
-        .. SetupSteps(BackupSetupFirst, context => context.Choices.ContainsKey(BackupStepId)
-            && context.Configuration.JobRouting.Fallback is { } backup && backup != context.Configuration.JobRouting.Answer ? backup : null)
+        .. SetupSteps()
     ];
 
-    /// <summary>Install, sign in (Claude Code, then Codex), API preset and API key, each shown only when <paramref name="backendOf"/> needs it.</summary>
-    private static IEnumerable<GuideStep> SetupSteps(int first, Func<GuideContext, ChatBackendKind?> backendOf)
+    /// <summary>Install, sign in (Claude Code, then Codex), API preset and API key, each shown only when the picked AI needs it.</summary>
+    private static IEnumerable<GuideStep> SetupSteps()
     {
         bool NeedsInstall(GuideContext context, ChatBackendKind backend) =>
-            backendOf(context) == backend && CliStatusOf(context.Cli, backend) is not { IsInstalled: true };
+            context.Configuration.JobRouting.Answer == backend && CliStatusOf(context.Cli, backend) is not { IsInstalled: true };
         bool NeedsSignIn(GuideContext context, ChatBackendKind backend) =>
-            backendOf(context) == backend && !(CliStatusOf(context.Cli, backend) is { } status && CanAnswer(status));
-        bool NeedsApi(GuideContext context) => backendOf(context) == ChatBackendKind.ApiEndpoint && !IsApiSetUp(context.Configuration.ApiEndpoint);
-        string presetStepId = $"5.{first + 4}";
+            context.Configuration.JobRouting.Answer == backend && !(CliStatusOf(context.Cli, backend) is { } status && CanAnswer(status));
+        bool NeedsApi(GuideContext context) =>
+            context.Configuration.JobRouting.Answer == ChatBackendKind.ApiEndpoint && !IsApiSetUp(context.Configuration.ApiEndpoint);
         return
         [
-            new($"5.{first}", "Install Claude Code", $"Press Copy and paste into PowerShell. It shows no progress for a minute. Needs a paid Claude plan. The command: {InstallCommand}")
+            new("5.2", "Install Claude Code", "Press Install. PowerShell opens and installs it; it can sit quiet for a minute. No WSL, Git or admin rights needed.")
             {
-                Action = new GuideAction("Copy", GuideActionIds.CopyInstallCommand),
+                Action = new GuideAction("Install", GuideActionIds.InstallClaude),
                 ShowWhen = context => NeedsInstall(context, ChatBackendKind.ClaudeCodeCli),
                 IsDone = signal => signal is GuideSignal.CliStatusChanged { Status: { Tool: CliTool.ClaudeCode, IsInstalled: true } },
-                StuckHint = signal => signal switch
-                {
-                    GuideSignal.ButtonClicked { Name: CopiedButtonName } => "Copied. Paste it into PowerShell and press Enter.",
-                    GuideSignal.ButtonClicked { Name: CopyFailedButtonName } => "Couldn't copy. Try again in a moment.",
-                    _ => null
-                }
+                // An installed CLI finishes the step first, so only the poll's give-up (15 min) gets here.
+                StuckHint = signal => signal is GuideSignal.CliStatusChanged { Status.Tool: CliTool.ClaudeCode } ? BlockedInstallHint : null
             },
-            new($"5.{first + 1}", "Install Codex", "Follow Codex's install guide, then come back. Pointling notices once it's installed.")
+            new("5.3", "Install Codex", "Press Install. PowerShell opens and installs Codex; no WSL needed. When it asks to start Codex, press Enter. Pointling notices when it's done.")
             {
-                Action = new GuideAction("Open Codex docs", GuideActionIds.OpenCodexDocs),
+                Action = new GuideAction("Install", GuideActionIds.InstallCodex),
                 ShowWhen = context => NeedsInstall(context, ChatBackendKind.CodexCli),
-                IsDone = signal => signal is GuideSignal.CliStatusChanged { Status: { Tool: CliTool.Codex, IsInstalled: true } }
+                IsDone = signal => signal is GuideSignal.CliStatusChanged { Status: { Tool: CliTool.Codex, IsInstalled: true } },
+                StuckHint = signal => signal is GuideSignal.CliStatusChanged { Status.Tool: CliTool.Codex } ? BlockedInstallHint : null
             },
-            SignInStep($"5.{first + 2}", CliTool.ClaudeCode, "Sign in to Claude Code",
+            SignInStep("5.4", CliTool.ClaudeCode, "Sign in to Claude Code",
                 "Press Sign in. A browser opens. If it doesn't, press c in the terminal to copy the link.", GuideActionIds.SignInClaude,
                 context => NeedsSignIn(context, ChatBackendKind.ClaudeCodeCli)),
-            SignInStep($"5.{first + 3}", CliTool.Codex, "Sign in to Codex",
+            SignInStep("5.5", CliTool.Codex, "Sign in to Codex",
                 "Press Sign in. A browser opens to sign in with ChatGPT; finish there, then come back.", GuideActionIds.SignInCodex,
                 context => NeedsSignIn(context, ChatBackendKind.CodexCli)),
-            new(presetStepId, "Where is your API?",
+            new("5.6", "Where is your API?",
                 "Pointling fills in the address. Local is llama-server on port 8080; for LM Studio (1234) or Ollama (11434), change the port next.")
             {
                 Choices = [.. ApiPresets.Select(preset => new GuideChoice(preset.Id, preset.Label))],
@@ -129,9 +101,9 @@ internal static class SignInChapter
                 }),
                 Choose = ApplyPreset,
                 ShowWhen = NeedsApi,
-                IsDone = signal => signal is GuideSignal.ChoiceMade { StepId: var stepId } && stepId == presetStepId
+                IsDone = signal => signal is GuideSignal.ChoiceMade { StepId: "5.6" }
             },
-            new($"5.{first + 5}", "Add your key and model",
+            new("5.7", "Add your key and model",
                 "Press Open Settings, paste your key and the model, then press Test. A local server needs no key.")
             {
                 Target = GuideTarget.Element("Setting." + ApiKeyCheck.ModelCheckedSettingName),
@@ -154,16 +126,6 @@ internal static class SignInChapter
             ? "Still waiting? Close the terminal and press Sign in again." : null
     };
 
-    /// <summary>The main AI is greyed ("Main"; with an API main that is the one API slot); ready ones say so; the rest show their state.</summary>
-    private static GuideChoiceState BackupChoiceState(string choice, GuideContext context)
-    {
-        if (choice == NoBackupChoice) return new();
-        ChatBackendKind backend = Backend(choice);
-        if (backend == context.Configuration.JobRouting.Answer) return new("Main", IsEnabled: false);
-        if (IsReady(backend, context.Configuration, context.Cli)) return new("Ready");
-        return new(backend == ChatBackendKind.ApiEndpoint ? null : DescribeCli(CliStatusOf(context.Cli, backend)));
-    }
-
     private static ChatBackendKind Backend(string choice) => choice switch
     {
         ClaudeChoice => ChatBackendKind.ClaudeCodeCli,
@@ -183,18 +145,11 @@ internal static class SignInChapter
     internal static void SetMain(JobBackendRouting routing, ChatBackendKind main)
     {
         routing.Answer = main;
-        if (routing.Fallback == main) routing.Fallback = null; // A backup that is the main is no backup; the backup step offers the others.
+        if (routing.Fallback == main) routing.Fallback = null; // A backup that is the main is no backup.
         KeepComplexInStep(routing);
     }
 
-    /// <summary>The user picked a backup here (null: none).</summary>
-    internal static void SetBackup(JobBackendRouting routing, ChatBackendKind? backup)
-    {
-        routing.Fallback = backup;
-        KeepComplexInStep(routing);
-    }
-
-    /// <summary>Long questions go only to the main or the backup: a Claude-only user's never try Codex first.</summary>
+    /// <summary>Long questions go only to the main or the backup (picked in Settings or the tray): a Claude-only user's never try Codex first.</summary>
     private static void KeepComplexInStep(JobBackendRouting routing)
     {
         if (routing.Complex is { } complex && complex != routing.Answer && complex != routing.Fallback) routing.Complex = null;

@@ -50,7 +50,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
         Assert.Equal("The blue cursor stays on screen.", panel.ShowClickyDescriptionTextBlock.Text);
         Assert.Equal("Active", panel.StatusTextBlock.Text); // The cursor is always shown by default, and nothing is happening.
         Assert.Equal(Visibility.Collapsed, panel.JobsSection.Visibility);
-    });
+    }, """{"jobRouting":{"complex":"codex-cli"}}""");
 
     [Fact]
     public void BrokenConfigFile_ShowsTheErrorBanner() => RunWithPanel(rig =>
@@ -337,7 +337,7 @@ public sealed class TrayCompanionPanelWindowCoverageTests
 
         Assert.True(rig.Panel.IsVisible);
         Assert.Equal([(PanelHandle(rig.Panel), 0x11u)], exclusionCalls); // WDA_EXCLUDEFROMCAPTURE
-        Assert.Contains(traceListener.Messages, message => message.Contains("Could not exclude the Pointling panel from screen capture."));
+        Assert.Contains(traceListener.Messages, message => message.Contains("Could not exclude the Pointling panel from screen capture:"));
         rig.Panel.HidePanel();
     });
 

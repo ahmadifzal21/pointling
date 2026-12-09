@@ -56,7 +56,11 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
 
     public void Toggle()
     {
-        if (run is { } running) _ = StopAsync(running);
+        if (run is { } running)
+        {
+            running.Panel?.ShowSaving(); // As after the panel's own Stop & save: its ✕ stays off until the save ends.
+            _ = StopAsync(running);
+        }
         else Start();
     }
 
@@ -88,6 +92,8 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             ListDevices: () => MeetingAudioDevices.ListOptions(configurationStore.CurrentConfiguration.Meeting),
             // Saved for the next meeting too; the running one follows through the settings change.
             ChooseDevice: option => configurationStore.UpdateAndSave(configuration => MeetingAudioDevices.Choose(configuration.Meeting, option))));
+        // After a failed save, closing the panel (Close anyway) gives the meeting up; at any other time it keeps running or saving.
+        meeting.Panel.Closed += (_, _) => { if (meeting.Stop.LastSaveFailed) Release(meeting); };
         // A clearly new voice past the count: the meeting window is checked now, and the count goes up only if it shows someone joined.
         meeting.Speakers.VoiceBeyondExpected += meeting.Attendees.RequestCheck;
         meeting.Panel.Show();

@@ -1,17 +1,21 @@
+using System.Text.Json.Serialization;
 using Clicky.Windows.AI;
 using Clicky.Windows.Configuration;
 
 namespace Clicky.Windows.Guide;
 
-/// <summary>The guide's chapters, in the order "Show me around" walks them.</summary>
+/// <summary>The guide's chapters, saved by name in guide.json; <see cref="GuideChapters.Order"/> is the order the tour walks them.</summary>
 internal enum GuideChapterId
 {
     Welcome,
     Talk,
     Dictate,
     Meetings,
+    // Never walked; kept so an older guide.json loads.
     Keys,
-    SignIn
+    // Saved under its old name, so older and newer builds read each other's guide.json.
+    [JsonStringEnumMemberName("signIn")]
+    SetUp
 }
 
 /// <summary>What opened the guide (or a chapter, for a divert); logged with guide_shown.</summary>
@@ -62,22 +66,23 @@ internal sealed record GuideChoiceState(string? Detail = null, bool IsEnabled = 
 
 /// <summary>
 /// What the guide knows right now, for steps that show (or label their choices) by it: the live configuration, the latest CLI
-/// report (null until probed), and the choices clicked since the guide started (step id to choice id).
+/// report (null until probed), the choices clicked since the guide started (step id to choice id), and whether a divert is
+/// running (<see cref="GuideRunner.IsDiverted"/>).
 /// </summary>
 internal sealed record GuideContext(ClickyConfiguration Configuration, CliSignInReport? Cli)
 {
     public IReadOnlyDictionary<string, string> Choices { get; init; } = new Dictionary<string, string>();
+    public bool IsDiverted { get; init; }
 }
 
 /// <summary>The card actions' ids; <see cref="ClickyGuide.RegisterAction"/> gives each one its handler.</summary>
 internal static class GuideActionIds
 {
     public const string OpenNotepad = "openNotepad";
-    public const string OpenKeySettings = "openKeySettings";
-    public const string CopyInstallCommand = "copyInstallCommand";
+    public const string InstallClaude = "installClaude";
+    public const string InstallCodex = "installCodex";
     public const string SignInClaude = "signInClaude";
     public const string SignInCodex = "signInCodex";
-    public const string OpenCodexDocs = "openCodexDocs";
     public const string OpenApiSettings = "openApiSettings";
 }
 

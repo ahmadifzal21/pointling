@@ -152,6 +152,14 @@
                 <TextBlock x:Name="HintText" Margin="0,12,0,0" FontSize="12" LineHeight="17" LineStackingStrategy="BlockLineHeight"
                            TextWrapping="Wrap" Foreground="{StaticResource DS.AccentText}" Visibility="Collapsed"
                            AutomationProperties.AutomationId="Guide.Hint" AutomationProperties.LiveSetting="Polite" />
+                <!-- The speech model's download on the Set up cards. No live region: a changing percentage isn't read aloud. -->
+                <StackPanel x:Name="ModelStatusPanel" Margin="0,8,0,0" Visibility="Collapsed">
+                    <TextBlock x:Name="ModelStatusText" FontSize="11" TextWrapping="Wrap" Foreground="{StaticResource DS.TextSecondary}"
+                               AutomationProperties.AutomationId="Guide.ModelStatus" />
+                    <ProgressBar x:Name="ModelProgressBar" Margin="0,4,0,0" Height="3" BorderThickness="0" Maximum="100"
+                                 Background="{StaticResource DS.Surface4}" Foreground="{StaticResource DS.Accent}"
+                                 AutomationProperties.AutomationId="Guide.ModelProgress" />
+                </StackPanel>
                 <Button x:Name="ActionButton" Margin="0,14,0,0" HorizontalAlignment="Left" Style="{StaticResource Guide.Button}" Visibility="Collapsed"
                         AutomationProperties.AutomationId="Guide.Action" />
                 <StackPanel x:Name="ProgressRow" Margin="0,18,0,0" Orientation="Horizontal">

@@ -6,6 +6,23 @@ flies its cursor to the right button, draws on your screen, and walks you throug
 Pointling is an unofficial Windows port of [Clicky](https://github.com/farzaa/clicky), the open-source macOS app created by
 Farza. It is not made by, affiliated with or endorsed by Farza, Humansongs, Inc. or HeyClicky.
 
+[![Download Pointling for Windows](docs/download-for-windows.svg)](https://github.com/ahmadifzal21/pointling-releases/releases/latest/download/PointlingApp-win-Setup.exe)
+&nbsp; [All versions and what's new](https://github.com/ahmadifzal21/pointling/releases)
+
+## Install in three steps
+
+1. Download the installer with the button above.
+2. Run it. Windows may show "Windows protected your PC" because the installer isn't signed yet: click **More info**,
+   then **Run anyway**. No admin rights, .NET or WSL needed.
+3. Pointling appears in the tray (the **^** by the clock), and a short tour sets it up.
+
+You need:
+
+- Windows 10 (version 2004 or later) or Windows 11, 64-bit
+- a microphone
+- about 1.2 GB downloaded at first start (the speech models)
+- an existing Claude or ChatGPT plan, or an API key
+
 > **Credit.** Clicky was created by **Farza** ([@farzaa](https://github.com/farzaa)), who open-sourced the macOS app under
 > the MIT license: **[github.com/farzaa/clicky](https://github.com/farzaa/clicky)**. This project started from his code
 > and ports it to Windows (in [`windows/`](windows/), a WPF / .NET 10 tray app). Thank you, Farza.
@@ -69,30 +86,7 @@ the service drops. Before 1.2.0, Pointling held about 2.6 GB all the time, becau
 **[Read the full Windows guide](docs/windows-guide.md)**: setup, every feature, settings, privacy, troubleshooting and how
 it works inside.
 
-## Quick start (Windows)
-
-You need Windows 10 (version 2004 or later) or Windows 11 on x64, a microphone, the
-[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) to build, and one AI backend: the
-[Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI (recommended) or the Codex CLI, installed and logged in.
-
-```powershell
-git clone https://github.com/ahmadifzal21/pointling.git
-cd pointling\windows
-dotnet build Clicky.Windows.sln -c Release
-.\Clicky.Windows\bin\Release\net10.0-windows10.0.22000.0\Pointling.exe
-```
-
-Pointling appears in the system tray. The first start downloads the speech models (about 1.2 GB, progress shows in the
-panel); the dictation clean-up model downloads at your first dictation. Then hold **Ctrl + Alt**, ask "what am I looking at?", and let go.
-
-To make a portable build you can copy to another PC:
-
-```powershell
-pwsh -File windows\publish.ps1 -Giveaway
-# -> windows\publish\<commit>-selfcontained\ (copy the whole folder) and releases\Pointling-Windows-<commit>-selfcontained.zip
-```
-
-### Voice settings
+## Voice settings
 
 Pointling's settings live in `%APPDATA%\Clicky\clicky.config.json`.
 
@@ -116,7 +110,7 @@ Under `voice`:
 - `waitingPhraseDelaySeconds`: seconds after you let go of the key before a slow answer gets "One moment." (default 2;
   0 turns it off).
 
-### Dictation notepad
+## Dictation notepad
 
 Press **ctrl+alt+space** (or ask Pointling to "take a note") and a notepad opens and listens. Your words appear as you speak,
 "um"s and stutters are removed at once, and a small local model corrects each phrase after you pause. Press the shortcut
@@ -232,6 +226,32 @@ beat the two kept models on quality or speed.
 
 At first start: Nemotron (~700 MB), Kokoro v1.0 (~320 MB) and Whisper base.en (~140 MB), about **1.2 GB**. The rest
 downloads only when you first use the feature that needs it, or, for Woof Juno, when you choose it in the tour.
+
+## Build it yourself
+
+You need Windows 10 (version 2004 or later) or Windows 11 on x64, a microphone, the
+[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) to build, and one AI backend: the
+[Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI (recommended) or the Codex CLI, installed and logged in.
+
+```powershell
+git clone https://github.com/ahmadifzal21/pointling.git
+cd pointling\windows
+dotnet build Clicky.Windows.sln -c Release
+.\Clicky.Windows\bin\Release\net10.0-windows10.0.22000.0\Pointling.exe
+```
+
+Pointling appears in the system tray. The first start downloads the speech models (about 1.2 GB, progress shows in the
+panel); the dictation clean-up model downloads at your first dictation. Then hold **Ctrl + Alt**, ask "what am I looking at?", and let go.
+
+To make a portable build you can copy to another PC:
+
+```powershell
+pwsh -File windows\publish.ps1 -Giveaway
+# -> windows\publish\<commit>-selfcontained\ (copy the whole folder) and releases\Pointling-Windows-<commit>-selfcontained.zip
+```
+
+This one also needs Visual Studio 2022 or later (or its Build Tools) with the "MSVC C++ x64/x86 build tools" and "C++
+redistributable" components: the build copies Microsoft's C++ runtime from there.
 
 ## Documentation
 

@@ -23,7 +23,7 @@ internal static class WelcomeChapter
     {
         IReadOnlyList<string> talkKeys = GuideChapters.TalkKeys(configuration);
         return new("0.done", "You're all set",
-            $"Hold {string.Join(" + ", talkKeys)} whenever you need Pointling. To see this guide again, right-click Pointling and choose Show me around.")
+            $"Hold {string.Join(" + ", talkKeys)} any time. Right-click Pointling to type, start meeting notes or see the tour again. Pointling now stays hidden in screen shares.")
         {
             Keys = talkKeys,
             NextLabel = "Done"

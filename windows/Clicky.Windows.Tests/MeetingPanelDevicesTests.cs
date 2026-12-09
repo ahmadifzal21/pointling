@@ -12,7 +12,7 @@ public sealed class MeetingPanelDevicesTests
     private static MeetingPanelWindow ShowPanel(Func<IReadOnlyList<MeetingDeviceOption>>? listDevices, Action<MeetingDeviceOption>? chooseDevice)
     {
         MeetingPanelWindow panel = new(new MeetingPanelActions(() => { }, () => { }, _ => { }, () => { }, _ => true, _ => { },
-            ListDevices: listDevices, ChooseDevice: chooseDevice), _ => true, _ => { }) { Opacity = 0 };
+            ListDevices: listDevices, ChooseDevice: chooseDevice), _ => true, _ => { }, (_, _) => { }) { Opacity = 0 };
         panel.Show();
         return panel;
     }

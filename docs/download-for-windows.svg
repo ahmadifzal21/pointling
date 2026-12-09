@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="52" viewBox="0 0 260 52" role="img">
+  <title>Download for Windows</title>
+  <rect width="260" height="52" rx="8" fill="#3380FF"/>
+  <!-- textLength keeps the words inside the button in any font: 222 is their width in Segoe UI and Arial, bold 20 px. -->
+  <text x="130" y="33" fill="#FFFFFF" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="20" font-weight="700" text-anchor="middle" textLength="222" lengthAdjust="spacingAndGlyphs">Download for Windows</text>
+</svg>

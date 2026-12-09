@@ -60,14 +60,31 @@ public sealed class GuideProgressAndEventsTests : IDisposable
         Assert.Equal(shouldOffer, new GuideProgress { FirstRunOffered = offered }.ShouldOfferFirstRun(isHistoryEmpty));
 
     [Fact]
-    public void ShowMeAround_ResumesAtTheFirstUnfinishedChapter_ElseTalk()
+    public void ShowMeAround_ResumesAtTheFirstUnfinishedChapter_ElseSetUp()
     {
         GuideProgress progress = new();
-        Assert.Equal(GuideChapterId.Talk, progress.ResumeChapter());
-        progress.ChaptersDone = [GuideChapterId.Talk, GuideChapterId.Dictate];
-        Assert.Equal(GuideChapterId.Meetings, progress.ResumeChapter());
+        Assert.Equal(GuideChapterId.SetUp, progress.ResumeChapter());
+        progress.ChaptersDone = [GuideChapterId.SetUp, GuideChapterId.Talk];
+        Assert.Equal(GuideChapterId.Dictate, progress.ResumeChapter());
         progress.ChaptersDone = [.. Enum.GetValues<GuideChapterId>()];
-        Assert.Equal(GuideChapterId.Talk, progress.ResumeChapter());
+        Assert.Equal(GuideChapterId.SetUp, progress.ResumeChapter());
+    }
+
+    [Fact]
+    public void AnOlderGuideJson_KeepsItsProgress_AndSignInCountsAsSetUp()
+    {
+        string path = Path.Combine(folder, "guide.json");
+        File.WriteAllText(path, """{"firstRunOffered":true,"chaptersDone":["welcome","talk","dictate","meetings","keys","signIn"]}""");
+
+        GuideProgress progress = GuideProgress.Load(path);
+
+        Assert.True(progress.FirstRunOffered);
+        Assert.Equal([GuideChapterId.Welcome, GuideChapterId.Talk, GuideChapterId.Dictate, GuideChapterId.Meetings, GuideChapterId.Keys, GuideChapterId.SetUp],
+            progress.ChaptersDone);
+        Assert.Equal(GuideChapterId.SetUp, progress.ResumeChapter());
+        Assert.Empty(GuideChapters.Steps(GuideChapterId.Keys, new ClickyConfiguration())); // Kept so the old id loads, never walked.
+        progress.Save(path);
+        Assert.Contains("\"signIn\"", File.ReadAllText(path)); // An older build reads it too.
     }
 
     [Fact]

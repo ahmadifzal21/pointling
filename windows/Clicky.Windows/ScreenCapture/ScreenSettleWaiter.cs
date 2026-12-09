@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Clicky.Windows.Display;
+using Clicky.Windows.Overlay;
 
 namespace Clicky.Windows.ScreenCapture;
 
@@ -90,8 +91,8 @@ internal sealed class ScreenSettleWaiter(IScreenSampler screenSampler, TimeProvi
 }
 
 /// <summary>
-/// Samples with GDI StretchBlt from the screen DC. Clicky's own overlays are excluded from capture (WDA_EXCLUDEFROMCAPTURE),
-/// so the rings and marks it draws never count as a change.
+/// Samples with GDI StretchBlt from the screen DC. Pointling's own overlays are excluded from capture (WDA_EXCLUDEFROMCAPTURE),
+/// so the rings and marks it draws never count as a change; during the first tour each sample hides them first.
 /// </summary>
 internal sealed class GdiScreenSampler : IScreenSampler
 {
@@ -100,6 +101,7 @@ internal sealed class GdiScreenSampler : IScreenSampler
         if (area.Width <= 0 || area.Height <= 0) return null;
         int width = ScreenSettleWaiter.SampleWidth;
         int height = Math.Max(1, (int)Math.Round((double)area.Height * width / area.Width));
+        using IDisposable? pointlingWindowsShownAgainAfterSample = CaptureExclusion.HideDuringOwnCapture();
         return CaptureGreyPixels(area, width, height);
     }
 

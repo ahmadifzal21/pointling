@@ -176,7 +176,7 @@ internal sealed partial class HistoryPeekWindow : Window
         base.OnSourceInitialized(eventArgs);
         windowHandle = new WindowInteropHelper(this).Handle;
         SetWindowLong(windowHandle, GWL_EXSTYLE, GetWindowLong(windowHandle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT);
-        CaptureExclusion.Exclude(windowHandle, "history peek");
+        CaptureExclusion.Register(this, "history peek");
         HwndSource.FromHwnd(windowHandle).AddHook(HandleWindowMessage);
         RememberForeground(GetForegroundWindow());
         foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, foregroundChanged, 0, 0,

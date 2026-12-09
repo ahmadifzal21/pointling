@@ -1,8 +1,12 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
+using System.Windows.Interop;
+using System.Windows.Media;
+using Clicky.Windows.Guide;
 using Clicky.Windows.Meeting;
 
 namespace Clicky.Windows.Tests;
@@ -17,6 +21,7 @@ public sealed class MeetingPanelWindowTests
         public bool CopySucceeds { get; set; } = true;
         public List<IntPtr> Registered { get; } = [];
         public List<IntPtr> Unregistered { get; } = [];
+        public List<(IntPtr Handle, bool IsFlashing)> Flashes { get; } = [];
         public MeetingPanelWindow Panel { get; }
 
         public List<MeetingTranscriberChoice> Choices { get; } = [new("Local (Whisper base.en)", "local"), new("Deepgram", "deepgram", IsCurrent: true)];
@@ -39,13 +44,16 @@ public sealed class MeetingPanelWindowTests
                     SameSpeakerAs: (lineId, speaker) => Calls.Add($"same {lineId} {speaker}"),
                     SomeoneElse: lineId => Calls.Add($"else {lineId}")) : null),
                 registerHotkey: handle => { Registered.Add(handle); return hotkeyFree; },
-                unregisterHotkey: handle => Unregistered.Add(handle)) { Opacity = 0 };
+                unregisterHotkey: handle => Unregistered.Add(handle),
+                setTaskbarButtonFlashing: (handle, isFlashing) => Flashes.Add((handle, isFlashing))) { Opacity = 0 };
             Panel.Show();
         }
 
         public Button SourceButton => Descendants<Button>(Panel).Single(button => AutomationProperties.GetName(button) == "Switch what hears the meeting");
 
         public Button Button(string startsWith) => Descendants<Button>(Panel).First(button => button.Content is string text && text.StartsWith(startsWith));
+
+        public Button Named(string name) => Descendants<Button>(Panel).Single(button => AutomationProperties.GetName(button) == name);
     }
 
     /// <summary>Closes an opened list and lets its popup finish closing: the test thread's dispatcher shuts down right after.</summary>
@@ -56,6 +64,10 @@ public sealed class MeetingPanelWindowTests
     }
 
     private static void Click(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+    private static Color HoverForeground(Button button) => ((SolidColorBrush)button.Template.Triggers.OfType<Trigger>()
+        .Single(trigger => trigger.Property == UIElement.IsMouseOverProperty).Setters.OfType<Setter>()
+        .Single(setter => setter.Property == Control.ForegroundProperty).Value).Color;
 
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
     {
@@ -432,6 +444,148 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
+    public void Minimize_SendsTheWindowToItsTaskbarButton_WithoutTakingFocus_AndItComesBackWhereItWas() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        IntPtr handle = new WindowInteropHelper(rig.Panel).Handle;
+        Assert.True(rig.Panel.ShowInTaskbar);
+        Assert.Equal("Pointling meeting notes", rig.Panel.Title);
+        Assert.Equal(0x08000000 | 0x00040000, GetWindowLong(handle, -20) & (0x08000000 | 0x00040000 | 0x80)); // NOACTIVATE+APPWINDOW, no TOOLWINDOW
+        Button minimize = rig.Named("Minimize meeting notes");
+        Assert.Equal("\uE921", minimize.Content);
+        Assert.Equal("Minimize meeting notes", minimize.ToolTip);
+        Assert.Equal(Color.FromRgb(0xEC, 0xEE, 0xED), HoverForeground(minimize));
+        (double left, double top) = (rig.Panel.Left, rig.Panel.Top);
+        IntPtr activeBefore = GetActiveWindow();
+        Click(minimize);
+        Assert.True(IsIconic(handle));
+        Assert.Equal(WindowState.Minimized, rig.Panel.WindowState);
+        Assert.Equal(activeBefore, GetActiveWindow());
+        Assert.NotEqual(handle, GetForegroundWindow());
+        Assert.Empty(rig.Calls); // The notes keep running.
+        ShowWindow(handle, 4); // SW_SHOWNOACTIVATE: the taskbar's restore, without activation.
+        Assert.Equal(WindowState.Normal, rig.Panel.WindowState);
+        Assert.Equal((left, top), (rig.Panel.Left, rig.Panel.Top));
+        rig.Panel.Close();
+    });
+
+    [Fact]
+    public void AnAnswerReadyWhileMinimized_FlashesTheTaskbarButton_UntilTheWindowIsBack() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        IntPtr handle = new WindowInteropHelper(rig.Panel).Handle;
+        MeetingSuggestion ready = new(1, MeetingSuggestionKind.Automatic, Line("Speaker 1", "What's the budget?")) { Text = "About 40k.", State = MeetingSuggestionState.Done };
+        rig.Panel.ShowSuggestion(ready); // On screen: nothing to flash.
+        Click(rig.Named("Minimize meeting notes"));
+        rig.Panel.ShowSuggestion(new(2, MeetingSuggestionKind.Automatic, Line("Speaker 1", "Anything else?"))); // Thinking: may still pass.
+        Assert.Empty(rig.Flashes);
+        rig.Panel.ShowSuggestion(ready);
+        Assert.Equal([(handle, true)], rig.Flashes);
+        ShowWindow(handle, 4);
+        Assert.Equal([(handle, true), (handle, false)], rig.Flashes);
+        rig.Panel.Close();
+    });
+
+    [Fact]
+    public void Close_WhileRunning_AsksInARow_ItsStopAndSaveIsTodays_ThenClosesOnceSaved() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        GuideMeetingPanel.Watch(rig.Panel); // As at meeting start.
+        Button close = rig.Named("Close meeting notes");
+        Assert.Equal("\uE8BB", close.Content);
+        Assert.Equal("Close meeting notes", close.ToolTip);
+        Assert.Equal(Color.FromRgb(0xF2, 0x6D, 0x6D), HoverForeground(close)); // ✕ turns red.
+        Click(close);
+        Assert.Equal("Stop and save your notes?", rig.Panel.CloseQuestion);
+        Assert.Single(Descendants<Button>(rig.Panel), button => AutomationProperties.GetAutomationId(button) == GuideMeetingPanel.StopId); // The tour's target stays the header's.
+        Click(rig.Button("Keep running"));
+        Assert.Null(rig.Panel.CloseQuestion);
+        Assert.Empty(rig.Calls);
+        Click(close);
+        Click(Descendants<Button>(rig.Panel).Last(button => button.Content as string == "Stop & save"));
+        Assert.Equal(["stop"], rig.Calls);
+        Assert.Equal("Saving the transcript and writing the notes…", rig.Panel.Status);
+        Assert.Null(rig.Panel.CloseQuestion);
+        Assert.False(close.IsEnabled);
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md");
+        Assert.True(rig.Panel.IsVisible); // Stays until ✕ or Open notes.
+        Click(close);
+        Assert.False(rig.Panel.IsVisible);
+        Assert.Empty(rig.Opened);
+    });
+
+    [Fact]
+    public void Close_IsOffWhileSaving_FromTheTrayToo_AndAfterAFailedSaveAsksFirst() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        Button close = rig.Named("Close meeting notes");
+        rig.Panel.ShowSaving(); // The tray's Stop meeting notes.
+        Assert.False(close.IsEnabled);
+        Assert.False(rig.Button("Stop & save").IsEnabled);
+        rig.Panel.ShowSaveFailed("disk full");
+        Assert.True(close.IsEnabled);
+        Click(close);
+        Assert.Equal("Your notes aren't saved. Close anyway?", rig.Panel.CloseQuestion);
+        Click(rig.Button("Keep open"));
+        Assert.Null(rig.Panel.CloseQuestion);
+        Click(close);
+        Click(rig.Button("Close anyway"));
+        Assert.False(rig.Panel.IsVisible);
+        Assert.Empty(rig.Calls);
+    });
+
+    [Fact] public void TheTaskbarsCloseWindow_DoesWhatCloseDoes() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        bool handled = false;
+        rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled); // WM_SYSCOMMAND, SC_CLOSE
+        Assert.True(handled);
+        Assert.Equal("Stop and save your notes?", rig.Panel.CloseQuestion);
+        rig.Panel.WindowState = WindowState.Minimized; // Close window from the taskbar while minimized shows the question.
+        rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled);
+        Assert.Equal(WindowState.Normal, rig.Panel.WindowState);
+        Assert.Equal("Stop and save your notes?", rig.Panel.CloseQuestion);
+        handled = false;
+        rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF020), IntPtr.Zero, ref handled); // SC_MINIMIZE stays Windows'.
+        Assert.False(handled);
+        rig.Panel.ShowSaving();
+        rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled);
+        Assert.True(handled);
+        Assert.Null(rig.Panel.CloseQuestion); // Off while saving, like ✕.
+        rig.Panel.ShowSaved(@"D:\meetings
+otes.md");
+        rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled);
+        Assert.False(rig.Panel.IsVisible);
+    });
+
+    [Fact]
+    public void TheHeader_KeepsStopAndSaveAndItsButtonsWhole_WithTheLongestSourceAndElapsedTime() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        rig.Panel.SetSource("OpenAI-compatible, piece by piece"); // The widest line MeetingTranscriberChoices.SourceLabel makes.
+        rig.Panel.SetElapsed(TimeSpan.FromSeconds(5025)); // 1:23:45
+        Button stop = rig.Button("Stop & save");
+        Button minimize = rig.Named("Minimize meeting notes");
+        Button close = rig.Named("Close meeting notes");
+        void AssertWhole(Button button)
+        {
+            rig.Panel.UpdateLayout();
+            // The room the header gives it, not ActualWidth: a squeezed fixed-width button keeps its width and is clipped instead.
+            double room = LayoutInformation.GetLayoutSlot(button).Width;
+            button.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); // What it needs with nothing beside it.
+            Assert.Equal(button.DesiredSize.Width, room, 0.5);
+        }
+        AssertWhole(stop);
+        AssertWhole(minimize);
+        AssertWhole(close);
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md"); // Open notes takes Stop & save's place.
+        AssertWhole(stop);
+        AssertWhole(minimize);
+        AssertWhole(close);
+        rig.Panel.Close();
+    });
+
+    [Fact]
     public void TheConsentNote_SaysWhatIsReadAndWhereTheAudioGoes()
     {
         Assert.Equal("Heads-up: I'm using an AI note-taker on my computer to transcribe this call for my notes, and it reads the names shown " +
@@ -456,4 +610,21 @@ public sealed class MeetingPanelWindowTests
     [InlineData("a longer line of text", 10, "a longer…")]
     public void Shorten_CutsLongQuestionsWithAnEllipsis(string text, int maxLength, string expected) =>
         Assert.Equal(expected, MeetingPanelWindow.Shorten(text, maxLength));
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetActiveWindow();
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong(IntPtr windowHandle, int index);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr windowHandle);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(IntPtr windowHandle, int showCommand);
 }

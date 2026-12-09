@@ -1,4 +1,9 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using Clicky.Windows.Display;
+using Clicky.Windows.Meeting;
 using Clicky.Windows.Overlay;
 
 namespace Clicky.Windows.Tests;
@@ -28,6 +33,138 @@ public sealed class OverlayCaptureExclusionTests
         Assert.Contains(warnings.Messages, message => message.Contains("Could not exclude the result card from screen capture"));
         Assert.DoesNotContain(warnings.Messages, message => message.Contains("guide card"));
     }
+
+    [Fact]
+    public void RegisteredWindows_ShowInScreenSharesOnlyWhileTheFirstTourShows() => StaTestThread.Run(() =>
+    {
+        List<(string, uint)> calls = [];
+        Func<IntPtr, uint, bool> Record(string name, bool works = true) => (_, affinity) => { calls.Add((name, affinity)); return works; };
+        Window first = OffScreenWindow(), refused = OffScreenWindow(), flaky = OffScreenWindow(), real = OffScreenWindow();
+        Window? late = null;
+        using WarningRecorder warnings = new();
+        try
+        {
+            CaptureExclusion.SetFirstTourShowing(false); // unchanged, nothing registered: no calls
+            CaptureExclusion.Register(first, "first", Record("first"));
+            CaptureExclusion.Register(refused, "refused", Record("refused", works: false)); // logged, never switched again
+            CaptureExclusion.Register(flaky, "flaky", (_, affinity) => affinity == 0x11); // can hide, can't show
+            CaptureExclusion.Register(real, "real window"); // the real Win32 call
+            CaptureExclusion.SetFirstTourShowing(true);
+            late = OffScreenWindow();
+            CaptureExclusion.Register(late, "late", Record("late")); // opened during the tour: starts visible
+            Assert.Equal(0u, ReadAffinity(real));
+
+            late.Close();
+            CaptureExclusion.SetFirstTourShowing(true);
+            CaptureExclusion.SetFirstTourShowing(false);
+
+            Assert.Equal([("first", 0x11u), ("refused", 0x11u), ("first", 0u), ("late", 0u), ("first", 0x11u)], calls);
+            Assert.Equal(0x11u, ReadAffinity(real));
+            Assert.Contains(warnings.Messages, message => message.Contains("Could not exclude the refused from screen capture"));
+            Assert.Contains(warnings.Messages, message => message.Contains("Could not show the flaky in screen shares."));
+        }
+        finally
+        {
+            CaptureExclusion.SetFirstTourShowing(false);
+            foreach (Window window in new[] { first, refused, flaky, real, late })
+                window?.Close();
+        }
+    });
+
+    [Fact]
+    public void APointlingCapture_HidesThemFirst_ThenShowsThemAgain_EvenAfterAThrow() => StaTestThread.Run(() =>
+    {
+        List<string> events = [];
+        Window card = OffScreenWindow();
+        try
+        {
+            CaptureExclusion.Register(card, "card", (_, affinity) => { events.Add($"set {affinity:x}"); return true; });
+            Assert.Null(CaptureExclusion.HideDuringOwnCapture()); // outside the tour: hidden already
+            CaptureExclusion.SetFirstTourShowing(true);
+            events.Clear();
+
+            using (CaptureExclusion.HideDuringOwnCapture())
+                events.Add("capture");
+            Assert.Throws<InvalidOperationException>((Action)(() => { using (CaptureExclusion.HideDuringOwnCapture()) throw new InvalidOperationException(); }));
+            IDisposable? outer = CaptureExclusion.HideDuringOwnCapture(); // nested
+            CaptureExclusion.HideDuringOwnCapture()!.Dispose();
+            outer!.Dispose();
+            IDisposable? midTour = CaptureExclusion.HideDuringOwnCapture(); // the tour ends mid-capture
+            CaptureExclusion.SetFirstTourShowing(false);
+            midTour!.Dispose();
+
+            Assert.Equal(["set 11", "capture", "set 0", "set 11", "set 0", "set 11", "set 11", "set 11", "set 0", "set 11", "set 11", "set 11"], events);
+        }
+        finally
+        {
+            CaptureExclusion.SetFirstTourShowing(false);
+            card.Close();
+        }
+    });
+
+    [Fact]
+    public void TheMeetingWindow_StaysHiddenThroughTheFirstTourAndPointlingsCaptures() => StaTestThread.Run(() =>
+    {
+        MeetingPanelWindow meetingWindow = new(new MeetingPanelActions(() => { }, () => { }, _ => { }, () => { }, _ => true, _ => { }), _ => true, _ => { }, (_, _) => { });
+        try
+        {
+            IntPtr handle = new WindowInteropHelper(meetingWindow).EnsureHandle(); // OnSourceInitialized calls Exclude
+            CaptureExclusion.SetFirstTourShowing(true);
+            using (CaptureExclusion.HideDuringOwnCapture()) { }
+            Assert.Equal(0x11u, ReadAffinity(handle));
+        }
+        finally
+        {
+            CaptureExclusion.SetFirstTourShowing(false);
+            meetingWindow.Close();
+        }
+    });
+
+    [Fact]
+    public void WindowsOpenedDuringTheFirstTour_StartVisible_AndHideWhenItEnds() => StaTestThread.Run(() =>
+    {
+        CaptureExclusion.SetFirstTourShowing(true);
+        ResultCardWindow card = ResultCardWindow.Show("A command", "dir /s", null, null, _ => true);
+        PixelRect offScreen = new(-20000, -20000, -19800, -19850);
+        CursorOverlayWindow overlay = new(new DisplayMonitor("TESTDISPLAY", offScreen, offScreen, 96, 96, false), () => { });
+        try
+        {
+            overlay.Show();
+            Assert.Equal((0u, 0u), (ReadAffinity(card), ReadAffinity(overlay)));
+            CaptureExclusion.SetFirstTourShowing(false);
+            Assert.Equal((0x11u, 0x11u), (ReadAffinity(card), ReadAffinity(overlay)));
+        }
+        finally
+        {
+            CaptureExclusion.SetFirstTourShowing(false);
+            overlay.Close();
+            card.Close();
+        }
+    });
+
+    /// <summary>A shown 10x10 window far off every screen, so it has a handle and never flashes up.</summary>
+    internal static Window OffScreenWindow()
+    {
+        Window window = new()
+        {
+            Width = 10, Height = 10, Left = -30000, Top = -30000,
+            WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false,
+        };
+        window.Show();
+        return window;
+    }
+
+    internal static uint ReadAffinity(Window window) => ReadAffinity(new WindowInteropHelper(window).Handle);
+
+    internal static uint ReadAffinity(IntPtr handle)
+    {
+        Assert.True(GetWindowDisplayAffinity(handle, out uint affinity));
+        return affinity;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowDisplayAffinity(IntPtr windowHandle, out uint displayAffinity);
 
     private sealed class WarningRecorder : TraceListener
     {

@@ -35,8 +35,11 @@ internal delegate Task<(string Output, int ExitCode)> CliCommandRunner(
 /// PATH the way the chat backends find it. Output it doesn't recognise is <see cref="CliSignIn.Unknown"/>, never a guess.
 /// </summary>
 internal sealed class CliSignInProbe(Func<ClickyConfiguration> getConfiguration, CliCommandRunner? runCommand = null,
-    Func<string, string?>? getEnvironmentVariable = null, Func<string>? getSystemDirectory = null)
+    Func<string, EnvironmentVariableTarget, string?>? getEnvironmentVariable = null, Func<string>? getSystemDirectory = null)
 {
+    public const string ClaudeCodeInstallCommand = "irm https://claude.ai/install.ps1 | iex";
+    public const string CodexInstallCommand = "irm https://chatgpt.com/codex/install.ps1 | iex";
+
     public static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan PollLimit = TimeSpan.FromMinutes(15);
@@ -45,7 +48,7 @@ internal sealed class CliSignInProbe(Func<ClickyConfiguration> getConfiguration,
     /// <summary>PowerShell ends a single-quoted string at any of these (curly quotes too); doubling one keeps it literal.</summary>
     private static readonly Regex SingleQuoteMarks = new("['‘’‚‛]", RegexOptions.CultureInvariant);
     private readonly CliCommandRunner runCommand = runCommand ?? RunProcessAsync;
-    private readonly Func<string, string?> getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
+    private readonly Func<string, EnvironmentVariableTarget, string?> getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
     private readonly Func<string> getSystemDirectory = getSystemDirectory ?? (() => Environment.SystemDirectory);
 
     /// <summary>Waits between polls; tests replace it (with <see cref="TimeProvider"/>) so 15 minutes pass at once.</summary>
@@ -102,25 +105,44 @@ internal sealed class CliSignInProbe(Func<ClickyConfiguration> getConfiguration,
     /// </summary>
     internal ProcessStartInfo BuildSignInStartInfo(CliTool tool)
     {
-        string cliPath = CliChatProcess.ResolveExecutablePath(GetExecutablePath(tool), getEnvironmentVariable("PATH"));
+        string cliPath = CliChatProcess.ResolveExecutablePath(GetExecutablePath(tool), CliChatProcess.ProgramSearchPath(getEnvironmentVariable));
         string loginCommand = tool == CliTool.ClaudeCode ? "auth login" : "login";
+        return PowerShellWindow("-NoExit", "-NoLogo", "-Command", $"& '{SingleQuoteMarks.Replace(cliPath, "$0$0")}' {loginCommand}");
+    }
+
+    /// <summary>
+    /// The vendor's own installer in a PowerShell window the user can watch. The commands are the fixed constants above, never built
+    /// from input; Codex's runs with the execution policy bypassed for that one window only, as OpenAI's README gives it.
+    /// </summary>
+    internal ProcessStartInfo BuildInstallStartInfo(CliTool tool) => tool == CliTool.ClaudeCode
+        ? PowerShellWindow("-NoExit", "-NoLogo", "-Command", ClaudeCodeInstallCommand)
+        : PowerShellWindow("-NoExit", "-NoLogo", "-ExecutionPolicy", "Bypass", "-Command", CodexInstallCommand);
+
+    private ProcessStartInfo PowerShellWindow(params string[] arguments)
+    {
         var startInfo = new ProcessStartInfo(Path.Combine(getSystemDirectory(), "WindowsPowerShell", "v1.0", "powershell.exe"))
         {
             UseShellExecute = false,
             CreateNoWindow = false,
         };
-        foreach (string argument in (string[])["-NoExit", "-NoLogo", "-Command", $"& '{SingleQuoteMarks.Replace(cliPath, "$0$0")}' {loginCommand}"])
-            startInfo.ArgumentList.Add(argument);
+        foreach (string argument in arguments) startInfo.ArgumentList.Add(argument);
         return startInfo;
     }
 
     /// <summary>Opens the sign-in terminal; false when PowerShell couldn't be started. A missing CLI shows its error in the window.</summary>
     [ExcludeFromCodeCoverage(Justification = "Opens a real console window; its start info is built and tested in BuildSignInStartInfo.")]
-    public bool LaunchSignIn(CliTool tool)
+    public bool LaunchSignIn(CliTool tool) => Launch(BuildSignInStartInfo(tool));
+
+    /// <summary>Opens the installer window; false when PowerShell couldn't be started.</summary>
+    [ExcludeFromCodeCoverage(Justification = "Opens a real console window that downloads and runs an installer; its start info is built and tested in BuildInstallStartInfo.")]
+    public bool LaunchInstall(CliTool tool) => Launch(BuildInstallStartInfo(tool));
+
+    [ExcludeFromCodeCoverage(Justification = "Starts a real process.")]
+    private static bool Launch(ProcessStartInfo startInfo)
     {
         try
         {
-            Process.Start(BuildSignInStartInfo(tool))?.Dispose();
+            Process.Start(startInfo)?.Dispose();
             return true;
         }
         catch (Win32Exception)
@@ -147,7 +169,7 @@ internal sealed class CliSignInProbe(Func<ClickyConfiguration> getConfiguration,
         ? getConfiguration().ClaudeCodeCli.ExecutablePath
         : getConfiguration().CodexCli.ExecutablePath;
 
-    private bool IsSet(string variableName) => !string.IsNullOrWhiteSpace(getEnvironmentVariable(variableName));
+    private bool IsSet(string variableName) => !string.IsNullOrWhiteSpace(getEnvironmentVariable(variableName, EnvironmentVariableTarget.Process));
 
     private async Task<(string Output, int ExitCode)?> RunOrNullOnTimeoutAsync(
         string executablePath, string[] arguments, CancellationToken cancellationToken)

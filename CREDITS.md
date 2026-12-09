@@ -75,6 +75,8 @@ Licensed by NVIDIA Corporation under the NVIDIA Open Model License.
 | [System.Linq.Async and System.Interactive.Async](https://github.com/dotnet/reactive) | MIT |
 | Microsoft's .NET libraries from [dotnet/runtime](https://github.com/dotnet/runtime), [dotnet/extensions](https://github.com/dotnet/extensions) and [dotnet/dotnet](https://github.com/dotnet/dotnet) (`Microsoft.Extensions.*`, `Microsoft.Bcl.AsyncInterfaces`, `Microsoft.Bcl.Memory`, `System.Numerics.Tensors`) | MIT |
 | Windows SDK projection for .NET (`Microsoft.Windows.SDK.NET.dll`, `WinRT.Runtime.dll`, from `Microsoft.Windows.SDK.NET.Ref`) | [Windows SDK license terms](https://aka.ms/WinSDKLicenseURL) |
+| [.NET runtime](https://github.com/dotnet/runtime), [WPF](https://github.com/dotnet/wpf) and [Windows Forms](https://github.com/dotnet/winforms), shipped inside Pointling's installer | MIT |
+| Microsoft Visual C++ runtime (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `msvcp140_1.dll`, `msvcp140_atomic_wait.dll`, `vcomp140.dll`), copied from Visual Studio beside `Pointling.exe` and the native libraries that use them | [Visual Studio redistribution terms](https://learn.microsoft.com/visualstudio/releases/2026/redistribution) |
 
 Pointling downloads the models above from their own repositories on first use; only Kokoro v1.0's voice files ship inside
 Pointling's build (from the KokoroSharp package). The Apache License 2.0 that covers them is in [LICENSE-APACHE](LICENSE-APACHE),

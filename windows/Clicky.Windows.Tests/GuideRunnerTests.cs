@@ -20,7 +20,7 @@ public sealed class GuideRunnerTests
             [GuideChapterId.Welcome] = [Step("w1")],
             [GuideChapterId.Talk] = [Step("t1"), Step("t2", requiresTarget: true), Step("t3")],
             [GuideChapterId.Meetings] = [Step("m1")],
-            [GuideChapterId.SignIn] = [Step("s1"), Step("s2")]
+            [GuideChapterId.SetUp] = [Step("s1"), Step("s2")]
         };
         public readonly HashSet<string> FoundTargets = [];
         public readonly List<string> Events = [];
@@ -97,6 +97,7 @@ public sealed class GuideRunnerTests
     public void DoingTheThing_CompletesTheStep_AndEmptyChaptersAndMissingTargetsAreSkipped()
     {
         Rig rig = new();
+        rig.Chapters[GuideChapterId.SetUp] = []; // Empty: from Welcome straight to Talk.
         rig.Runner.Start(GuideChapterId.Welcome, GuideTrigger.FirstRun);
         rig.Events.Clear();
 
@@ -121,6 +122,28 @@ public sealed class GuideRunnerTests
     }
 
     [Fact]
+    public void TheWalk_FollowsTheChapterOrder_SetUpBeforeTalk_AndNeverEntersKeys()
+    {
+        Rig rig = new();
+        rig.Chapters[GuideChapterId.Keys] = [Step("k1")];
+        rig.FoundTargets.Add("t2");
+        rig.Runner.Start(GuideChapterId.Welcome, GuideTrigger.FirstRun);
+        List<string> walked = [rig.Current];
+        while (rig.Runner.IsOpen && !rig.Runner.IsOnFinishStep)
+        {
+            rig.Runner.Next();
+            walked.Add(rig.Current);
+        }
+
+        Assert.Equal(["w1", "s1", "s2", "t1", "t2", "t3", "m1", "done"], walked);
+        rig.Runner.Back();
+        Assert.Equal("m1", rig.Current);
+        rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
+        rig.Runner.Back();
+        Assert.Equal("s2", rig.Current);
+    }
+
+    [Fact]
     public void Back_FromAChaptersFirstStep_GoesToTheLastStepThatShowsOfTheChapterBefore()
     {
         Rig rig = new();
@@ -134,6 +157,8 @@ public sealed class GuideRunnerTests
         rig.Runner.Start(GuideChapterId.Meetings, GuideTrigger.Tray);
         rig.Runner.Back();
         Assert.Equal("t1", rig.Current); // t2's target is missing.
+        rig.Runner.Back();
+        Assert.Equal("s2", rig.Current); // Set up comes before Talk.
     }
 
     [Fact]
@@ -162,7 +187,7 @@ public sealed class GuideRunnerTests
         {
             DivertTo = signal => signal switch
             {
-                GuideSignal.ButtonClicked { Name: "signin" } => GuideChapterId.SignIn,
+                GuideSignal.ButtonClicked { Name: "signin" } => GuideChapterId.SetUp,
                 GuideSignal.ButtonClicked { Name: "dictate" } => GuideChapterId.Dictate, // Empty: no detour.
                 GuideSignal.ButtonClicked { Name: "self" } => GuideChapterId.Talk,
                 _ => null
@@ -178,13 +203,14 @@ public sealed class GuideRunnerTests
         rig.Events.Clear();
         rig.Do("signin");
 
-        Assert.Equal(["shown SignIn Divert", "viewed SignIn s1", "changed"], rig.Events);
+        Assert.Equal(["shown SetUp Divert", "viewed SetUp s1", "changed"], rig.Events);
         Assert.True(rig.Runner.IsDiverted);
+        Assert.True(rig.Runner.Context.IsDiverted); // The steps see it, so a divert's rerun can skip what was chosen.
         Assert.True(rig.Runner.CanGoBack);
         rig.Do("s1");
         rig.Do("s2");
-        Assert.Equal(("t1", false), (rig.Current, rig.Runner.IsDiverted));
-        Assert.Contains("finished SignIn", rig.Events);
+        Assert.Equal(("t1", false, false), (rig.Current, rig.Runner.IsDiverted, rig.Runner.Context.IsDiverted));
+        Assert.Contains("finished SetUp", rig.Events);
 
         rig.Do("signin");
         rig.Runner.Back(); // Back from the detour's first step: home again.
@@ -203,13 +229,12 @@ public sealed class GuideRunnerTests
         Assert.Equal("m1", rig.Current);
         Assert.DoesNotContain("finished Talk", rig.Events);
         rig.Runner.SkipChapter();
-        rig.Runner.SkipChapter();
 
         Assert.True(rig.Runner.IsOnFinishStep);
         Assert.Equal(("done", 1, 1), (rig.Current, rig.Runner.StepNumber, rig.Runner.StepCount));
         Assert.True(rig.Runner.CanGoBack);
         rig.Runner.Back();
-        Assert.Equal(("s2", false), (rig.Current, rig.Runner.IsOnFinishStep));
+        Assert.Equal(("m1", false), (rig.Current, rig.Runner.IsOnFinishStep));
         rig.Runner.Next();
         Assert.True(rig.Runner.IsOnFinishStep);
         rig.Now += TimeSpan.FromSeconds(3);
@@ -223,15 +248,14 @@ public sealed class GuideRunnerTests
     public void NextOnTheFinishCard_ClosesTheGuide_AndWithoutOneTheLastChapterCloses()
     {
         Rig rig = new();
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
-        rig.Runner.Next();
+        rig.Runner.Start(GuideChapterId.Meetings, GuideTrigger.Tray);
         rig.Runner.Next();
         rig.Runner.Next();
         Assert.Equal(["left done Next", "closed done 0s", "changed"], rig.Events[^3..]);
         Assert.False(rig.Runner.IsOnFinishStep);
 
         rig.Finish = null;
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.Meetings, GuideTrigger.Tray);
         rig.Runner.SkipChapter();
         Assert.False(rig.Runner.IsOpen);
     }
@@ -278,7 +302,7 @@ public sealed class GuideRunnerTests
     public void Start_WhileOpen_RestartsAndForgetsADetour()
     {
         Rig rig = new();
-        rig.Chapters[GuideChapterId.Talk] = [Step("t1") with { DivertTo = _ => GuideChapterId.SignIn }];
+        rig.Chapters[GuideChapterId.Talk] = [Step("t1") with { DivertTo = _ => GuideChapterId.SetUp }];
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
         rig.Do("anything");
         Assert.True(rig.Runner.IsDiverted);
@@ -295,7 +319,7 @@ public sealed class GuideRunnerTests
         rig.Chapters[GuideChapterId.Meetings] = [Step("m0", requiresTarget: true), Step("m1")];
         rig.Chapters[GuideChapterId.Talk] = [Step("t1") with
         {
-            DivertTo = signal => signal is GuideSignal.ButtonClicked { Name: "signin" } ? GuideChapterId.SignIn : null,
+            DivertTo = signal => signal is GuideSignal.ButtonClicked { Name: "signin" } ? GuideChapterId.SetUp : null,
             StuckHint = _ => "Hint."
         }, Step("t2", requiresTarget: true), Step("t3")];
         GuideRunner runner = new(chapter => rig.Chapters.TryGetValue(chapter, out IReadOnlyList<GuideStep>? steps) ? steps : [], _ => false,

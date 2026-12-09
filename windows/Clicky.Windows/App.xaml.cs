@@ -252,19 +252,22 @@ public partial class App : Application
                 [ExcludeFromCodeCoverage] () => DateTimeOffset.Now));
         parts.GuideSignals = guide.Signals;
         _ = guide.Signals.FollowTurnsAsync(typedScreenQuestionRunner.TurnEventLog.Follow(0, parts.AppExitCancellation.Token));
-        // Dictate anywhere: another app coming forward, the note landing (or why not), and the card's "Open Notepad".
-        overlayManager.OtherAppCameForward += guide.PublishOtherAppFocused;
+        // Dictate anywhere: the note landing (or why not), and the card's "Open Notepad".
         parts.DictationNotepadSession.Finished += guide.PublishDictationFinished;
         guide.RegisterAction(Guide.GuideActionIds.OpenNotepad,
             [ExcludeFromCodeCoverage] () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Tray.BackendRoutingPickerRows.NotepadPath) { UseShellExecute = true })?.Dispose());
 
         PointingTestTour pointingTestTour = new(cursorOverlayManager, displayMonitorCatalog);
         Action<string?> openSettings = [ExcludeFromCodeCoverage] (pageName) => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester, pageName);
-        // The guide's Talk, Keys and Choose your AI chapters: their card buttons, and the probing and timing their steps wait on.
-        AI.CliSignInProbe cliSignInProbe = new([ExcludeFromCodeCoverage] () => configurationStore.CurrentConfiguration);
+        // The guide's Talk and Pick your AI chapters: their card buttons, and the probing and timing their steps wait on.
+        Func<ClickyConfiguration> currentConfiguration = [ExcludeFromCodeCoverage] () => configurationStore.CurrentConfiguration;
+        AI.CliSignInProbe cliSignInProbe = new(currentConfiguration);
         _ = new Guide.GuideStepWatcher(guide.Runner, guide.Signals, cliSignInProbe);
-        Guide.GuideSetupActions.Register(guide.RegisterAction, guide.Signals, Dispatcher, openSettings,
-            guide.Presenter.MarkTargetAgain, [ExcludeFromCodeCoverage] (text) => Clipboard.SetText(text), cliSignInProbe.LaunchSignIn);
+        Guide.GuideSetupActions.Register(guide.RegisterAction, Dispatcher, openSettings, guide.Presenter.MarkTargetAgain,
+            cliSignInProbe.LaunchInstall, cliSignInProbe.LaunchSignIn);
+        // The Meeting transcripts card's keyless services open the same key box as the tray's Meeting transcription menu.
+        Func<string, Window> openMeetingServiceKey = [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester);
+        Guide.GuideSetupActions.FollowMeetingServiceChoices(guide.Signals, openMeetingServiceKey, currentConfiguration);
         Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,
             openSettings);
         parts.MeetingController = meetingController;
@@ -283,7 +286,7 @@ public partial class App : Application
             showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory,
             meetingRequested: meetingController.Toggle,
             settingsRequested: openSettings,
-            meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester),
+            meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => openMeetingServiceKey(provider),
             guideRequested: guide.ShowMeAround, restartToUpdateRequested: restartToUpdate);
         meetingController.RunningChanged += trayContextMenu.SetMeetingRunning;
         meetingController.RunningChanged += Guide.GuideMeetingPanel.Follow([ExcludeFromCodeCoverage] () => meetingController.Panel, guide.Signals.Publish, Dispatcher);

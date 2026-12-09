@@ -199,7 +199,7 @@ public sealed class GuidePresenterTests
         Assert.Equal(["remove TargetRing"], rig.OverlayCalls); // t1 has no target.
         Assert.Same(card, rig.Card);
         Assert.False(card.SuccessTick.HasAnimatedProperties);
-        Assert.Equal(("Talk to Pointling", "Hold to talk"), (card.ChapterText.Text, card.TitleText.Text));
+        Assert.Equal(("Try it: talk", "Hold to talk"), (card.ChapterText.Text, card.TitleText.Text));
 
         rig.Presenter.HandleSignal(new GuideSignal.TurnFailed("Didn't hear that."));
         Assert.Equal("Didn't hear that.", card.HintText.Text);
@@ -209,7 +209,34 @@ public sealed class GuidePresenterTests
         Assert.Equal(Visibility.Collapsed, card.HintText.Visibility);
 
         rig.Runner.Next();
-        Assert.Equal("Finished", card.ChapterText.Text);
+        Assert.Equal("Done", card.ChapterText.Text);
+        rig.Runner.Close();
+    });
+
+    [Fact]
+    public void TheSetUpCards_ShowTheSpeechModelsDownload_UntilItIsReady() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        rig.Chapters[GuideChapterId.SetUp] = [new GuideStep("s1", "Pick your AI", "Which one answers?")];
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
+        Assert.Equal(Visibility.Collapsed, rig.Card.ModelStatusPanel.Visibility); // Nothing reported yet.
+
+        rig.Presenter.HandleSignal(new GuideSignal.ModelProgress("Downloading live speech model: 42%"));
+        Assert.Equal((Visibility.Visible, "Downloading live speech model: 42%", 42.0),
+            (rig.Card.ModelStatusPanel.Visibility, rig.Card.ModelStatusText.Text, rig.Card.ModelProgressBar.Value));
+        rig.Presenter.HandleSignal(new GuideSignal.ModelProgress("Live speech model ready."));
+        Assert.Equal(Visibility.Collapsed, rig.Card.ModelStatusPanel.Visibility);
+
+        rig.Presenter.HandleSignal(new GuideSignal.ModelProgress("Downloading live speech model: 43%"));
+        rig.Runner.Next(); // Set up's last card: on to Try it: talk.
+        Assert.Equal(GuideChapterId.Talk, rig.Runner.CurrentChapter);
+        Assert.Equal(Visibility.Collapsed, rig.Card.ModelStatusPanel.Visibility);
+
+        rig.Runner.Close();
+        rig.Presenter.HandleSignal(new GuideSignal.ModelProgress("Loading live speech model...")); // Kept while the guide is closed.
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
+        Assert.Equal((Visibility.Visible, "Loading live speech model...", Visibility.Collapsed),
+            (rig.Card.ModelStatusPanel.Visibility, rig.Card.ModelStatusText.Text, rig.Card.ModelProgressBar.Visibility)); // No percentage: no bar.
         rig.Runner.Close();
     });
 
@@ -327,6 +354,44 @@ public sealed class GuidePresenterTests
     });
 
     [Fact]
+    public void TheFirstTour_ShowsPointlingInScreenShares_UntilItEnds_AndATrayTourNever() => StaTestThread.Run(() =>
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "clicky-guide-share-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(folder, "first"));
+        Directory.CreateDirectory(Path.Combine(folder, "second"));
+        List<uint> testWindowAffinities = [];
+        Window recorder = OverlayCaptureExclusionTests.OffScreenWindow();
+        try
+        {
+            CaptureExclusion.Register(recorder, "recorder", (_, affinity) => { testWindowAffinities.Add(affinity); return true; });
+            using ClickyConfigurationStore firstStore = ClickyConfigurationStore.LoadOrCreate(Path.Combine(folder, "first", ClickyConfigurationStore.ConfigurationFileName));
+            using ClickyConfigurationStore secondStore = ClickyConfigurationStore.LoadOrCreate(Path.Combine(folder, "second", ClickyConfigurationStore.ConfigurationFileName));
+            ClickyGuide NewGuide(ClickyConfigurationStore store) => new(store, new GuideTargetResolver(() => [], () => [OffScreenMonitor()]),
+                new GuideOverlay(() => { }, (_, _, _) => { }, _ => { }, _ => { }, () => { }, () => { }), () => new GuideCardWindow(Animated),
+                () => true, System.Windows.Threading.Dispatcher.CurrentDispatcher, () => DateTimeOffset.Now, eventLog: null);
+            ClickyGuide first = NewGuide(firstStore), second = NewGuide(secondStore);
+            ConversationLog history = new(Path.Combine(folder, "history"));
+
+            first.OfferFirstRun(history);
+            first.Runner.Close();          // "Later" on the very first card
+            first.ShowMeAround();
+            first.Runner.Close();          // reopened from the tray: stays hidden
+            second.OfferFirstRun(history);
+            second.ShowMeAround();         // a tray restart ends it
+            Assert.True(second.Runner.IsOpen);
+            second.Runner.Close();
+
+            Assert.Equal([0x11u, 0u, 0x11u, 0u, 0x11u], testWindowAffinities);
+        }
+        finally
+        {
+            CaptureExclusion.SetFirstTourShowing(false);
+            recorder.Close();
+            Directory.Delete(folder, recursive: true);
+        }
+    });
+
+    [Fact]
     public void TheAppsGuide_SavesAChoiceThroughTheStore_ThenTellsTheStep() => StaTestThread.Run(() =>
     {
         string folder = Path.Combine(Path.GetTempPath(), "clicky-guide-choice-" + Guid.NewGuid().ToString("N"));
@@ -339,14 +404,14 @@ public sealed class GuidePresenterTests
                 () => true, System.Windows.Threading.Dispatcher.CurrentDispatcher, () => DateTimeOffset.Now, eventLog: null);
             List<GuideSignal> signals = [];
             guide.Signals.Published += signals.Add;
-            guide.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+            guide.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
 
             ClickButton(guide.Presenter.Card!.ChoiceButtons.Single(button => AutomationProperties.GetAutomationId(button) == "Guide.Choice.codex"));
             Assert.Equal(ChatBackendKind.CodexCli, store.CurrentConfiguration.JobRouting.Answer);
-            Assert.Equal([new GuideSignal.ConfigChanged("jobRouting.answer"), new GuideSignal.ConfigChanged("jobRouting.fallback"), new GuideSignal.ChoiceMade("5.1", "codex")], signals);
+            Assert.Equal([new GuideSignal.ConfigChanged("jobRouting.answer"), new GuideSignal.ChoiceMade("5.1", "codex")], signals);
             Assert.Equal("5.3", guide.Runner.CurrentStep!.Id); // Install Codex: nothing has been probed here.
-            guide.Runner.SkipChapter(); // The last chapter: the "You're all set" card.
-            Assert.True(guide.Runner.IsOnFinishStep);
+            guide.Runner.SkipChapter(); // Set up comes before Try it: talk.
+            Assert.Equal(GuideChapterId.Talk, guide.Runner.CurrentChapter);
             guide.Runner.Start(GuideChapterId.Meetings, GuideTrigger.Tray); // Its steps that need a target ask the resolver.
             Assert.True(guide.Runner.IsOpen);
 
@@ -381,12 +446,11 @@ public sealed class GuidePresenterTests
             Assert.Equal(GuideChapterId.Welcome, guide.Runner.CurrentChapter);
             Assert.True(guide.Runner.IsOpen);
             guide.PublishTrayClick(new System.Drawing.Point(-29000, -28940)); // Done by clicking the tray icon.
-            Assert.Equal("1.1", guide.Runner.CurrentStep!.Id);
+            Assert.Equal("5.1", guide.Runner.CurrentStep!.Id);
             Assert.True(guide.Progress.FirstRunOffered);
             Assert.True(File.Exists(Path.Combine(folder, "events.jsonl")));
-            guide.PublishOtherAppFocused();
             guide.PublishDictationFinished(Clicky.Windows.Input.TextInsertionResult.FocusMoved);
-            Assert.Equal([new GuideSignal.TrayClicked(-29000, -28940), new GuideSignal.OtherAppFocused(), new GuideSignal.DictationFinished(Clicky.Windows.Input.TextInsertionResult.FocusMoved)], signals);
+            Assert.Equal([new GuideSignal.TrayClicked(-29000, -28940), new GuideSignal.DictationFinished(Clicky.Windows.Input.TextInsertionResult.FocusMoved)], signals);
             store.UpdateAndSave(configuration => configuration.PushToTalkShortcut = "ctrl+shift");
             Assert.Equal(new GuideSignal.ConfigChanged("pushToTalkShortcut"), signals[^1]);
             guide.Runner.Close();
@@ -400,7 +464,7 @@ public sealed class GuidePresenterTests
             guide.OfferFirstRun(history);
             Assert.False(guide.Runner.IsOpen); // Offered already.
             guide.ShowMeAround();
-            Assert.Equal(GuideChapterId.Talk, guide.Runner.CurrentChapter);
+            Assert.Equal(GuideChapterId.SetUp, guide.Runner.CurrentChapter);
             guide.Runner.Close();
 
             Directory.CreateDirectory(Path.Combine(folder, "other"));

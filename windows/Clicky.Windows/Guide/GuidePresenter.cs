@@ -30,6 +30,8 @@ internal sealed class GuidePresenter
     private GuideTargetSpot? spot;
     private string? shownHint;
     private IReadOnlyList<GuideChoiceState> shownChoiceStates = [];
+    private string? latestModelStatus;
+    private string? shownModelStatus;
     private bool celebrateNextStep;
 
     public GuidePresenter(GuideRunner runner, GuideTargetResolver resolver, GuideOverlay overlay, Func<GuideCardWindow> createCard,
@@ -64,20 +66,33 @@ internal sealed class GuidePresenter
     }
 
     /// <summary>
-    /// Every signal comes through here: the resolver learns where the tray icon is, key caps follow the shortcut, then the
-    /// runner; a step still showing gets its choices' states again (a CLI report or a saved setting may have changed them).
+    /// Every signal comes through here: the resolver learns where the tray icon is, key caps follow the shortcut, the speech
+    /// model's status is kept (even while the guide is closed), then the runner; a step still showing gets the model's line
+    /// and its choices' states again (a CLI report or a saved setting may have changed them).
     /// </summary>
     public void HandleSignal(GuideSignal signal)
     {
         resolver.Observe(signal);
         if (signal is GuideSignal.ShortcutHeld shortcutHeld) Card?.SetKeysLit(shortcutHeld.IsHeld);
+        if (signal is GuideSignal.ModelProgress modelProgress) latestModelStatus = modelProgress.Status;
         runner.Handle(signal);
         if (!runner.IsOpen) return;
+        string? modelStatus = ModelStatusToShow();
+        if (modelStatus != shownModelStatus)
+        {
+            shownModelStatus = modelStatus;
+            Card!.SetModelStatus(modelStatus);
+            PlaceCard();
+        }
         IReadOnlyList<GuideChoiceState> states = ChoiceStates(runner.CurrentStep!);
         if (states.SequenceEqual(shownChoiceStates)) return;
         shownChoiceStates = states;
         Card!.SetChoiceStates(states); // Open means a step was shown, which made the card.
     }
+
+    /// <summary>Only the Set up cards show the speech model's status, and only until it is ready.</summary>
+    private string? ModelStatusToShow() =>
+        runner.CurrentChapter == GuideChapterId.SetUp && latestModelStatus is { } status && !status.EndsWith("ready.", StringComparison.Ordinal) ? status : null;
 
     private IReadOnlyList<GuideChoiceState> ChoiceStates(GuideStep step)
     {
@@ -116,9 +131,10 @@ internal sealed class GuidePresenter
         }
         shownHint = runner.CurrentHint;
         shownChoiceStates = ChoiceStates(step);
-        string chapterName = runner.IsOnFinishStep ? "Finished" : GuideChapters.Name(runner.CurrentChapter);
-        Card.ShowStep(new GuideCardContent(chapterName, step, shownHint, runner.StepNumber, runner.StepCount, runner.CanGoBack) { ChoiceStates = shownChoiceStates },
-            celebrateNextStep);
+        shownModelStatus = ModelStatusToShow();
+        string chapterName = runner.IsOnFinishStep ? "Done" : GuideChapters.Name(runner.CurrentChapter);
+        Card.ShowStep(new GuideCardContent(chapterName, step, shownHint, runner.StepNumber, runner.StepCount, runner.CanGoBack)
+            { ChoiceStates = shownChoiceStates, ModelStatus = shownModelStatus }, celebrateNextStep);
         celebrateNextStep = false;
         PlaceCard();
     }

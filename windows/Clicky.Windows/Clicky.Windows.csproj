@@ -37,7 +37,8 @@
 
   <!-- Publish is a framework-dependent folder (windows/publish.ps1): it runs on the newest installed .NET patch, so runtime
        security fixes arrive without a republish. Not single-file: Whisper.net, foundry_local.dll and the ONNX Runtime
-       preload all need their native DLLs beside Pointling.exe. `publish.ps1 -Giveaway` publishes self-contained for other PCs. -->
+       preload all need their native DLLs beside Pointling.exe. `publish.ps1 -Giveaway`/`-Installer` and release.yml
+       publish self-contained, with the C++ runtime files. -->
   <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
     <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
   </PropertyGroup>

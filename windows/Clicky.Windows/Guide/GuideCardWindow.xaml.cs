@@ -1,5 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -27,6 +29,9 @@ internal sealed record GuideCardContent(string ChapterName, GuideStep Step, stri
 
     /// <summary>Each of the step's choices' state, in order (a missing one is a plain, enabled choice).</summary>
     public IReadOnlyList<GuideChoiceState> ChoiceStates { get; init; } = [];
+
+    /// <summary>The speech model's download line, or null for none.</summary>
+    public string? ModelStatus { get; init; }
 }
 
 /// <summary>
@@ -104,6 +109,7 @@ internal sealed partial class GuideCardWindow : Window
         BodyText.Text = content.Step.Body;
         HintText.Text = content.Hint ?? "";
         HintText.Visibility = content.Hint is null ? Visibility.Collapsed : Visibility.Visible;
+        ShowModelStatus(content.ModelStatus);
         ShowKeys(content.Step.Keys);
         ShowChoices(content.Step.Choices, content.ChoiceStates);
         ShowProgress(content);
@@ -130,6 +136,24 @@ internal sealed partial class GuideCardWindow : Window
         HintText.Visibility = hint is null ? Visibility.Collapsed : Visibility.Visible;
         if (hint is not null) Announce(HintText);
         EaseHeight();
+    }
+
+    /// <summary>The speech model's status changed, or the line goes (null); the step stays.</summary>
+    public void SetModelStatus(string? status)
+    {
+        ShowModelStatus(status);
+        EaseHeight();
+    }
+
+    /// <summary>The status line, with a thin bar under it while the status carries a percentage.</summary>
+    private void ShowModelStatus(string? status)
+    {
+        ModelStatusPanel.Visibility = status is null ? Visibility.Collapsed : Visibility.Visible;
+        if (status is null) return;
+        ModelStatusText.Text = status;
+        Match percent = Regex.Match(status, @"(\d+)%");
+        ModelProgressBar.Visibility = percent.Success ? Visibility.Visible : Visibility.Collapsed;
+        if (percent.Success) ModelProgressBar.Value = double.Parse(percent.Groups[1].Value, CultureInfo.InvariantCulture);
     }
 
     /// <summary>The choices' second lines and enabled states changed (a CLI report came in, a setting was saved); the step stays.</summary>
@@ -185,7 +209,8 @@ internal sealed partial class GuideCardWindow : Window
             CardShell.BorderThickness = new Thickness(2);
             CardShell.Effect = null;
             TopHighlight.Visibility = Visibility.Collapsed;
-            foreach (TextBlock text in new[] { ChapterText, TitleText, BodyText, HintText, ProgressText }) text.Foreground = SystemColors.WindowTextBrush;
+            foreach (TextBlock text in new[] { ChapterText, TitleText, BodyText, HintText, ProgressText, ModelStatusText }) text.Foreground = SystemColors.WindowTextBrush;
+            (ModelProgressBar.Foreground, ModelProgressBar.Background) = (SystemColors.WindowTextBrush, SystemColors.WindowBrush);
             return;
         }
         // About 94 % opaque, so a hint of what's behind shows through; solid when Windows' transparency effects are off.
@@ -360,7 +385,7 @@ internal sealed partial class GuideCardWindow : Window
         base.OnSourceInitialized(eventArgs);
         IntPtr handle = new WindowInteropHelper(this).Handle;
         SetWindowLong(handle, GwlExStyle, GetWindowLong(handle, GwlExStyle) | WsExNoActivate | WsExToolWindow);
-        Overlay.CaptureExclusion.Exclude(handle, "guide card");
+        Overlay.CaptureExclusion.Register(this, "guide card");
     }
 
     private const int GwlExStyle = -20;

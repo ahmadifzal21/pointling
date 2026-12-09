@@ -107,7 +107,7 @@ public sealed class GuideCardWindowTests
         card.Close();
 
         GuideCardWindow unwired = new(Animated);
-        unwired.ShowStep(Content(HoldStep with { Action = new GuideAction("Copy", GuideActionIds.CopyInstallCommand) }), celebrate: false);
+        unwired.ShowStep(Content(HoldStep with { Action = new GuideAction("Install", GuideActionIds.InstallClaude) }), celebrate: false);
         Click(unwired.ActionButton); // Nobody listening: nothing happens.
         unwired.Close();
     });
@@ -203,6 +203,8 @@ public sealed class GuideCardWindowTests
         GuideCardWindow highContrast = new(Animated with { IsHighContrast = true });
         Assert.Same(SystemColors.WindowBrush, highContrast.CardShell.Background);
         Assert.Same(SystemColors.WindowTextBrush, highContrast.TitleText.Foreground);
+        Assert.Same(SystemColors.WindowTextBrush, highContrast.ModelStatusText.Foreground);
+        Assert.Equal((SystemColors.WindowTextBrush, SystemColors.WindowBrush), (highContrast.ModelProgressBar.Foreground, highContrast.ModelProgressBar.Background));
         Assert.Null(highContrast.CardShell.Effect);
         Assert.Equal(Visibility.Collapsed, highContrast.TopHighlight.Visibility);
         foreach (Window card in new Window[] { translucent, solid, highContrast }) card.Close();

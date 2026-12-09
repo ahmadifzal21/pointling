@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Clicky.Windows.Display;
+using Clicky.Windows.Overlay;
 using Clicky.Windows.ScreenCapture;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
@@ -138,6 +139,31 @@ public sealed class ScreenCaptureCoverageTests
         Assert.Null(sampler.Sample(new PixelRect(10, 10, 10, 50)));
         Assert.Null(sampler.Sample(new PixelRect(10, 50, 60, 10)));
     }
+
+    [Fact]
+    public void DuringTheFirstTour_TheSettleSampleAndTheScreenCapture_HidePointlingFirst() => StaTestThread.Run(() =>
+    {
+        List<uint> affinities = [];
+        System.Windows.Window card = OverlayCaptureExclusionTests.OffScreenWindow();
+        try
+        {
+            CaptureExclusion.Register(card, "card", (_, affinity) => { affinities.Add(affinity); return true; });
+            CaptureExclusion.SetFirstTourShowing(true);
+            affinities.Clear();
+
+            Assert.NotNull(new GdiScreenSampler().Sample(new PixelRect(0, 0, 384, 96)));
+            Task<IReadOnlyList<CompanionScreenCapture>> noMonitors =
+                CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync([], CancellationToken.None);
+            Assert.Throws<InvalidOperationException>(() => StaTestThread.WaitFor(noMonitors));
+
+            Assert.Equal([0x11u, 0u, 0x11u, 0u], affinities);
+        }
+        finally
+        {
+            CaptureExclusion.SetFirstTourShowing(false);
+            card.Close();
+        }
+    });
 
     [Fact]
     public void GdiSampler_ToGrey_WeighsGreenMostAndBlueLeast()

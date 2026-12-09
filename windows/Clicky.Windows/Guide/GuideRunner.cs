@@ -59,8 +59,8 @@ internal sealed class GuideRunner
     public string? CurrentHint { get; private set; }
     public bool IsDiverted => diverts.Count > 0;
 
-    /// <summary>What the steps are read against now, with the choices clicked since the guide started.</summary>
-    public GuideContext Context => context() with { Choices = choices };
+    /// <summary>What the steps are read against now, with the choices clicked since the guide started and whether a divert is running.</summary>
+    public GuideContext Context => context() with { Choices = choices, IsDiverted = IsDiverted };
 
     /// <summary>"Step n of N" within the chapter, counting only the steps that will show.</summary>
     public int StepNumber => IsOnFinishStep ? 1 : Enumerable.Range(0, stepIndex + 1).Count(index => IsShowable(steps[index]));
@@ -68,7 +68,7 @@ internal sealed class GuideRunner
 
     /// <summary>Back works everywhere except the very first step of the guide.</summary>
     public bool CanGoBack => IsOpen && (PreviousShowable(stepIndex) >= 0 || IsDiverted
-        || ChaptersWithStepsBefore(IsOnFinishStep ? GuideChapterId.SignIn + 1 : CurrentChapter).Any());
+        || ChaptersWithStepsBefore(IsOnFinishStep ? GuideChapters.Order.Count : PositionOf(CurrentChapter)).Any());
 
     /// <summary>Opens the guide at the first step that will show, from <paramref name="chapter"/> on (any open guide restarts).</summary>
     public void Start(GuideChapterId chapter, GuideTrigger trigger)
@@ -76,7 +76,7 @@ internal sealed class GuideRunner
         diverts.Clear();
         choices.Clear();
         Shown?.Invoke(chapter, trigger);
-        if (!EnterFirstChapterFrom(chapter)) ShowFinishOrClose();
+        if (!EnterFirstChapterFrom(PositionOf(chapter))) ShowFinishOrClose();
     }
 
     public void Handle(GuideSignal signal)
@@ -93,7 +93,7 @@ internal sealed class GuideRunner
         {
             diverts.Push((CurrentChapter, stepIndex));
             Shown?.Invoke(divertChapter, GuideTrigger.Divert);
-            EnterFirstChapterFrom(divertChapter);
+            EnterFirstChapterFrom(PositionOf(divertChapter));
             return;
         }
         if (step.StuckHint(signal) is { } hint && hint != CurrentHint)
@@ -117,13 +117,13 @@ internal sealed class GuideRunner
         if (IsOnFinishStep)
         {
             IsOnFinishStep = false;
-            EnterLastChapterBefore(GuideChapterId.SignIn + 1);
+            EnterLastChapterBefore(GuideChapters.Order.Count);
             return;
         }
         int previousIndex = PreviousShowable(stepIndex);
         if (previousIndex >= 0) Enter(CurrentChapter, steps, previousIndex);
         else if (diverts.TryPop(out (GuideChapterId Chapter, int StepIndex) returnTo)) Return(returnTo);
-        else EnterLastChapterBefore(CurrentChapter);
+        else EnterLastChapterBefore(PositionOf(CurrentChapter));
     }
 
     /// <summary>Leaves the chapter without finishing it: back to where a divert came from, or on to the next chapter.</summary>
@@ -166,15 +166,18 @@ internal sealed class GuideRunner
     private void LeaveChapter()
     {
         if (diverts.TryPop(out (GuideChapterId Chapter, int StepIndex) returnTo)) Return(returnTo);
-        else if (!EnterFirstChapterFrom(CurrentChapter + 1)) ShowFinishOrClose();
+        else if (!EnterFirstChapterFrom(PositionOf(CurrentChapter) + 1)) ShowFinishOrClose();
     }
 
     /// <summary>Back to the step that diverted, so the user can try it again.</summary>
     private void Return((GuideChapterId Chapter, int StepIndex) returnTo) => Enter(returnTo.Chapter, StepsOf(returnTo.Chapter), returnTo.StepIndex);
 
-    private bool EnterFirstChapterFrom(GuideChapterId firstChapter)
+    /// <summary>Where a chapter comes in <see cref="GuideChapters.Order"/>; one missing from it counts as after the last.</summary>
+    private static int PositionOf(GuideChapterId chapter) => GuideChapters.Order.TakeWhile(each => each != chapter).Count();
+
+    private bool EnterFirstChapterFrom(int position)
     {
-        for (GuideChapterId chapter = firstChapter; chapter <= GuideChapterId.SignIn; chapter++)
+        foreach (GuideChapterId chapter in GuideChapters.Order.Skip(position))
         {
             IReadOnlyList<GuideStep> chapterStepList = StepsOf(chapter);
             int firstIndex = FirstShowable(chapterStepList);
@@ -186,14 +189,14 @@ internal sealed class GuideRunner
     }
 
     /// <summary>Back across chapters: the last step that will show of the nearest earlier chapter that has one.</summary>
-    private void EnterLastChapterBefore(GuideChapterId chapterAfter)
+    private void EnterLastChapterBefore(int position)
     {
-        GuideChapterId chapter = ChaptersWithStepsBefore(chapterAfter).Last();
+        GuideChapterId chapter = ChaptersWithStepsBefore(position).Last();
         Enter(chapter, StepsOf(chapter), LastShowable(chapter));
     }
 
-    private IEnumerable<GuideChapterId> ChaptersWithStepsBefore(GuideChapterId chapterAfter) =>
-        Enumerable.Range(0, (int)chapterAfter).Select(chapter => (GuideChapterId)chapter).Where(chapter => LastShowable(chapter) >= 0);
+    private IEnumerable<GuideChapterId> ChaptersWithStepsBefore(int position) =>
+        GuideChapters.Order.Take(position).Where(chapter => LastShowable(chapter) >= 0);
 
     private void ShowFinishOrClose()
     {

@@ -118,6 +118,8 @@ internal sealed class CursorOverlayWindow : Window
         // Establish exclusion before showing the HWND so screenshots never capture an unprotected overlay.
         if (!nativeWindowCalls.SetWindowDisplayAffinity(overlayWindowHandle, WDA_EXCLUDEFROMCAPTURE))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not exclude the Pointling overlay from screen capture.");
+        // The owner switches it from here on (shown in screen shares while the first tour is open).
+        CaptureExclusion.Register(this, "cursor overlay", nativeWindowCalls.SetWindowDisplayAffinity);
 
         PixelRect monitorBounds = displayMonitor.Bounds;
         if (!nativeWindowCalls.SetWindowPos(overlayWindowHandle, HWND_TOPMOST, monitorBounds.Left, monitorBounds.Top,

@@ -57,8 +57,8 @@ A GPU isn't needed. Speech runs on the CPU (Whisper can use a Vulkan GPU if ther
 2. Run it. Windows may show **"Windows protected your PC"** (SmartScreen), because the setup isn't signed with a paid
    code-signing certificate yet. Click **More info**, then **Run anyway**.
 3. Setup installs Pointling for your Windows user only (no admin password), into `%LOCALAPPDATA%\PointlingApp`, adds
-   **Pointling** to the Start menu and to **Settings > Apps > Installed apps**, and starts it. If the .NET 10 Desktop
-   Runtime isn't on the PC, Setup downloads and installs it first (that one step may ask for permission).
+   **Pointling** to the Start menu and to **Settings > Apps > Installed apps**, and starts it. Nothing else needs
+   installing: .NET and Microsoft's Visual C++ runtime come inside Pointling.
 
 Windows 10 version 2004 or later, or Windows 11, 64-bit, is needed; Setup says so on anything older.
 
@@ -107,6 +107,9 @@ pwsh -File windows\publish.ps1            # for this PC: uses the installed .NET
 pwsh -File windows\publish.ps1 -Giveaway  # for another PC: includes .NET, so nothing needs installing there
 ```
 
+`-Giveaway` and `-Installer` also need Visual Studio 2022 or later (or its Build Tools) with the "MSVC C++ x64/x86 build
+tools" and "C++ redistributable" components: the build copies Microsoft's C++ runtime from there.
+
 The output is a folder in `windows\publish\` named after the commit, plus a zip of it (with a `.sha256` file) in
 `releases\`. `Pointling.exe` needs the DLLs and the `runtimes\` and `voices\` folders beside it, so copy the whole folder.
 Keep the previous zip until the new build has run for a day: it is the way back.
@@ -117,19 +120,23 @@ Keep the previous zip until the new build has run for a day: it is the way back.
    arrow `^`; you can drag the icon onto the taskbar to keep it visible.
 2. It creates its settings file, `%APPDATA%\Clicky\clicky.config.json`, with the defaults.
 3. It downloads the speech models into `%LOCALAPPDATA%\Clicky\models`. Progress shows in the panel (left-click the tray
-   icon). Until the voice is ready, replies use the built-in Windows voice.
+   icon) and on the tour's Set up cards. Until the voice is ready, replies use the built-in Windows voice.
 4. Windows may ask for microphone access. If Pointling only ever hears silence, check **Settings > Privacy & security >
    Microphone > Let desktop apps access your microphone**.
 5. A small card opens beside the tray icon and offers **Show me around**: a short tour that has you actually do each
-   thing. The chapters are talking (hold the shortcut, watch Pointling point, type a question, then pick Pointling's voice:
-   **Woof Juno**, the most natural voice, free for personal, non-commercial use only, so picking it accepts Underdog's
-   licence and sets it up while the card shows the progress; or **Kokoro**, for any use including work), dictating into another
-   app, a practice run of meeting notes, adding a service key, and choosing the AI that answers (Claude Code, Codex or
-   an API key) and an optional backup. Every card has
-   **Next** and **Back**, **Skip chapter** and **×**. A step you complete for real gets a tick and moves on; nothing
-   moves on by itself otherwise. The tour never speaks. **Later** closes it, and the tray's **Show me around…** reopens
-   it at the first chapter you haven't finished. It only opens by itself on a first launch (no conversation history
-   yet); its progress is in `guide.json` next to the settings file.
+   thing. **Set up** comes first: pick the AI that answers (Claude Code, Codex or an API key); cards to install it (an
+   **Install** button), sign in, or enter your API's address, key and model show only when it still needs them. Then
+   Pointling's voice: **Woof Juno**, the most natural voice, free for personal, non-commercial use only, so picking it
+   accepts Underdog's licence and sets it up in the background, adding Python if this PC has none, while the card shows
+   the progress; or **Kokoro**, for any use including work. Then meeting transcripts: **This PC**, free and private, or
+   ElevenLabs, AssemblyAI or Deepgram with your own key. Then **Try it**: talk (hold the shortcut and ask, and Pointling
+   answers out loud and points; then talking hands-free and typing a question), dictate (**Open Notepad**, then dictate;
+   done when your words land in Notepad) and a practice run of meeting notes (start it from the tray, say a sentence,
+   then press **Stop & save**, which the card points at). The last card, **You're all set**, closes with **Done**.
+   Every card has **Next** and **Back**, **Skip chapter** and **×**. A step you complete for real gets a tick and
+   moves on; nothing moves on by itself otherwise. The tour never speaks. **Later** closes it, and the tray's
+   **Show me around…** reopens it at the first chapter you haven't finished. It only opens by itself on a first launch
+   (no conversation history yet); its progress is in `guide.json` next to the settings file.
 
 Only one Pointling runs at a time; starting it again does nothing.
 
@@ -180,6 +187,19 @@ does this mean?" while circling a word just works.
 
 **Right-click** for the menu: the same pickers (Answer, Fallback, and the answering backend's row), Start with Windows, **Instant listening**, **Show conversation**, **Clear conversation history…**, Open config file, Ask about my screen…, Test pointing, Speak test line, Save debug
 screenshots, Quit Pointling.
+
+### The meeting notes window
+
+Right-click the tray icon > **Start meeting notes** opens a small window at the top right. It never takes the
+keyboard from your call and never shows in a screen share. **Stop & save** ends the meeting and writes the notes;
+**Open notes** then opens them. **–** sends the window to the taskbar (its button is **Pointling meeting notes**)
+while the notes keep running; click that button (it flashes when a suggested answer is ready) to bring it back where it was.
+
+**✕** asks first while the meeting runs: **Stop & save**, or **Keep running**. It's greyed out while the notes save; if
+saving failed it asks again: **Close anyway** closes the window without the notes, and the tray offers
+**Start meeting notes** again; **Keep open** keeps it. Once they're saved it just closes the window. The taskbar button's **Close window**
+does what ✕ does. The tray's
+**Stop meeting notes** still stops and saves at once.
 
 ### Looking back at a conversation
 
@@ -328,8 +348,8 @@ file**). Edit it with Pointling closed, or restart Pointling afterwards.
 
 | Setting | What it does |
 |---|---|
-| `jobRouting.answer` / `.fallback` | Which backend answers questions, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `api-endpoint` (fallback can be `null`). |
-| `jobRouting.complex` | The backend for questions the keyword rule calls complex (default `codex-cli`). `null`, or the same as `answer`, sends every question to `answer`. If it fails, the fallback is tried, or `answer` when the fallback is the same backend. |
+| `jobRouting.answer` / `.fallback` | Which backend answers questions, and which is tried once if the first fails: `claude-code-cli`, `codex-cli`, `api-endpoint` (fallback defaults to `null`). |
+| `jobRouting.complex` | The backend for questions the keyword rule calls complex (default `null`). `null`, or the same as `answer`, sends every question to `answer`, so a new config does. If it fails, the fallback is tried, or `answer` when the fallback is the same backend. |
 | `pushToTalkShortcut` | The talk key, e.g. `ctrl+alt`, `ctrl+shift+space`, `win+alt+f12`. |
 | `isClickyCursorAlwaysVisible` | Keep the blue cursor on screen ("Show Pointling"). |
 | `startWithWindows` | Start Pointling when you sign in. |
@@ -386,7 +406,10 @@ API endpoint you set up (and, for a service like OpenRouter, the model's company
   doing things for it.
 - Background jobs are confined to their own folder (Claude jobs have no shell; Codex jobs use Codex's sandbox).
 
-**What stays visible only to you.** Pointling's cursor, drawings and panel are excluded from screenshots and screen sharing.
+**What stays visible only to you.** Pointling's cursor, drawings, cards and panel are left out of screenshots and screen
+sharing, except during the very first tour after installing: while it's open they show when you share your whole screen,
+so someone helping you can follow. Once it ends (finished, skipped or closed) they're hidden for good, also in Show me
+around. The meeting notes window never shows, and Pointling's own screenshots never include its windows.
 Text read from under your highlight is never written to the log, and password boxes are never read.
 
 **Logs.** `%LOCALAPPDATA%\Clicky\logs` (one file per day; files more than 7 days old are deleted) holds timings and status

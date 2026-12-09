@@ -1,16 +1,18 @@
-# Pointling release: a version tag (v1.2.3) builds, tests and packs Pointling with Velopack and publishes it to the
-# public releases repo, where Setup is downloaded and installed copies look for updates. See AGENTS.md "Windows release".
+# Pointling release: a version tag (v1.2.3) builds, tests and packs Pointling with Velopack, self-contained (.NET and
+# Microsoft's C++ runtime inside, so Setup installs nothing else), and publishes it to the public releases repo, where
+# Setup is downloaded and installed copies look for updates. The notes job then writes the release notes on both repos.
+# See AGENTS.md "Windows release".
 name: Release (Windows)
 
 on:
   push:
     tags: ['v*.*.*']
-  # Run by hand (Actions > Release (Windows) > Run workflow) to try the test gate on a clean runner; it stops after the
-  # tests and publishes nothing.
+  # Run by hand (Actions > Release (Windows) > Run workflow) to run the release-script self-tests and the test gate
+  # on a clean runner; it stops after the tests and publishes nothing.
   workflow_dispatch:
 
 permissions:
-  contents: read # This repo is only read; the releases repo is written with the RELEASES_TOKEN secret.
+  contents: read # Only the notes job writes this repo; the releases repo is written with the RELEASES_TOKEN secret.
 
 concurrency:
   group: windows-release
@@ -59,6 +61,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'vpk is not runnable from windows/ after the restore.' }
           Pop-Location
 
+      # A runner without Visual Studio's C++ runtime files or dumpbin fails here, before the tests.
+      - name: Self-test the release scripts
+        run: |
+          ./windows/add-cpp-runtime.ps1 -SelfTest
+          ./.github/scripts/release-notes.ps1 -SelfTest
+
       # Two tests load real models the app normally downloads at first run: Whisper base.en and Silero VAD.
       - name: Cache the models the tests load
         uses: actions/cache@v6
@@ -92,8 +100,12 @@ jobs:
       - name: Publish
         if: github.event_name == 'push'
         run: |
-          dotnet publish windows/Clicky.Windows/Clicky.Windows.csproj -c Release --self-contained false -o publish -p:Version=$env:CLICKY_VERSION
+          dotnet publish windows/Clicky.Windows/Clicky.Windows.csproj -c Release --self-contained true -o publish -p:Version=$env:CLICKY_VERSION
           if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
+
+      - name: Add Microsoft's C++ runtime, and check every import
+        if: github.event_name == 'push'
+        run: ./windows/add-cpp-runtime.ps1 -PublishFolder publish
 
       - name: Download the previous release (for delta updates)
         if: github.event_name == 'push'
@@ -112,7 +124,7 @@ jobs:
           # Keep these options in step with publish.ps1 -Installer. packId PointlingApp: Velopack installs to %LOCALAPPDATA%\<packId>
           # and deletes it on uninstall; the user's models and logs stay in %LOCALAPPDATA%\Clicky, a name kept from before the rename.
           dotnet vpk pack --packId PointlingApp --packTitle Pointling --packAuthors ahmadifzal21 --packVersion $env:CLICKY_VERSION --packDir ../publish `
-            --mainExe Pointling.exe --icon installer/Pointling.ico --runtime win10.0.19041-x64 --framework net10.0-x64-desktop `
+            --mainExe Pointling.exe --icon installer/Pointling.ico --runtime win10.0.19041-x64 `
             --shortcuts StartMenuRoot --noPortable --outputDir ../releases
           if ($LASTEXITCODE -ne 0) { throw 'vpk pack failed.' }
 
@@ -125,3 +137,30 @@ jobs:
           dotnet vpk upload github --repoUrl $env:RELEASES_REPO_URL --token $env:RELEASES_TOKEN --outputDir ../releases `
             --publish --releaseName "Pointling $env:CLICKY_VERSION" --tag "v$env:CLICKY_VERSION"
           if ($LASTEXITCODE -ne 0) { throw 'vpk upload failed.' }
+
+  notes: # The only job that writes this repo: generate-notes and creating its release need contents: write.
+    needs: release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: write }
+    defaults: { run: { shell: pwsh } }
+    env: { TAG_NAME: '${{ github.ref_name }}' }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Write the notes
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: ./.github/scripts/release-notes.ps1 -Tag $env:TAG_NAME -OutputFolder notes
+      - name: Notes on the releases repo, and its Setup
+        env: { GH_TOKEN: '${{ secrets.RELEASES_TOKEN }}' }
+        run: |
+          gh release edit $env:TAG_NAME --repo ahmadifzal21/pointling-releases --notes-file notes/download-repo.md
+          if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed.' }
+          gh release download $env:TAG_NAME --repo ahmadifzal21/pointling-releases --pattern PointlingApp-win-Setup.exe --dir notes
+          if ($LASTEXITCODE -ne 0) { throw 'gh release download failed.' }
+      - name: This repo's release, with the Setup
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release create $env:TAG_NAME notes/PointlingApp-win-Setup.exe --repo $env:GITHUB_REPOSITORY --verify-tag `
+            --title "Pointling $($env:TAG_NAME -replace '^v')" --notes-file notes/code-repo.md
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }

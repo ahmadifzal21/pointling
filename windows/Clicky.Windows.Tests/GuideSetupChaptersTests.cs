@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -18,7 +17,7 @@ using Clicky.Windows.Tray;
 namespace Clicky.Windows.Tests;
 
 /// <summary>
-/// The Talk extras (typing, the 20 s keys hint, model progress, the main-AI pre-flight), the Keys and Choose your AI chapters, the
+/// The Talk extras (typing, the 20 s keys hint, model progress, the main-AI pre-flight), Pick your AI and its setup steps, the
 /// watcher that probes and times their steps, and what their card buttons do. CLIs are a fake command runner; nothing signs in.
 /// </summary>
 public sealed class GuideSetupChaptersTests
@@ -43,26 +42,26 @@ public sealed class GuideSetupChaptersTests
     }
 
     [Fact]
-    public void WatchItPoint_DivertsToChooseYourAi_WhenThePreflightFindsTheMainAiCantAnswer()
+    public void HoldToTalk_DivertsToPickYourAi_WhenThePreflightFindsTheMainAiCantAnswer()
     {
-        GuideStep watch = TalkChapter.Steps(DefaultConfiguration)[1]; // Claude Code answers.
+        GuideStep hold = TalkChapter.Steps(DefaultConfiguration)[0]; // Claude Code answers.
         CliStatus codexIn = Status(CliTool.Codex, true, CliSignIn.SignedIn);
-        Assert.Equal(GuideChapterId.SignIn, watch.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, false), codexIn))));
-        Assert.Equal(GuideChapterId.SignIn, watch.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedOut), codexIn))));
+        Assert.Equal(GuideChapterId.SetUp, hold.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, false), codexIn))));
+        Assert.Equal(GuideChapterId.SetUp, hold.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedOut), codexIn))));
         // An older CLI that can't say whether it's signed in (Unknown) may still answer: no detour.
-        Assert.Null(watch.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, true), Status(CliTool.Codex, false)))));
+        Assert.Null(hold.DivertTo(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, true), Status(CliTool.Codex, false)))));
 
         ClickyConfiguration api = new() { JobRouting = { Answer = ChatBackendKind.ApiEndpoint } };
         CliSignInReport noClis = Report(Status(CliTool.ClaudeCode, false), Status(CliTool.Codex, false));
-        Assert.Equal(GuideChapterId.SignIn, TalkChapter.Steps(api)[1].DivertTo(new GuideSignal.CliReportReady(noClis))); // No model yet.
+        Assert.Equal(GuideChapterId.SetUp, TalkChapter.Steps(api)[0].DivertTo(new GuideSignal.CliReportReady(noClis))); // No model yet.
         api.ApiEndpoint.Model = "a-vision-model";
-        Assert.Null(TalkChapter.Steps(api)[1].DivertTo(new GuideSignal.CliReportReady(noClis)));
+        Assert.Null(TalkChapter.Steps(api)[0].DivertTo(new GuideSignal.CliReportReady(noClis)));
     }
 
     [Fact]
     public void PreferTyping_PointsAtTheTray_AndIsDoneWhenATypedTurnStarts()
     {
-        GuideStep typing = TalkChapter.Steps(DefaultConfiguration)[3];
+        GuideStep typing = TalkChapter.Steps(DefaultConfiguration)[2];
         Assert.Equal(("1.4", "Prefer typing?"), (typing.Id, typing.Title));
         Assert.Contains("Shift+Enter sends", typing.Body);
         Assert.Equal(GuideTarget.TrayIcon, typing.Target);
@@ -71,78 +70,8 @@ public sealed class GuideSetupChaptersTests
         Assert.False(typing.IsDone(new GuideSignal.TranscriptReady("hi")));
     }
 
-    // ---- Keys ----
-
     [Fact]
-    public void AddAKey_OpensSettingsAtApiKeys_AndIsDoneOnceItIsOpen()
-    {
-        GuideStep add = KeysChapter.Steps(DefaultConfiguration)[0];
-        Assert.Equal(GuideTarget.Element("Settings.Page.API keys"), add.Target);
-        Assert.Equal(new GuideAction("Open Settings", GuideActionIds.OpenKeySettings), add.Action);
-        Assert.Contains("ElevenLabs is best for talk-over", add.Body);
-        Assert.True(add.IsDone(new GuideSignal.SettingsOpened(SettingsCatalog.ApiKeysPage)));
-        Assert.False(add.IsDone(new GuideSignal.SettingsOpened(SettingsCatalog.GeneralPage)));
-        Assert.False(add.IsDone(new GuideSignal.ReplyReady()));
-    }
-
-    [Fact]
-    public void GetPasteTest_RingsElevenLabsOrThePickedService_AndDeepgramGetsItsShowOnceLine()
-    {
-        GuideStep elevenLabs = KeysChapter.Steps(DefaultConfiguration)[1]; // Meetings are local: ElevenLabs, best for talk-over.
-        Assert.Equal(GuideTarget.Element("Setting.meeting.transcription.elevenLabs.apiKey"), elevenLabs.Target);
-        Assert.Equal("Get your ElevenLabs key, paste it here, then press Save or Test. Tip: give the key a credit limit.", elevenLabs.Body);
-        Assert.Equal(GuideActionIds.OpenKeySettings, elevenLabs.Action!.Id);
-
-        ClickyConfiguration deepgram = new();
-        deepgram.Meeting.Transcription.Provider = MeetingTranscriptionSettings.DeepgramProvider;
-        GuideStep deepgramStep = KeysChapter.Steps(deepgram)[1];
-        Assert.Equal(GuideTarget.Element("Setting.meeting.transcription.deepgram.apiKey"), deepgramStep.Target);
-        Assert.Contains("Copy it now: Deepgram shows it once.", deepgramStep.Body);
-
-        // Every paid service's key row is one of the config's key slots.
-        IReadOnlyList<string> slotPaths = [.. DefaultConfiguration.ApiKeySlots().Select(slot => slot.SettingName)];
-        foreach (string provider in MeetingTranscriptionSettings.Providers.Skip(1))
-        {
-            ClickyConfiguration picked = new();
-            picked.Meeting.Transcription.Provider = provider;
-            Assert.Equal(provider, KeysChapter.ChosenProvider(picked));
-            Assert.Contains(KeysChapter.KeyPath(provider), slotPaths);
-            Assert.Equal(GuideTarget.Element("Setting." + KeysChapter.KeyPath(provider)), KeysChapter.Steps(picked)[1].Target);
-        }
-    }
-
-    [Fact]
-    public void GetPasteTest_IsDoneWhenAnyKeyWorksOrIsSaved_AndAFailedTestSaysWhy()
-    {
-        ClickyConfiguration configuration = new();
-        GuideStep step = KeysChapter.Steps(configuration)[1];
-        Assert.True(step.IsDone(new GuideSignal.KeyChecked("meeting.transcription.deepgram.apiKey", true, "The key works (api.deepgram.com).")));
-        Assert.False(step.IsDone(new GuideSignal.KeyChecked("apiEndpoint.apiKey", false, "api.example.com turned the key down (HTTP 401). Check you copied the whole key.")));
-        Assert.Equal("api.example.com turned the key down (HTTP 401). Check you copied the whole key.",
-            step.StuckHint(new GuideSignal.KeyChecked("apiEndpoint.apiKey", false, "api.example.com turned the key down (HTTP 401). Check you copied the whole key.")));
-        Assert.Null(step.StuckHint(new GuideSignal.KeyChecked("apiEndpoint.apiKey", true, "The key works.")));
-
-        // A key row's save: done once the slot holds a key (Remove empties it, which is not done). The value is never looked at.
-        Assert.False(step.IsDone(new GuideSignal.ConfigChanged("dictation.api.apiKey")));
-        configuration.Dictation.Api.ApiKey = "encrypted:abc";
-        Assert.True(step.IsDone(new GuideSignal.ConfigChanged("dictation.api.apiKey")));
-        Assert.False(step.IsDone(new GuideSignal.ConfigChanged("dictation.api.baseUrl")));
-        Assert.False(step.IsDone(new GuideSignal.ReplyReady()));
-    }
-
-    [Fact]
-    public void UseItForMeetings_RingsTheTranscriptionService_AndIsDoneWhenItChanges()
-    {
-        GuideStep meetings = KeysChapter.Steps(DefaultConfiguration)[2];
-        Assert.Equal(GuideTarget.Element("Setting.meeting.transcription.provider"), meetings.Target);
-        Assert.Equal(new GuideAction("Open Settings", KeysChapter.OpenMeetingSettingsActionId), meetings.Action);
-        Assert.True(meetings.IsDone(new GuideSignal.ConfigChanged("meeting.transcription.provider")));
-        Assert.False(meetings.IsDone(new GuideSignal.ConfigChanged("meeting.transcription.language")));
-        Assert.False(meetings.IsDone(new GuideSignal.ReplyReady()));
-    }
-
-    [Fact]
-    public void EveryKeyRow_AndTheKeysChaptersTargets_AreFoundInTheRealSettingsWindow() => StaTestThread.Run(() =>
+    public void EveryKeyRow_AndTheApiKeyStepsRow_AreFoundInTheRealSettingsWindow() => StaTestThread.Run(() =>
     {
         TrayCompanionPanelWindowCoverageTests.DesignSystemApplication.EnsureStarted();
         string folder = Path.Combine(Path.GetTempPath(), "clicky-guide-keys-" + Guid.NewGuid().ToString("N"));
@@ -155,13 +84,9 @@ public sealed class GuideSetupChaptersTests
             GuideTargetResolver resolver = new(() => [window], () => [Everywhere]);
             window.ShowPage(SettingsCatalog.ApiKeysPage);
             window.UpdateLayout();
-            Assert.NotNull(resolver.Resolve(KeysChapter.Steps(store.CurrentConfiguration)[0].Target));
             foreach (ApiKeySlot slot in store.CurrentConfiguration.ApiKeySlots())
                 Assert.True(resolver.Resolve(GuideTarget.Element("Setting." + slot.SettingName)) is not null, $"{slot.SettingName}'s row isn't on the API keys page.");
-            window.ShowPage(SettingsCatalog.MeetingsPage);
-            window.UpdateLayout();
-            Assert.NotNull(resolver.Resolve(KeysChapter.Steps(store.CurrentConfiguration)[2].Target));
-            // Choose your AI's key step rings the answering API's row on the Answering page, scrolled into view.
+            // Pick your AI's key step rings the answering API's row on the Answering page, scrolled into view.
             window.ShowPage(SettingsCatalog.AnsweringPage);
             window.UpdateLayout();
             GuideTarget apiKeyRow = SignInChapter.Steps(store.CurrentConfiguration).Single(step => step.Id == "5.7").Target;
@@ -175,48 +100,45 @@ public sealed class GuideSetupChaptersTests
         }
     });
 
-    // ---- Choose your AI ----
+    // ---- Pick your AI ----
 
-    private static GuideContext Context(ClickyConfiguration configuration, CliSignInReport? report, string? backupChoice = null) => new(configuration, report)
-    {
-        Choices = backupChoice is null ? new Dictionary<string, string>() : new Dictionary<string, string> { [SignInChapter.BackupStepId] = backupChoice }
-    };
+    private static GuideContext Context(ClickyConfiguration configuration, CliSignInReport? report) => new(configuration, report);
 
     private static string[] Shown(ClickyConfiguration configuration, GuideContext context) =>
         [.. SignInChapter.Steps(configuration).Where(step => step.ShowWhen(context)).Select(step => step.Id)];
 
     private static GuideStep StepById(ClickyConfiguration configuration, string id) => SignInChapter.Steps(configuration).Single(step => step.Id == id);
 
-    private static ClickyConfiguration Answering(ChatBackendKind main, ChatBackendKind? backup = ChatBackendKind.CodexCli, bool apiSetUp = false) => new()
+    private static ClickyConfiguration Answering(ChatBackendKind main, ChatBackendKind? backup = null, bool apiSetUp = false) => new()
     {
         JobRouting = { Answer = main, Fallback = backup },
         ApiEndpoint = { Model = apiSetUp ? "a-vision-model" : "" }
     };
 
     [Fact]
-    public void PickYourMainAi_SaysWhatYouNeed_AndEachChoiceShowsWhatTheProbeFound()
+    public void PickYourAi_SaysItSetsUpWhatsMissing_AndOffersNoBackup()
     {
         GuideStep main = SignInChapter.Steps(DefaultConfiguration)[0];
-        Assert.Equal(("5.1", "Pick your main AI"), (main.Id, main.Title));
-        Assert.Contains("a Claude or ChatGPT plan, or an API key. None yet? Get one first", main.Body);
+        Assert.Equal(("5.1", "Pick your AI", "Pointling answers with an AI you already pay for. Pick one, and Pointling sets up whatever it still needs."), (main.Id, main.Title, main.Body));
+        Assert.Equal(["5.1", "5.2", "5.3", "5.4", "5.5", "5.6", "5.7"], SignInChapter.Steps(DefaultConfiguration).Select(step => step.Id));
         Assert.Equal(["Claude Code", "Codex", "API key"], main.Choices.Select(choice => choice.Label));
-        Assert.Equal("Choose your AI", GuideChapters.Name(GuideChapterId.SignIn));
+        Assert.Equal("Set up", GuideChapters.Name(GuideChapterId.SetUp));
 
         string?[] Details(GuideContext context) => [.. main.Choices.Select(choice => main.ChoiceState(choice.Id, context).Detail)];
-        Assert.Equal(["Claude plan · Checking…", "ChatGPT plan · Checking…", null], Details(Context(DefaultConfiguration, null)));
-        Assert.Equal(["Claude plan · Not installed", "ChatGPT plan · Signed in", "Set up"], Details(Context(Answering(ChatBackendKind.ClaudeCodeCli, apiSetUp: true),
-            Report(Status(CliTool.ClaudeCode, false), Status(CliTool.Codex, true, CliSignIn.SignedIn)))));
-        Assert.Equal(["Claude plan · Not signed in", "ChatGPT plan · Installed", null], Details(Context(DefaultConfiguration,
+        Assert.Equal(["Claude plan · Checking…", "ChatGPT plan · Checking…", "OpenAI, Anthropic, OpenRouter or a model on this PC"], Details(Context(DefaultConfiguration, null)));
+        Assert.Equal(["Claude plan · Not installed", "ChatGPT plan · Signed in", "OpenAI, Anthropic, OpenRouter or a model on this PC · Set up"],
+            Details(Context(Answering(ChatBackendKind.ClaudeCodeCli, apiSetUp: true), Report(Status(CliTool.ClaudeCode, false), Status(CliTool.Codex, true, CliSignIn.SignedIn)))));
+        Assert.Equal(["Claude plan · Not signed in", "ChatGPT plan · Installed", "OpenAI, Anthropic, OpenRouter or a model on this PC"], Details(Context(DefaultConfiguration,
             Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedOut), Status(CliTool.Codex, true)))));
         Assert.All(main.Choices, choice => Assert.True(main.ChoiceState(choice.Id, Context(DefaultConfiguration, null)).IsEnabled));
 
         Assert.True(main.IsDone(new GuideSignal.ChoiceMade("5.1", "codex")));
-        Assert.False(main.IsDone(new GuideSignal.ChoiceMade("5.8", "codex")));
+        Assert.False(main.IsDone(new GuideSignal.ChoiceMade("5.6", "openai")));
         Assert.False(main.IsDone(new GuideSignal.CliReportReady(Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedIn), Status(CliTool.Codex, false)))));
     }
 
     [Fact]
-    public void PickYourMainAi_WarnsOfAnEnvironmentKey_ForTheMainCliOnly()
+    public void PickYourAi_WarnsOfAnEnvironmentKey_ForTheMainCliOnly()
     {
         CliSignInReport bothKeys = Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedIn), Status(CliTool.Codex, true, CliSignIn.SignedIn), anthropicKey: true, openAiKey: true);
         CliSignInReport noKeys = Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedIn), Status(CliTool.Codex, true, CliSignIn.SignedIn));
@@ -230,32 +152,19 @@ public sealed class GuideSetupChaptersTests
     }
 
     [Fact]
-    public void PickingTheMainAndTheBackup_WritesRouting_AndKeepsComplexOnlyWhenItIsOneOfThem()
+    public void PickingTheMain_WritesRouting_AndKeepsComplexOnlyWhenItIsTheMainOrTheBackup()
     {
-        ClickyConfiguration configuration = new(); // Claude answers, Codex is the fallback and takes complex questions.
+        ClickyConfiguration configuration = new() { JobRouting = { Fallback = ChatBackendKind.CodexCli, Complex = ChatBackendKind.CodexCli } }; // Claude answers, Codex is the fallback and takes complex questions.
         GuideStep main = SignInChapter.Steps(configuration)[0];
-        GuideStep backup = StepById(configuration, SignInChapter.BackupStepId);
 
         main.Choose("claude", configuration);
         Assert.Equal((ChatBackendKind.ClaudeCodeCli, ChatBackendKind.CodexCli, ChatBackendKind.CodexCli),
             (configuration.JobRouting.Answer, configuration.JobRouting.Fallback, configuration.JobRouting.Complex)); // Codex is still the backup.
-        backup.Choose("none", configuration);
-        Assert.Equal(((ChatBackendKind?)null, (ChatBackendKind?)null), (configuration.JobRouting.Fallback, configuration.JobRouting.Complex)); // Claude-only.
-
-        configuration.JobRouting.Complex = ChatBackendKind.CodexCli;
-        main.Choose("codex", configuration);
-        Assert.Equal((ChatBackendKind.CodexCli, ChatBackendKind.CodexCli), (configuration.JobRouting.Answer, configuration.JobRouting.Complex)); // The main itself.
-        backup.Choose("api", configuration);
-        Assert.Equal(ChatBackendKind.ApiEndpoint, configuration.JobRouting.Fallback);
+        main.Choose("codex", configuration); // Picking the backup as the main leaves no backup; complex is the main itself.
+        Assert.Equal((ChatBackendKind.CodexCli, (ChatBackendKind?)null, ChatBackendKind.CodexCli),
+            (configuration.JobRouting.Answer, configuration.JobRouting.Fallback, configuration.JobRouting.Complex));
         main.Choose("api", configuration);
         Assert.Equal((ChatBackendKind.ApiEndpoint, (ChatBackendKind?)null), (configuration.JobRouting.Answer, configuration.JobRouting.Complex));
-        backup.Choose("claude", configuration);
-        Assert.Equal(ChatBackendKind.ClaudeCodeCli, configuration.JobRouting.Fallback);
-
-        ClickyConfiguration codexOnDefaults = new(); // Codex is the default backup: picking it as the main leaves no backup.
-        SignInChapter.Steps(codexOnDefaults)[0].Choose("codex", codexOnDefaults);
-        Assert.Equal((ChatBackendKind.CodexCli, (ChatBackendKind?)null, ChatBackendKind.CodexCli),
-            (codexOnDefaults.JobRouting.Answer, codexOnDefaults.JobRouting.Fallback, codexOnDefaults.JobRouting.Complex));
     }
 
     [Fact]
@@ -263,84 +172,52 @@ public sealed class GuideSetupChaptersTests
     {
         CliStatus claudeMissing = Status(CliTool.ClaudeCode, false), codexMissing = Status(CliTool.Codex, false);
         ClickyConfiguration claude = Answering(ChatBackendKind.ClaudeCodeCli);
-        Assert.Equal(["5.1", "5.2", "5.4", "5.8"], Shown(claude, Context(claude, null))); // Not probed yet: install, then sign in.
-        Assert.Equal(["5.1", "5.2", "5.4", "5.8"], Shown(claude, Context(claude, Report(claudeMissing, codexMissing))));
-        Assert.Equal(["5.1", "5.4", "5.8"], Shown(claude, Context(claude, Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedOut), codexMissing))));
-        Assert.Equal(["5.1", "5.8"], Shown(claude, Context(claude, Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedIn), codexMissing))));
-        Assert.Equal(["5.1", "5.8"], Shown(claude, Context(claude, Report(Status(CliTool.ClaudeCode, true), codexMissing)))); // Unknown may answer.
+        Assert.Equal(["5.1", "5.2", "5.4"], Shown(claude, Context(claude, null))); // Not probed yet: install, then sign in.
+        Assert.Equal(["5.1", "5.2", "5.4"], Shown(claude, Context(claude, Report(claudeMissing, codexMissing))));
+        Assert.Equal(["5.1", "5.4"], Shown(claude, Context(claude, Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedOut), codexMissing))));
+        Assert.Equal(["5.1"], Shown(claude, Context(claude, Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedIn), codexMissing))));
+        Assert.Equal(["5.1"], Shown(claude, Context(claude, Report(Status(CliTool.ClaudeCode, true), codexMissing)))); // Unknown may answer.
 
         ClickyConfiguration codex = Answering(ChatBackendKind.CodexCli, backup: null);
-        Assert.Equal(["5.1", "5.3", "5.5", "5.8"], Shown(codex, Context(codex, Report(claudeMissing, codexMissing))));
+        Assert.Equal(["5.1", "5.3", "5.5"], Shown(codex, Context(codex, Report(claudeMissing, codexMissing))));
 
         ClickyConfiguration api = Answering(ChatBackendKind.ApiEndpoint);
-        Assert.Equal(["5.1", "5.6", "5.7", "5.8"], Shown(api, Context(api, null)));
+        Assert.Equal(["5.1", "5.6", "5.7"], Shown(api, Context(api, null)));
         ClickyConfiguration apiSetUp = Answering(ChatBackendKind.ApiEndpoint, apiSetUp: true);
-        Assert.Equal(["5.1", "5.8"], Shown(apiSetUp, Context(apiSetUp, null)));
+        Assert.Equal(["5.1"], Shown(apiSetUp, Context(apiSetUp, null)));
         apiSetUp.ApiEndpoint.BaseUrl = " ";
-        Assert.Equal(["5.1", "5.6", "5.7", "5.8"], Shown(apiSetUp, Context(apiSetUp, null)));
+        Assert.Equal(["5.1", "5.6", "5.7"], Shown(apiSetUp, Context(apiSetUp, null)));
     }
 
     [Fact]
-    public void SetupSteps_ForTheBackup_ShowOnlyWhenOneWasPickedHere_AndIsNotReady()
+    public void Install_RunsTheVendorsCommand_AndAPollThatGivesUpSuggestsAnApiKey()
     {
-        CliSignInReport onlyClaude = Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedIn), Status(CliTool.Codex, false));
-        ClickyConfiguration codexBackup = Answering(ChatBackendKind.ClaudeCodeCli, ChatBackendKind.CodexCli);
-        Assert.Equal(["5.1", "5.8"], Shown(codexBackup, Context(codexBackup, onlyClaude))); // Next on 5.8 leaves it alone.
-        Assert.Equal(["5.1", "5.8", "5.10", "5.12"], Shown(codexBackup, Context(codexBackup, onlyClaude, "codex")));
-        Assert.Equal(["5.1", "5.8"], Shown(codexBackup, Context(codexBackup,
-            Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedIn), Status(CliTool.Codex, true, CliSignIn.SignedIn)), "codex")));
+        GuideStep claude = StepById(DefaultConfiguration, "5.2"), codex = StepById(DefaultConfiguration, "5.3");
+        Assert.Equal(("Install Claude Code", new GuideAction("Install", GuideActionIds.InstallClaude)), (claude.Title, claude.Action));
+        Assert.Equal(("Install Codex", new GuideAction("Install", GuideActionIds.InstallCodex)), (codex.Title, codex.Action));
+        Assert.Equal("Press Install. PowerShell opens and installs it; it can sit quiet for a minute. No WSL, Git or admin rights needed.", claude.Body);
+        Assert.Equal("Press Install. PowerShell opens and installs Codex; no WSL needed. When it asks to start Codex, press Enter. Pointling notices when it's done.", codex.Body);
 
-        ClickyConfiguration apiBackup = Answering(ChatBackendKind.ClaudeCodeCli, ChatBackendKind.ApiEndpoint);
-        Assert.Equal(["5.1", "5.8", "5.13", "5.14"], Shown(apiBackup, Context(apiBackup, onlyClaude, "api")));
-        ClickyConfiguration claudeBackup = Answering(ChatBackendKind.CodexCli, ChatBackendKind.ClaudeCodeCli);
-        Assert.Equal(["5.1", "5.3", "5.5", "5.8", "5.9", "5.11"], Shown(claudeBackup, Context(claudeBackup, null, "claude"))); // The most that show.
-
-        ClickyConfiguration sameAsMain = Answering(ChatBackendKind.CodexCli, ChatBackendKind.CodexCli);
-        Assert.Equal(["5.1", "5.3", "5.5", "5.8"], Shown(sameAsMain, Context(sameAsMain, null, "codex")));
-        ClickyConfiguration none = Answering(ChatBackendKind.ClaudeCodeCli, backup: null);
-        Assert.Equal(["5.1", "5.8"], Shown(none, Context(none, onlyClaude, "none")));
-    }
-
-    [Fact]
-    public void PickABackup_SaysWhyAndThatItsOptional_GreysTheMain_AndMarksReadyOnes()
-    {
-        GuideStep backup = StepById(DefaultConfiguration, "5.8");
-        Assert.Equal("Pick a backup (optional)", backup.Title);
-        Assert.Contains("fails or hits its limit", backup.Body);
-        Assert.Contains("skip it now", backup.Body);
-        Assert.Equal(["Claude Code", "Codex", "API key", "No backup"], backup.Choices.Select(choice => choice.Label));
-        Assert.True(backup.IsDone(new GuideSignal.ChoiceMade("5.8", "none")));
-        Assert.False(backup.IsDone(new GuideSignal.ChoiceMade("5.1", "none")));
-        Assert.False(backup.IsDone(new GuideSignal.ReplyReady()));
-
-        GuideChoiceState[] States(ClickyConfiguration configuration, CliSignInReport? report) =>
-            [.. backup.Choices.Select(choice => backup.ChoiceState(choice.Id, Context(configuration, report)))];
-        CliSignInReport codexIn = Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedIn), Status(CliTool.Codex, true, CliSignIn.SignedIn));
-        Assert.Equal([new("Main", false), new("Ready"), new(), new()], States(Answering(ChatBackendKind.ClaudeCodeCli), codexIn));
-        Assert.Equal([new("Checking…"), new("Main", false), new("Ready"), new()], States(Answering(ChatBackendKind.CodexCli, apiSetUp: true), null));
-        Assert.Equal([new("Not signed in"), new("Not installed"), new("Main", false), new()], States(Answering(ChatBackendKind.ApiEndpoint),
-            Report(Status(CliTool.ClaudeCode, true, CliSignIn.SignedOut), Status(CliTool.Codex, false)))); // One API slot: it can't be both.
+        const string blocked = "Still not installed? A company PC may block installs; press Back and choose API key, which needs nothing installed.";
+        Assert.Equal(blocked, claude.StuckHint(new GuideSignal.CliStatusChanged(Status(CliTool.ClaudeCode, false))));
+        Assert.Null(claude.StuckHint(new GuideSignal.CliStatusChanged(Status(CliTool.Codex, false))));
+        Assert.Null(claude.StuckHint(new GuideSignal.ReplyReady()));
+        Assert.Equal(blocked, codex.StuckHint(new GuideSignal.CliStatusChanged(Status(CliTool.Codex, false))));
+        Assert.Null(codex.StuckHint(new GuideSignal.CliStatusChanged(Status(CliTool.ClaudeCode, false))));
+        Assert.Null(codex.StuckHint(new GuideSignal.ReplyReady()));
     }
 
     [Fact]
     public void InstallAndSignIn_FollowTheirOwnCli_WithTheirButtonsAndHints()
     {
         GuideStep install = StepById(DefaultConfiguration, "5.2");
-        Assert.Equal("Install Claude Code", install.Title);
-        Assert.EndsWith("The command: irm https://claude.ai/install.ps1 | iex", install.Body);
-        Assert.Equal(new GuideAction("Copy", GuideActionIds.CopyInstallCommand), install.Action);
         Assert.True(install.IsDone(new GuideSignal.CliStatusChanged(Status(CliTool.ClaudeCode, true))));
         Assert.False(install.IsDone(new GuideSignal.CliStatusChanged(Status(CliTool.Codex, true)))); // Codex being there doesn't install Claude Code.
         Assert.False(install.IsDone(new GuideSignal.CliStatusChanged(Status(CliTool.ClaudeCode, false))));
-        Assert.Equal("Copied. Paste it into PowerShell and press Enter.", install.StuckHint(new GuideSignal.ButtonClicked(SignInChapter.CopiedButtonName)));
-        Assert.Equal("Couldn't copy. Try again in a moment.", install.StuckHint(new GuideSignal.ButtonClicked(SignInChapter.CopyFailedButtonName)));
-        Assert.Null(install.StuckHint(new GuideSignal.ButtonClicked("Other")));
 
         GuideStep installCodex = StepById(DefaultConfiguration, "5.3");
-        Assert.Equal(("Install Codex", new GuideAction("Open Codex docs", GuideActionIds.OpenCodexDocs)), (installCodex.Title, installCodex.Action));
         Assert.True(installCodex.IsDone(new GuideSignal.CliStatusChanged(Status(CliTool.Codex, true))));
         Assert.False(installCodex.IsDone(new GuideSignal.CliStatusChanged(Status(CliTool.ClaudeCode, true))));
-        Assert.Null(installCodex.StuckHint(new GuideSignal.ButtonClicked(SignInChapter.CopiedButtonName)));
 
         GuideStep signIn = StepById(DefaultConfiguration, "5.4");
         Assert.Equal("Sign in to Claude Code", signIn.Title);
@@ -355,14 +232,16 @@ public sealed class GuideSetupChaptersTests
         Assert.Null(signIn.StuckHint(new GuideSignal.CliStatusChanged(Status(CliTool.Codex, true, CliSignIn.SignedOut))));
         Assert.Null(signIn.StuckHint(new GuideSignal.ReplyReady()));
 
-        GuideStep signInCodex = StepById(DefaultConfiguration, "5.12"); // The backup's copy.
+        GuideStep signInCodex = StepById(DefaultConfiguration, "5.5");
         Assert.Equal(("Sign in to Codex", GuideActionIds.SignInCodex), (signInCodex.Title, signInCodex.Action!.Id));
         Assert.Contains("ChatGPT", signInCodex.Body);
         Assert.True(signInCodex.IsDone(new GuideSignal.CliStatusChanged(Status(CliTool.Codex, true, CliSignIn.SignedIn))));
 
-        Assert.Equal((CliTool.ClaudeCode, false), SignInChapter.CliWaits["5.9"]);
+        Assert.Equal((CliTool.ClaudeCode, false), SignInChapter.CliWaits["5.2"]);
+        Assert.Equal((CliTool.Codex, false), SignInChapter.CliWaits["5.3"]);
+        Assert.Equal((CliTool.ClaudeCode, true), SignInChapter.CliWaits["5.4"]);
         Assert.Equal((CliTool.Codex, true), SignInChapter.CliWaits["5.5"]);
-        Assert.Equal(8, SignInChapter.CliWaits.Count);
+        Assert.Equal(4, SignInChapter.CliWaits.Count);
     }
 
     [Theory]
@@ -394,9 +273,8 @@ public sealed class GuideSetupChaptersTests
             preset.Choices.Select(choice => preset.ChoiceState(choice.Id, Context(DefaultConfiguration, null)).Detail));
         Assert.Contains("LM Studio (1234) or Ollama (11434)", preset.Body);
         Assert.True(preset.IsDone(new GuideSignal.ChoiceMade("5.6", "openai")));
-        Assert.False(preset.IsDone(new GuideSignal.ChoiceMade("5.13", "openai")));
+        Assert.False(preset.IsDone(new GuideSignal.ChoiceMade("5.1", "api")));
         Assert.False(preset.IsDone(new GuideSignal.ReplyReady()));
-        Assert.True(StepById(DefaultConfiguration, "5.13").IsDone(new GuideSignal.ChoiceMade("5.13", "local")));
 
         GuideStep key = StepById(DefaultConfiguration, "5.7");
         Assert.Equal(GuideTarget.Element("Setting.apiEndpoint.apiKey"), key.Target);
@@ -421,6 +299,51 @@ public sealed class GuideSetupChaptersTests
         Assert.False(SignInChapter.IsReady(ChatBackendKind.CodexCli, DefaultConfiguration, null));
         Assert.False(SignInChapter.IsReady(ChatBackendKind.ApiEndpoint, DefaultConfiguration, report));
         Assert.True(SignInChapter.IsReady(ChatBackendKind.ApiEndpoint, Answering(ChatBackendKind.ApiEndpoint, apiSetUp: true), null));
+    }
+
+    // ---- Meeting transcripts ----
+
+    [Fact]
+    public void MeetingTranscripts_OffersThisPcAndThreeServices_MarksTheCurrentOne_AndIsDoneOnceMeetingsUseThePick()
+    {
+        ClickyConfiguration configuration = new();
+        IReadOnlyList<GuideStep> setUp = SetUpChapter.Steps(configuration);
+        Assert.Equal([SetUpChapter.VoiceStepId, SetUpChapter.MeetingTranscriptsStepId], setUp.TakeLast(2).Select(step => step.Id));
+        GuideStep card = setUp[^1];
+        string?[] Details() => [.. card.Choices.Select(choice => card.ChoiceState(choice.Id, Context(configuration, null)).Detail)];
+
+        Assert.Equal(("Meeting transcripts", "Who writes down what people say in your meetings? This PC is free and private. A service needs your own key."), (card.Title, card.Body));
+        Assert.Equal(["This PC", "ElevenLabs", "AssemblyAI", "Deepgram"], card.Choices.Select(c => c.Label));
+        string?[] details = Details();
+        Assert.Equal(["Free, and nothing leaves your PC · Current", "Best when people talk over each other · your key", "Your key", "Your key"], details);
+
+        Assert.True(card.IsDone(new GuideSignal.ConfigChanged("meeting.transcription.provider")));
+        Assert.False(card.IsDone(new GuideSignal.ConfigChanged("meeting.transcription.language")));
+        Assert.True(card.IsDone(new GuideSignal.ChoiceMade("4.1", "local")));     // already local: no config change
+        Assert.False(card.IsDone(new GuideSignal.ChoiceMade("4.1", "assemblyai"))); // keyless: the key box opens instead
+        ClickyConfiguration keylessCurrent = new();
+        keylessCurrent.Meeting.Transcription.Provider = MeetingTranscriptionSettings.DeepgramProvider; // its key cleared since
+        Assert.False(SetUpChapter.Steps(keylessCurrent)[^1].IsDone(new GuideSignal.ChoiceMade("4.1", "deepgram")));
+        Assert.False(card.IsDone(new GuideSignal.ChoiceMade(SignInChapter.MainStepId, "local")));
+        Assert.False(card.IsDone(new GuideSignal.ReplyReady()));
+        Assert.Equal("No key was saved, so meetings stay on This PC. Pick again or press Next.", card.StuckHint(new GuideSignal.ButtonClicked(SetUpChapter.KeyNotSavedName)));
+        Assert.Null(card.StuckHint(new GuideSignal.ButtonClicked("Something else")));
+
+        GuideContext chosenThisTour = Context(configuration, null) with { Choices = new Dictionary<string, string> { [SetUpChapter.MeetingTranscriptsStepId] = "local" } };
+        Assert.True(card.ShowWhen(chosenThisTour));                            // first pass: Back still reaches it
+        Assert.False(card.ShowWhen(chosenThisTour with { IsDiverted = true })); // a divert's rerun skips it
+
+        configuration.Meeting.Transcription.Deepgram.ApiKey = "dpapi:a-deepgram-key";
+        configuration.Meeting.Transcription.ElevenLabs.ApiKey = "dpapi:an-elevenlabs-key";
+        Assert.Equal(["Free, and nothing leaves your PC · Current", "Best when people talk over each other · Key saved", "Your key", "Key saved"], Details());
+        card.Choose("assemblyai", configuration);
+        Assert.Equal("local", configuration.Meeting.Transcription.Provider);
+        card.Choose("deepgram", configuration);
+        Assert.Equal("deepgram", configuration.Meeting.Transcription.Provider);
+        Assert.Equal(["Free, and nothing leaves your PC", "Best when people talk over each other · Key saved", "Your key", "Key saved · Current"], Details());
+        Assert.Equal("No key was saved, so meetings stay on Deepgram. Pick again or press Next.", card.StuckHint(new GuideSignal.ButtonClicked(SetUpChapter.KeyNotSavedName)));
+        card.Choose("local", configuration);
+        Assert.Equal("local", configuration.Meeting.Transcription.Provider);
     }
 
     // ---- The watcher ----
@@ -467,7 +390,7 @@ public sealed class GuideSetupChaptersTests
 
         public WatcherRig(Func<TimeSpan, CancellationToken, Task>? pollDelay = null, TimeProvider? clock = null, bool anthropicKeySet = false)
         {
-            CliSignInProbe probe = new(() => Configuration, Clis.RunAsync, name => name == "ANTHROPIC_API_KEY" && anthropicKeySet ? "set" : null)
+            CliSignInProbe probe = new(() => Configuration, Clis.RunAsync, (name, _) => name == "ANTHROPIC_API_KEY" && anthropicKeySet ? "set" : null)
             {
                 Delay = pollDelay ?? ((_, cancellationToken) => Task.Delay(1, cancellationToken)),
                 TimeProvider = clock ?? TimeProvider.System
@@ -516,7 +439,7 @@ public sealed class GuideSetupChaptersTests
     public void HoldToTalk_HintsAfter20Seconds_UnlessTheKeysGoDownOrTheStepChanges() => StaTestThread.Run(() =>
     {
         WatcherRig rig = new();
-        rig.Configuration.JobRouting.Answer = ChatBackendKind.ApiEndpoint; // Set up: the pre-flight on 1.2 finds nothing to fix.
+        rig.Configuration.JobRouting.Answer = ChatBackendKind.ApiEndpoint; // Set up: the pre-flight on 1.1 finds nothing to fix.
         rig.Configuration.ApiEndpoint.Model = "a-vision-model";
         rig.TalkKeyDelay = _ => Task.CompletedTask;
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
@@ -524,7 +447,8 @@ public sealed class GuideSetupChaptersTests
         Assert.Equal("Keys not working? Press Change shortcut to pick others.", rig.Runner.CurrentHint);
         Assert.Equal([GuideStepWatcher.NoTalkKeyDelay], rig.Delays);
 
-        // The keys going down means they work: the wait stops.
+        // The keys going down means they work: the wait stops, and the pre-flight carries on.
+        rig.Published.Clear();
         rig.TalkKeyDelay = cancellationToken => Task.Delay(Timeout.Infinite, cancellationToken);
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
         Task waiting = rig.Watcher.Watching;
@@ -533,6 +457,7 @@ public sealed class GuideSetupChaptersTests
         rig.Signals.Publish(new GuideSignal.ShortcutHeld(true));
         StaTestThread.WaitFor(waiting);
         Assert.Null(rig.Runner.CurrentHint);
+        Assert.Contains(rig.Published, signal => signal is GuideSignal.CliReportReady);
 
         // A delay that ends after the step changed says nothing.
         rig.Published.Clear();
@@ -541,67 +466,81 @@ public sealed class GuideSetupChaptersTests
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
         Task lateWaiting = rig.Watcher.Watching;
         rig.Runner.Next();
-        rig.Signals.Publish(new GuideSignal.ShortcutHeld(true)); // On 1.2 the keys change nothing.
+        rig.Signals.Publish(new GuideSignal.ShortcutHeld(true)); // On 1.3 the keys change nothing.
         late.SetResult();
         StaTestThread.WaitFor(lateWaiting);
-        Assert.Equal(("1.2", null), (rig.StepId, rig.Runner.CurrentHint));
+        Assert.Equal(("1.3", null), (rig.StepId, rig.Runner.CurrentHint));
         Assert.DoesNotContain(rig.Published, signal => signal is GuideSignal.NoTalkKeyYet);
     });
 
     [Fact]
-    public void ThePreflight_DivertsWatchItPointToChooseYourAi_OncePerStart_WhenTheMainAiCantAnswer() => StaTestThread.Run(() =>
+    public void ThePreflight_DivertsHoldToTalkToPickYourAi_OncePerStart_WhenTheMainAiCantAnswer() => StaTestThread.Run(() =>
     {
-        WatcherRig rig = new(); // Claude Code answers; nothing is installed.
+        WatcherRig rig = new() { TalkKeyDelay = _ => Task.CompletedTask }; // Claude Code answers; nothing is installed.
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
-        rig.Runner.Next();
         rig.Settle();
-        Assert.Equal((GuideChapterId.SignIn, "5.1"), (rig.Runner.CurrentChapter, rig.StepId));
+        Assert.Equal((GuideChapterId.SetUp, "5.1"), (rig.Runner.CurrentChapter, rig.StepId));
 
         // Back from the detour: no second probe, no second detour.
         int calls = rig.Clis.Calls;
         rig.Runner.SkipChapter();
         rig.Settle();
-        Assert.Equal((GuideChapterId.Talk, "1.2", calls), (rig.Runner.CurrentChapter, rig.StepId, rig.Clis.Calls));
+        Assert.Equal((GuideChapterId.Talk, TalkChapter.HoldToTalkStepId, calls), (rig.Runner.CurrentChapter, rig.StepId, rig.Clis.Calls));
 
         // A fresh start checks again; Codex signed in answers, so it stays.
         rig.Clis.CodexInstalled = rig.Clis.CodexSignedIn = true;
         rig.Configuration.JobRouting.Answer = ChatBackendKind.CodexCli;
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
-        rig.Runner.Next();
         rig.Settle();
         Assert.True(rig.Clis.Calls > calls);
-        Assert.Equal((GuideChapterId.Talk, "1.2"), (rig.Runner.CurrentChapter, rig.StepId));
+        Assert.Equal((GuideChapterId.Talk, TalkChapter.HoldToTalkStepId), (rig.Runner.CurrentChapter, rig.StepId));
 
         // The API answers: it needs an address and a model, not a CLI.
         rig.Configuration.JobRouting.Answer = ChatBackendKind.ApiEndpoint;
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
-        rig.Runner.Next();
         rig.Settle();
-        Assert.Equal((GuideChapterId.SignIn, "5.1"), (rig.Runner.CurrentChapter, rig.StepId));
+        Assert.Equal((GuideChapterId.SetUp, "5.1"), (rig.Runner.CurrentChapter, rig.StepId));
         rig.Configuration.ApiEndpoint.Model = "a-vision-model";
         rig.Runner.Start(GuideChapterId.Talk, GuideTrigger.Tray);
-        rig.Runner.Next();
         rig.Settle();
-        Assert.Equal((GuideChapterId.Talk, "1.2"), (rig.Runner.CurrentChapter, rig.StepId));
+        Assert.Equal((GuideChapterId.Talk, TalkChapter.HoldToTalkStepId), (rig.Runner.CurrentChapter, rig.StepId));
         rig.Runner.Close();
     });
 
     [Fact]
-    public void AMainAiThatIsReady_NeedsNoSetup_SoNextGoesStraightToTheBackup() => StaTestThread.Run(() =>
+    public void ADivert_RerunsSetUp_WithoutTheCardsChosenThisTour_ThenBackToHoldToTalk() => StaTestThread.Run(() =>
+    {
+        WatcherRig rig = new() { TalkKeyDelay = _ => Task.CompletedTask }; // Claude Code answers; nothing is installed.
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
+        rig.Settle();
+        Assert.Equal(5, rig.Runner.StepCount); // Pick your AI, install, sign in, the voice, meeting transcripts.
+        rig.Signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.VoiceStepId, SetUpChapter.KokoroChoice));
+        rig.Signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.MeetingTranscriptsStepId, MeetingTranscriptionSettings.LocalProvider));
+        Assert.Equal(5, rig.Runner.StepCount); // Not diverted: chosen cards still show on this pass.
+
+        rig.Runner.SkipChapter(); // Hold to talk's pre-flight finds Claude Code missing.
+        rig.Settle();
+        Assert.Equal((GuideChapterId.SetUp, "5.1", 3), (rig.Runner.CurrentChapter, rig.StepId, rig.Runner.StepCount));
+
+        rig.Runner.SkipChapter();
+        rig.Settle();
+        Assert.Equal((GuideChapterId.Talk, TalkChapter.HoldToTalkStepId), (rig.Runner.CurrentChapter, rig.StepId));
+        rig.Runner.Close();
+    });
+
+    [Fact]
+    public void AMainAiThatIsReady_NeedsNoSetup_SoNextSkipsTheSetupSteps() => StaTestThread.Run(() =>
     {
         WatcherRig rig = new();
         rig.Clis.ClaudeInstalled = rig.Clis.ClaudeSignedIn = true;
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         rig.Settle();
         Assert.Equal("5.1", rig.StepId); // Picking is the user's call: a ready main doesn't finish it.
         Assert.Equal(CliSignIn.SignedIn, rig.Signals.LatestCliReport!.ClaudeCode.SignIn);
         Assert.Null(rig.Runner.CurrentHint);
-        rig.Runner.Next();
-        rig.Settle();
-        Assert.Equal("5.8", rig.StepId);
-        rig.Runner.Next(); // Skipping the backup leaves it alone, and there is nothing to set up.
-        Assert.False(rig.Runner.IsOpen);
-        Assert.Equal(ChatBackendKind.CodexCli, rig.Configuration.JobRouting.Fallback);
+        rig.Runner.Next(); // Nothing to set up, and no backup to pick.
+        Assert.Equal((GuideChapterId.SetUp, SetUpChapter.VoiceStepId), (rig.Runner.CurrentChapter, rig.StepId));
+        Assert.Null(rig.Configuration.JobRouting.Fallback);
     });
 
     [Fact]
@@ -609,7 +548,7 @@ public sealed class GuideSetupChaptersTests
     {
         WatcherRig rig = new(anthropicKeySet: true);
         rig.Clis.CodexInstalled = rig.Clis.CodexSignedIn = true; // Codex being ready doesn't finish Claude Code's steps.
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         rig.Settle();
         Assert.Equal("5.1", rig.StepId);
         Assert.Equal("ANTHROPIC_API_KEY in your environment will be billed instead of your Claude plan.", rig.Runner.CurrentHint);
@@ -620,7 +559,7 @@ public sealed class GuideSetupChaptersTests
         rig.Clis.ClaudeInstalled = true;
         rig.PumpUntil(() => rig.StepId == "5.4"); // Installed, not signed in yet.
         rig.Clis.ClaudeSignedIn = true;
-        rig.PumpUntil(() => rig.StepId == "5.8");
+        rig.PumpUntil(() => rig.StepId == SetUpChapter.VoiceStepId);
 
         // Back skips the setup that is done now: straight to the choice, which is only shown.
         rig.Runner.Back();
@@ -630,7 +569,7 @@ public sealed class GuideSetupChaptersTests
 
         // Waiting on 5.4 for a sign-in, then the guide closes: the poll stops.
         rig.Clis.ClaudeSignedIn = false;
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         rig.Settle();
         rig.Runner.Next();
         StaTestThread.DrainDispatcher();
@@ -642,37 +581,27 @@ public sealed class GuideSetupChaptersTests
     });
 
     [Fact]
-    public void ABackupPickedHere_IsSetUpToo_WithItsOwnPolls() => StaTestThread.Run(() =>
-    {
-        WatcherRig rig = new();
-        rig.Clis.ClaudeInstalled = rig.Clis.ClaudeSignedIn = true;
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
-        rig.Settle();
-        rig.Runner.Next();
-        rig.Settle();
-        Assert.Equal("5.8", rig.StepId);
-        SignInChapter.SetBackup(rig.Configuration.JobRouting, ChatBackendKind.CodexCli); // What the card's Codex button saves.
-        rig.Signals.Publish(new GuideSignal.ChoiceMade("5.8", "codex"));
-        StaTestThread.DrainDispatcher();
-        Assert.Equal("5.10", rig.StepId);
-        rig.Clis.CodexInstalled = true;
-        rig.PumpUntil(() => rig.StepId == "5.12");
-        rig.Clis.CodexSignedIn = true;
-        rig.PumpUntil(() => !rig.Runner.IsOpen);
-    });
-
-    [Fact]
     public void APollThatGivesUp_ShowsTheStillWaitingHint() => StaTestThread.Run(() =>
     {
         WatcherRig rig = new(clock: new JumpingClock());
         rig.Clis.ClaudeInstalled = true; // Installed, not signed in.
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         rig.Settle();
         rig.Runner.Next();
         rig.Settle();
         Assert.Equal("5.4", rig.StepId);
         Assert.Equal("Still waiting? Close the terminal and press Sign in again.", rig.Runner.CurrentHint);
         Assert.Single(rig.Published.OfType<GuideSignal.CliStatusChanged>());
+        rig.Runner.Close();
+
+        // Nothing installed: the install poll gives up too, and its hint offers the API key instead.
+        rig.Clis.ClaudeInstalled = false;
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
+        rig.Settle();
+        rig.Runner.Next();
+        rig.Settle();
+        Assert.Equal("5.2", rig.StepId);
+        Assert.Equal("Still not installed? A company PC may block installs; press Back and choose API key, which needs nothing installed.", rig.Runner.CurrentHint);
         rig.Runner.Close();
     });
 
@@ -681,7 +610,7 @@ public sealed class GuideSetupChaptersTests
     {
         WatcherRig rig = new();
         rig.Clis.Gate = new TaskCompletionSource();
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         StaTestThread.DrainDispatcher();
         Task report = rig.Watcher.Watching;
         rig.Runner.Next(); // Not probed yet: the install step shows and polls.
@@ -699,7 +628,7 @@ public sealed class GuideSetupChaptersTests
         // A probe that throws when cancelled ends quietly too.
         rig.Clis.Gate = new TaskCompletionSource();
         rig.Clis.ThrowWhenCancelled = true;
-        rig.Runner.Start(GuideChapterId.SignIn, GuideTrigger.Tray);
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
         StaTestThread.DrainDispatcher();
         Task cancelledReport = rig.Watcher.Watching;
         rig.Runner.Close();
@@ -761,7 +690,10 @@ public sealed class GuideSetupChaptersTests
     });
 }
 
-/// <summary>The card buttons' handlers; the Codex docs go through the tray's process seam, shared with the Settings tests.</summary>
+/// <summary>
+/// The card buttons' handlers and the Meeting transcripts card's key box; Woof's licence goes through the tray's process seam,
+/// shared with the Settings tests.
+/// </summary>
 [Collection("Tray process launches")]
 public sealed class GuideSetupActionsTests
 {
@@ -769,19 +701,15 @@ public sealed class GuideSetupActionsTests
     public void EachButton_DoesItsJob_AndSettingsPagesAreRingedOnceLaidOut() => StaTestThread.Run(() =>
     {
         Dictionary<string, Action> actions = [];
-        GuideSignalHub signals = new();
-        List<GuideSignal> published = [];
-        signals.Published += published.Add;
         List<string> openedPages = [];
-        List<string> copied = [];
+        List<CliTool> installs = [];
         List<CliTool> signIns = [];
         int marks = 0;
-        bool clipboardBusy = false;
-        GuideSetupActions.Register((id, run) => actions[id] = run, signals, Dispatcher.CurrentDispatcher, openedPages.Add, () => marks++,
-            text =>
+        GuideSetupActions.Register((id, run) => actions[id] = run, Dispatcher.CurrentDispatcher, openedPages.Add, () => marks++,
+            tool =>
             {
-                if (clipboardBusy) throw new COMException("CLIPBRD_E_CANT_OPEN");
-                copied.Add(text);
+                installs.Add(tool);
+                return true;
             },
             tool =>
             {
@@ -790,22 +718,15 @@ public sealed class GuideSetupActionsTests
             });
 
         actions[TalkChapter.ChangeShortcutActionId]();
-        actions[GuideActionIds.OpenKeySettings]();
-        actions[KeysChapter.OpenMeetingSettingsActionId]();
         actions[GuideActionIds.OpenApiSettings]();
-        Assert.Equal([SettingsCatalog.GeneralPage, SettingsCatalog.ApiKeysPage, SettingsCatalog.MeetingsPage, SettingsCatalog.AnsweringPage], openedPages);
-        Assert.Empty(published); // Not before the page is laid out.
+        Assert.Equal([SettingsCatalog.GeneralPage, SettingsCatalog.AnsweringPage], openedPages);
+        Assert.Equal(0, marks); // Not before the page is laid out.
         StaTestThread.DrainDispatcher();
-        Assert.Equal([new GuideSignal.SettingsOpened(SettingsCatalog.GeneralPage), new GuideSignal.SettingsOpened(SettingsCatalog.ApiKeysPage),
-            new GuideSignal.SettingsOpened(SettingsCatalog.MeetingsPage), new GuideSignal.SettingsOpened(SettingsCatalog.AnsweringPage)], published);
-        Assert.Equal(4, marks);
+        Assert.Equal(2, marks);
 
-        published.Clear();
-        actions[GuideActionIds.CopyInstallCommand]();
-        clipboardBusy = true;
-        actions[GuideActionIds.CopyInstallCommand]();
-        Assert.Equal(["irm https://claude.ai/install.ps1 | iex"], copied);
-        Assert.Equal([new GuideSignal.ButtonClicked(SignInChapter.CopiedButtonName), new GuideSignal.ButtonClicked(SignInChapter.CopyFailedButtonName)], published);
+        actions[GuideActionIds.InstallClaude]();
+        actions[GuideActionIds.InstallCodex]();
+        Assert.Equal([CliTool.ClaudeCode, CliTool.Codex], installs);
 
         actions[GuideActionIds.SignInClaude]();
         actions[GuideActionIds.SignInCodex]();
@@ -820,20 +741,54 @@ public sealed class GuideSetupActionsTests
                 starts.Add(startInfo);
                 return starts.Count == 1 ? null : new Process();
             };
-            actions[GuideActionIds.OpenCodexDocs]();
-            actions[GuideActionIds.OpenCodexDocs]();
-            Assert.Equal(2, starts.Count);
-            Assert.All(starts, start => Assert.Equal((SignInChapter.CodexDocsUrl, true), (start.FileName, start.UseShellExecute)));
-            starts.Clear(); // Woof's licence: once with no process back, once with one.
-            actions[TalkChapter.OpenWoofLicenseActionId]();
-            actions[TalkChapter.OpenWoofLicenseActionId]();
+            actions[SetUpChapter.OpenWoofLicenseActionId](); // Woof's licence: once with no process back, once with one.
+            actions[SetUpChapter.OpenWoofLicenseActionId]();
         }
         finally
         {
             BackendRoutingPickerRows.StartProcess = originalStartProcess;
         }
-        Assert.All(starts, start => Assert.Equal((TalkChapter.WoofLicenseUrl, true), (start.FileName, start.UseShellExecute)));
+        Assert.All(starts, start => Assert.Equal((SetUpChapter.WoofLicenseUrl, true), (start.FileName, start.UseShellExecute)));
         Assert.Equal(2, starts.Count);
-        Assert.Equal(9, actions.Count);
+        Assert.Equal(7, actions.Count);
+    });
+
+    [Fact]
+    public void AKeylessMeetingService_OpensTheTraysKeyBox_AndACancelSaysNoKeyWasSaved() => StaTestThread.Run(() =>
+    {
+        ClickyConfiguration configuration = new() { Meeting = { Transcription = { AssemblyAi = { ApiKey = "dpapi:an-assemblyai-key" } } } };
+        GuideSignalHub signals = new();
+        List<GuideSignal> published = [];
+        signals.Published += published.Add;
+        List<string> opened = [];
+        Window keyBox = null!;
+        GuideSetupActions.FollowMeetingServiceChoices(signals, provider =>
+        {
+            opened.Add(provider);
+            keyBox = new Window { Left = -29000, Top = -29500, Width = 200, Height = 100, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false };
+            keyBox.Show();
+            return keyBox;
+        }, () => configuration);
+
+        signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.MeetingTranscriptsStepId, MeetingTranscriptionSettings.LocalProvider));
+        signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.MeetingTranscriptsStepId, MeetingTranscriptionSettings.AssemblyAiProvider)); // Its key is saved: the choice switched.
+        signals.Publish(new GuideSignal.ChoiceMade(SignInChapter.MainStepId, MeetingTranscriptionSettings.DeepgramProvider));
+        Assert.Empty(opened);
+
+        signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.MeetingTranscriptsStepId, MeetingTranscriptionSettings.DeepgramProvider));
+        Assert.Equal([MeetingTranscriptionSettings.DeepgramProvider], opened);
+        int publishedBeforeCancel = published.Count;
+        keyBox.Close(); // Cancel, its ✕ and Esc all close it.
+        Assert.Equal(publishedBeforeCancel, published.Count); // Queued, not published inside the close: Quit closes the guide card first.
+        StaTestThread.DrainDispatcher();
+        Assert.Equal(new GuideSignal.ButtonClicked(SetUpChapter.KeyNotSavedName), Assert.Single(published.Skip(publishedBeforeCancel)));
+
+        signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.MeetingTranscriptsStepId, MeetingTranscriptionSettings.DeepgramProvider));
+        configuration.Meeting.Transcription.Provider = MeetingTranscriptionSettings.DeepgramProvider; // Test and save worked.
+        int publishedBeforeClose = published.Count;
+        keyBox.Close();
+        StaTestThread.DrainDispatcher();
+        Assert.Equal(publishedBeforeClose, published.Count);
+        Assert.Equal([MeetingTranscriptionSettings.DeepgramProvider, MeetingTranscriptionSettings.DeepgramProvider], opened);
     });
 }

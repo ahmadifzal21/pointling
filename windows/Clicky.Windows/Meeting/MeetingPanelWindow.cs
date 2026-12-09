@@ -60,11 +60,15 @@ internal sealed class MeetingPanelWindow : Window
     internal const int HotkeyId = 0x4D45; // "ME"
     private const uint ModControl = 0x0002, ModShift = 0x0004, ModNoRepeat = 0x4000, VirtualKeySpace = 0x20;
     private const int WmHotkey = 0x0312;
+    private const int WmSysCommand = 0x0112;
+    private const int ScClose = 0xF060;
 
     // Frozen: shared statics must be usable from any UI thread.
     private static readonly Brush Ink = Frozen(new SolidColorBrush(ScreenDrawingLayer.InkColor));
     private static readonly Brush TextBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xEC, 0xEE, 0xED)));
     private static readonly Brush QuietText = Frozen(new SolidColorBrush(Color.FromRgb(0xA4, 0xAA, 0xA7)));
+    private static readonly Brush HoverWash = Frozen(new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)));
+    private static readonly Brush RecordingRed = Frozen(new SolidColorBrush(Color.FromRgb(0xF2, 0x6D, 0x6D)));
 
     private static Brush Frozen(Brush brush)
     {
@@ -75,6 +79,7 @@ internal sealed class MeetingPanelWindow : Window
     private readonly MeetingPanelActions actions;
     private readonly Func<IntPtr, bool> registerHotkey;
     private readonly Action<IntPtr> unregisterHotkey;
+    private readonly Action<IntPtr, bool> setTaskbarButtonFlashing;
     private readonly List<MeetingSuggestion> suggestions = [];
     private readonly List<MeetingLine> lines = [];
     private readonly StackPanel suggestionList = new();
@@ -91,8 +96,15 @@ internal sealed class MeetingPanelWindow : Window
         Foreground = QuietText, FontSize = 12, FontStyle = FontStyles.Italic, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed,
         Margin = new Thickness(0, 2, 0, 0)
     };
-    private readonly TextBlock sourceText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly TextBlock sourceText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button stopButton;
+    private readonly Button closeButton;
+    private readonly WrapPanel closeQuestionRow = new() { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly TextBlock closeQuestionText = new() { Foreground = TextBrush, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6) };
+    private readonly Button closeConfirmButton;
+    private readonly Button closeDismissButton;
+    /// <summary>Never cleared: after a failed save the window can only be saving, failed again or saved, and ✕ checks saved first.</summary>
+    private bool saveFailed;
     private readonly ToggleButton micToggle;
     private bool micMutedInCall;
     private readonly Button answerButton;
@@ -102,36 +114,50 @@ internal sealed class MeetingPanelWindow : Window
     private IntPtr handle;
     private bool isHotkeyRegistered;
 
-    public MeetingPanelWindow(MeetingPanelActions actions) : this(actions, RegisterAnswerHotkey, UnregisterAnswerHotkey)
+    public MeetingPanelWindow(MeetingPanelActions actions) : this(actions, RegisterAnswerHotkey, UnregisterAnswerHotkey, SetTaskbarButtonFlashing)
     {
     }
 
-    /// <summary>Takes the hotkey calls so tests don't claim ctrl+shift+space on the user's desktop.</summary>
-    internal MeetingPanelWindow(MeetingPanelActions actions, Func<IntPtr, bool> registerHotkey, Action<IntPtr> unregisterHotkey)
+    /// <summary>Takes the hotkey and taskbar-flash calls so tests don't claim ctrl+shift+space or flash a real button.</summary>
+    internal MeetingPanelWindow(MeetingPanelActions actions, Func<IntPtr, bool> registerHotkey, Action<IntPtr> unregisterHotkey, Action<IntPtr, bool> setTaskbarButtonFlashing)
     {
         this.actions = actions;
         this.registerHotkey = registerHotkey;
         this.unregisterHotkey = unregisterHotkey;
+        this.setTaskbarButtonFlashing = setTaskbarButtonFlashing;
         Title = "Pointling meeting notes";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
-        ShowInTaskbar = false;
+        ShowInTaskbar = true; // Its taskbar button is how the window comes back after –.
         ShowActivated = false;
         Topmost = true;
         SizeToContent = SizeToContent.Height;
         Width = 400;
 
-        TextBlock title = new() { Text = "● Meeting notes", Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0x6D, 0x6D)), FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        TextBlock title = new() { Text = "● Meeting notes", Foreground = RecordingRed, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         stopButton = PanelButton("Stop & save", StopOrOpenNotes);
-        DockPanel header = new() { LastChildFill = false, Cursor = Cursors.SizeAll };
+        // Transparent rather than none: the empty middle drags the window like the title does.
+        DockPanel header = new() { LastChildFill = false, Cursor = Cursors.SizeAll, Background = Brushes.Transparent };
         header.Children.Add(title);
         header.Children.Add(elapsedText);
-        header.Children.Add(SourceButton());
+        closeButton = HeaderGlyphButton("\uE8BB", "Close meeting notes", RecordingRed, CloseOrAsk);
+        DockPanel.SetDock(closeButton, Dock.Right);
+        header.Children.Add(closeButton);
+        Button minimizeButton = HeaderGlyphButton("\uE921", "Minimize meeting notes", TextBrush, () => WindowState = WindowState.Minimized);
+        DockPanel.SetDock(minimizeButton, Dock.Right);
+        header.Children.Add(minimizeButton);
         DockPanel.SetDock(stopButton, Dock.Right);
         header.Children.Add(stopButton);
         header.MouseLeftButtonDown += (_, _) => DragMove();
+        // The answers get their words only when ✕ asks: the guide tags whatever reads "Stop & save" when the meeting starts.
+        closeConfirmButton = PanelButton("", () => { if (saveFailed) Close(); else StopOrOpenNotes(); });
+        closeConfirmButton.Margin = new Thickness(0, 0, 8, 0);
+        closeDismissButton = PanelButton("", () => closeQuestionRow.Visibility = Visibility.Collapsed);
+        closeQuestionRow.Children.Add(closeQuestionText);
+        // One piece, so a row too narrow for the question and both answers wraps the answers together.
+        closeQuestionRow.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6), Children = { closeConfirmButton, closeDismissButton } });
 
         Button consentButton = PanelButton("Copy consent note", () => { });
         consentButton.Click += (_, _) => { if (actions.CopyText(ConsentNoteFor(CloudServiceName, ReadsNames))) SetStatus("Consent note copied: paste it in the meeting chat."); };
@@ -177,6 +203,8 @@ internal sealed class MeetingPanelWindow : Window
 
         StackPanel content = new();
         content.Children.Add(header);
+        content.Children.Add(closeQuestionRow);
+        content.Children.Add(SourceButton()); // Its own row: beside the title, a long source line squeezed Stop & save to nothing.
         content.Children.Add(controls);
         content.Children.Add(suggestionList);
         content.Children.Add(new TextBlock { Text = "Transcript", Foreground = QuietText, FontSize = 11, Margin = new Thickness(0, 10, 0, 2) });
@@ -215,6 +243,42 @@ internal sealed class MeetingPanelWindow : Window
             BorderThickness = new Thickness(0),
             Cursor = Cursors.Hand
         };
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    private static Button HeaderGlyphButton(string glyph, string name, Brush hoverForeground, Action onClick)
+    {
+        FrameworkElementFactory content = new(typeof(ContentPresenter));
+        content.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        content.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        FrameworkElementFactory chrome = new(typeof(Border));
+        chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+        chrome.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
+        chrome.AppendChild(content);
+        Trigger hover = new() { Property = IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(BackgroundProperty, HoverWash));
+        hover.Setters.Add(new Setter(ForegroundProperty, hoverForeground));
+        Trigger disabled = new() { Property = IsEnabledProperty, Value = false };
+        disabled.Setters.Add(new Setter(OpacityProperty, 0.4));
+        // The resting colours come from a style: a value set on the button would outrank the template's hover setters.
+        Style restingColours = new(typeof(Button));
+        restingColours.Setters.Add(new Setter(ForegroundProperty, QuietText));
+        restingColours.Setters.Add(new Setter(BackgroundProperty, Brushes.Transparent));
+        Button button = new()
+        {
+            Content = glyph,
+            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 10,
+            Width = 28,
+            Margin = new Thickness(4, 0, 0, 0),
+            Style = restingColours,
+            Cursor = Cursors.Hand,
+            Focusable = false,
+            ToolTip = name,
+            Template = new ControlTemplate(typeof(Button)) { VisualTree = chrome, Triggers = { hover, disabled } }
+        };
+        AutomationProperties.SetName(button, name);
         button.Click += (_, _) => onClick();
         return button;
     }
@@ -299,7 +363,7 @@ internal sealed class MeetingPanelWindow : Window
     /// <summary>What is hearing the meeting right now, e.g. "Live: Deepgram" or "Local (Deepgram offline)".</summary>
     public void SetSource(string source) => sourceText.Text = source;
 
-    /// <summary>The source line, as a button that lists what else can hear the meeting. Plain text: no button chrome in the header.</summary>
+    /// <summary>The source line under the header, as a button that lists what else can hear the meeting. Plain text: no button chrome.</summary>
     private Button SourceButton()
     {
         StackPanel content = new() { Orientation = Orientation.Horizontal };
@@ -307,7 +371,8 @@ internal sealed class MeetingPanelWindow : Window
         content.Children.Add(new TextBlock { Text = " ▾", Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
         Button button = new()
         {
-            Content = content, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, ToolTip = "What hears the meeting: click to switch",
+            Content = content, Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0),
+            ToolTip = "What hears the meeting: click to switch",
             Template = new ControlTemplate(typeof(Button)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) }
         };
         AutomationProperties.SetName(button, "Switch what hears the meeting");
@@ -422,6 +487,8 @@ internal sealed class MeetingPanelWindow : Window
         if (suggestion.State != MeetingSuggestionState.Passed) suggestions.Insert(0, suggestion);
         if (suggestions.Count > ShownSuggestionCount) suggestions.RemoveRange(ShownSuggestionCount, suggestions.Count - ShownSuggestionCount);
         RenderSuggestions();
+        // Only a Done answer: Thinking and Streaming can still end as Passed.
+        if (suggestion.State == MeetingSuggestionState.Done && WindowState == WindowState.Minimized) setTaskbarButtonFlashing(handle, true);
     }
 
     private void RenderSuggestions()
@@ -476,10 +543,39 @@ internal sealed class MeetingPanelWindow : Window
             Close();
             return;
         }
-        stopButton.IsEnabled = answerButton.IsEnabled = searchButton.IsEnabled = false;
-        SetStatus("Saving the transcript and writing the notes…");
+        ShowSaving();
         actions.Stop();
     }
+
+    /// <summary>Stop &amp; save was pressed, here or in the tray: ✕ is off until the save ends, so a failed save is never hidden.</summary>
+    public void ShowSaving()
+    {
+        stopButton.IsEnabled = answerButton.IsEnabled = searchButton.IsEnabled = closeButton.IsEnabled = false;
+        closeQuestionRow.Visibility = Visibility.Collapsed;
+        SetStatus("Saving the transcript and writing the notes…");
+    }
+
+    /// <summary>
+    /// ✕: once the notes are saved it closes the window without opening them; before that it asks in the row under the header
+    /// (a dialog would take focus from the call).
+    /// </summary>
+    private void CloseOrAsk()
+    {
+        if (savedNotesPath is not null)
+        {
+            Close();
+            return;
+        }
+        (closeQuestionText.Text, closeConfirmButton.Content, closeDismissButton.Content) = saveFailed
+            ? ("Your notes aren't saved. Close anyway?", "Close anyway", "Keep open")
+            : ("Stop and save your notes?", "Stop & save", "Keep running");
+        closeQuestionRow.Visibility = Visibility.Visible;
+        // The taskbar's Close window can come while minimized: bring the question where it can be seen.
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+    }
+
+    /// <summary>What ✕'s row asks while it shows, else null.</summary>
+    internal string? CloseQuestion => closeQuestionRow.Visibility == Visibility.Visible ? closeQuestionText.Text : null;
 
     /// <summary>The meeting has ended and its notes are saved: the panel offers them.</summary>
     public void ShowSaved(string notesFilePath)
@@ -487,25 +583,33 @@ internal sealed class MeetingPanelWindow : Window
         savedNotesPath = notesFilePath;
         SetStatus($"Notes saved: {notesFilePath}");
         stopButton.Content = "Open notes";
-        stopButton.IsEnabled = true;
+        stopButton.IsEnabled = closeButton.IsEnabled = true;
     }
 
     /// <summary>Saving failed (a full disk, a locked folder): Stop can be tried again, and saves the same notes.</summary>
     public void ShowSaveFailed(string message)
     {
+        saveFailed = true;
         SetStatus($"Couldn't save the notes: {message.TrimEnd('.')}. Press Stop & save to try again.");
-        stopButton.IsEnabled = true;
+        stopButton.IsEnabled = closeButton.IsEnabled = true;
     }
 
     protected override void OnSourceInitialized(EventArgs eventArgs)
     {
         base.OnSourceInitialized(eventArgs);
         handle = new WindowInteropHelper(this).Handle;
-        SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+        // A WS_EX_NOACTIVATE window gets a taskbar button only with WS_EX_APPWINDOW.
+        SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_APPWINDOW);
         Overlay.CaptureExclusion.Exclude(handle, "meeting panel");
         HwndSource.FromHwnd(handle).AddHook(OnWindowMessage); // A shown WPF window always has its source.
         isHotkeyRegistered = registerHotkey(handle);
         if (!isHotkeyRegistered) SetStatus("Ctrl+Shift+Space is taken by another app: use the Answer now button.");
+    }
+
+    protected override void OnStateChanged(EventArgs eventArgs)
+    {
+        base.OnStateChanged(eventArgs);
+        if (WindowState != WindowState.Minimized) setTaskbarButtonFlashing(handle, false);
     }
 
     protected override void OnClosed(EventArgs eventArgs)
@@ -517,6 +621,8 @@ internal sealed class MeetingPanelWindow : Window
 
     internal IntPtr OnWindowMessage(IntPtr windowHandle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        // SC_CLOSE, not WM_CLOSE: Window.Close() sends WM_CLOSE itself, so the window's own closes stay untouched.
+        if (message == WmSysCommand && (wParam.ToInt32() & 0xFFF0) == ScClose) { handled = true; if (closeButton.IsEnabled) CloseOrAsk(); return IntPtr.Zero; }
         if (message != WmHotkey || wParam.ToInt32() != HotkeyId) return IntPtr.Zero;
         handled = true;
         actions.AnswerNow();
@@ -529,12 +635,35 @@ internal sealed class MeetingPanelWindow : Window
     [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Releases the real hotkey; tests pass a fake.")]
     private static void UnregisterAnswerHotkey(IntPtr windowHandle) => UnregisterHotKey(windowHandle, HotkeyId);
 
+    // Stop explicitly on restore: FLASHW_TIMERNOFG waits for the foreground, and this window never gets it.
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Flashes the real taskbar button; tests pass a fake.")]
+    private static void SetTaskbarButtonFlashing(IntPtr windowHandle, bool isFlashing)
+    {
+        FlashWindowInfo info = new() { Size = (uint)Marshal.SizeOf<FlashWindowInfo>(), WindowHandle = windowHandle, Flags = isFlashing ? FlashTray | FlashTimer : FlashStop, Count = 0 };
+        FlashWindowEx(ref info);
+    }
+
+    private const uint FlashStop = 0;
+    private const uint FlashTray = 0x2;
+    private const uint FlashTimer = 0x4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FlashWindowInfo
+    {
+        public uint Size;
+        public IntPtr WindowHandle;
+        public uint Flags;
+        public uint Count;
+        public uint TimeoutMilliseconds;
+    }
+
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_NOACTIVATE = 0x08000000;
-    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_APPWINDOW = 0x00040000;
 
     [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowLong(IntPtr windowHandle, int index);
     [DllImport("user32.dll", SetLastError = true)] private static extern int SetWindowLong(IntPtr windowHandle, int index, int newLong);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr windowHandle, int id, uint modifiers, uint virtualKey);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr windowHandle, int id);
+    [DllImport("user32.dll")] private static extern bool FlashWindowEx(ref FlashWindowInfo info);
 }
