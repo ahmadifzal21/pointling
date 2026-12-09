@@ -553,6 +553,52 @@ public sealed class AppShellClickyAppPartsCoverageTests
     });
 
     [Fact]
+    public void TheMeetingShortcut_DropsThePushToTalkPress_AndTogglesTheMeeting() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WirePushToTalk();
+        rig.Parts.ToggleMeeting(); // Nothing wired yet: nothing happens.
+        int toggles = 0;
+        rig.Parts.ToggleMeeting = () => { if (++toggles == 2) throw new InvalidOperationException("meeting bug"); };
+
+        // ctrl+alt+m starts as a ctrl+alt press.
+        rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0);
+        Assert.Equal(1, rig.Mouse.ActiveLeases);
+        rig.Parts.HandleMeetingShortcutTransition(PushToTalkShortcutTransition.Released);
+        StaTestThread.DrainDispatcher();
+        Assert.Equal(0, toggles);
+
+        rig.Parts.HandleMeetingShortcutTransition(PushToTalkShortcutTransition.Pressed);
+        PumpUntil(() => toggles == 1);
+        Assert.Equal(0, rig.Mouse.ActiveLeases);
+
+        using ConsoleCapture console = new();
+        rig.Parts.HandleMeetingShortcutTransition(PushToTalkShortcutTransition.Pressed);
+        PumpUntil(() => console.Text.Contains("Meeting shortcut failed: System.InvalidOperationException: meeting bug"));
+    });
+
+    [Fact]
+    public void TheMeetingShortcutSetting_NeedsAKey_AndIsNeverTheDictationShortcut() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        static ClickyConfiguration Shortcuts(string meeting, string dictation = "ctrl+alt+space") =>
+            new() { Meeting = new MeetingSettings { Shortcut = meeting }, Dictation = new DictationSettings { Shortcut = dictation } };
+        rig.Parts.ApplyMeetingShortcutSetting(Shortcuts("ctrl+alt+m")); // No hook yet: nothing to change.
+
+        using GlobalPushToTalkKeyboardHook keyboardHook = new(PushToTalkShortcut.Default);
+        rig.Parts.PushToTalkKeyboardHook = keyboardHook;
+        using ConsoleCapture console = new();
+        rig.Parts.ApplyMeetingShortcutSetting(Shortcuts("ctrl+alt+m"));
+        rig.Parts.ApplyMeetingShortcutSetting(Shortcuts(""));
+        rig.Parts.ApplyMeetingShortcutSetting(Shortcuts("ctrl+alt+m", dictation: "nonsense"));
+        Assert.Equal("", console.Text);
+        rig.Parts.ApplyMeetingShortcutSetting(Shortcuts("ctrl+alt"));
+        Assert.Contains("Meeting shortcut \"ctrl+alt\" needs a key besides the modifiers (like ctrl+alt+m); meeting shortcut off.", console.Text);
+        rig.Parts.ApplyMeetingShortcutSetting(Shortcuts("Ctrl+Alt+Space"));
+        Assert.Contains("Meeting shortcut \"Ctrl+Alt+Space\" is the dictation shortcut; meeting shortcut off.", console.Text);
+    });
+
+    [Fact]
     public void ATurnCanOpenTheNotepad_ButNotCloseIt() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();

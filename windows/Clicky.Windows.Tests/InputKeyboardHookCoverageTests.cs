@@ -275,6 +275,34 @@ public sealed class InputKeyboardHookCoverageTests
     }
 
     [Fact]
+    public void TheMeetingShortcut_IsReportedAndSwallowed_BesideTheDictationShortcut()
+    {
+        const uint VK_M = 0x4D, VK_SPACE = 0x20;
+        FakeKeyboardHookNativeMethods nativeMethods = new();
+        GlobalPushToTalkKeyboardHook keyboardHook = new(PushToTalkShortcut.Default, NoReinstall, nativeMethods);
+        Assert.Throws<ArgumentException>(() => keyboardHook.ChangeMeetingShortcut(PushToTalkShortcut.Default)); // Nothing to swallow.
+        keyboardHook.ChangeDictationShortcut(new PushToTalkShortcut(PushToTalkModifierKeys.Control | PushToTalkModifierKeys.Alt, VK_SPACE));
+        ConcurrentQueue<PushToTalkShortcutTransition> meeting = new(), dictation = new();
+        keyboardHook.MeetingShortcutTransitioned += transition => { meeting.Enqueue(transition); throw new InvalidOperationException("handler bug"); };
+        keyboardHook.DictationShortcutTransitioned += dictation.Enqueue;
+        Assert.True(keyboardHook.Start());
+        keyboardHook.ChangeMeetingShortcut(new PushToTalkShortcut(PushToTalkModifierKeys.Control | PushToTalkModifierKeys.Alt, VK_M));
+        keyboardHook.Dispose(); // The posted change has been applied once this returns.
+
+        nativeMethods.SendKey(VK_LCONTROL, WM_KEYDOWN);
+        nativeMethods.SendKey(VK_LMENU, WM_SYSKEYDOWN);
+        Assert.Equal((IntPtr)1, nativeMethods.SendKey(VK_M, WM_SYSKEYDOWN));
+        Assert.Equal((IntPtr)1, nativeMethods.SendKey(VK_M, WM_SYSKEYUP));
+        Assert.Equal((IntPtr)1, nativeMethods.SendKey(VK_SPACE, WM_SYSKEYDOWN));
+        Assert.Equal((IntPtr)1, nativeMethods.SendKey(VK_SPACE, WM_SYSKEYUP));
+        Assert.Equal(new[] { PushToTalkShortcutTransition.Pressed, PushToTalkShortcutTransition.Released }, meeting.ToArray());
+        Assert.Equal(new[] { PushToTalkShortcutTransition.Pressed, PushToTalkShortcutTransition.Released }, dictation.ToArray());
+
+        keyboardHook.ChangeMeetingShortcut(null); // Not running: applied at once.
+        Assert.Equal(KeyboardHookTestNative.ChainedResult, nativeMethods.SendKey(VK_M, WM_SYSKEYDOWN));
+    }
+
+    [Fact]
     public void TurningDictationOffMidPress_ReleasesIt_AndTheTriggerKeyUpIsPassedOn()
     {
         FakeKeyboardHookNativeMethods nativeMethods = new();
@@ -353,6 +381,7 @@ public sealed class InputKeyboardHookCoverageTests
         Assert.True(keyboardHook.Start());
         Assert.True(KeyboardHookTestNative.PostThreadMessage(nativeMethods.HookThreadId, KeyboardHookTestNative.WM_APP + 1, IntPtr.Zero, IntPtr.Zero));
         Assert.True(KeyboardHookTestNative.PostThreadMessage(nativeMethods.HookThreadId, KeyboardHookTestNative.WM_APP + 2, IntPtr.Zero, IntPtr.Zero));
+        Assert.True(KeyboardHookTestNative.PostThreadMessage(nativeMethods.HookThreadId, KeyboardHookTestNative.WM_APP + 3, IntPtr.Zero, IntPtr.Zero));
 
         Assert.True(KeyboardHookTestNative.PostThreadMessage(nativeMethods.HookThreadId, KeyboardHookTestNative.WM_TIMER, 12345, IntPtr.Zero));
         Assert.True(KeyboardHookTestNative.PostThreadMessage(nativeMethods.HookThreadId, KeyboardHookTestNative.WM_APP + 9, IntPtr.Zero, IntPtr.Zero));

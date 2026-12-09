@@ -404,6 +404,9 @@ internal static class SettingsCatalog
             "meeting.outputDevice");
 
         const string Notes = "Notes and answers";
+        Text(MeetingsPage, Notes, "Meeting notes shortcut", "Starts meeting notes from any app; pressed again, stops and saves them. Empty turns it off.",
+            "meeting.shortcut", configuration => configuration.Meeting.Shortcut, (configuration, value) => configuration.Meeting.Shortcut = value,
+            SettingKind.Shortcut, ValidateDictationShortcut);
         Toggle(MeetingsPage, Notes, "Suggest answers", "Suggest an answer by itself when someone on the call finishes a question.", "meeting.autoAnswer",
             configuration => configuration.Meeting.AutoAnswer, (configuration, value) => configuration.Meeting.AutoAnswer = value);
         Toggle(MeetingsPage, Notes, "Read names from the meeting window", "Screenshots of the meeting app's window only, read by Claude a few " +

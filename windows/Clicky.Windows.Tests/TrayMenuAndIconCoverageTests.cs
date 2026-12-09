@@ -191,6 +191,9 @@ public sealed class TrayMenuAndIconCoverageTests
 
         Assert.Equal("Start meeting notes", menu.MeetingMenuText);
         Assert.Equal(2, toggles);
+        Assert.Equal("Ctrl+Alt+M", Item(menu, "Start meeting notes").ShortcutKeyDisplayString); // The default shortcut.
+        rig.Store.UpdateAndSave(configuration => configuration.Meeting.Shortcut = " ");
+        Assert.Null(Item(menu, "Start meeting notes").ShortcutKeyDisplayString); // Off: no key shown.
     }
 
     [Fact]

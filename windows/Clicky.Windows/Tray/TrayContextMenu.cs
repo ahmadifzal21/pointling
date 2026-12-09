@@ -165,6 +165,8 @@ internal sealed class TrayContextMenu : IDisposable
             pickerSubmenu.Visible = pickerRow.IsShown(clickyConfiguration);
         }
         instantListeningMenuItem.Checked = clickyConfiguration.Voice.InstantListening;
+        string meetingShortcut = clickyConfiguration.Meeting.Shortcut.Trim();
+        meetingMenuItem.ShortcutKeyDisplayString = meetingShortcut.Length == 0 ? null : CompanionPanelText.FormatShortcutForDisplay(meetingShortcut).Replace(" + ", "+");
         foreach ((BackendRoutingPickerRow pickerRow, System.Windows.Forms.ToolStripMenuItem optionItem, BackendPickerOption option) in backendOptionMenuItems)
         {
             optionItem.Checked = pickerRow.IsSelected(clickyConfiguration, option);

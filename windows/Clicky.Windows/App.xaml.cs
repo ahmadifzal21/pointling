@@ -233,6 +233,7 @@ public partial class App : Application
         parts.DictationNotepadSession.GetPauseBeforePolish = () => clickyConfigurationStore.CurrentConfiguration.Dictation.GetPauseBeforePolish();
         typedScreenQuestionRunner.StartDictation = parts.StartDictationIfNotListening;
         pushToTalkKeyboardHook.DictationShortcutTransitioned += parts.HandleDictationShortcutTransition;
+        pushToTalkKeyboardHook.MeetingShortcutTransitioned += parts.HandleMeetingShortcutTransition;
         if (!pushToTalkKeyboardHook.Start())
         {
             Console.WriteLine("Pointling couldn't install its push-to-talk keyboard hook.");
@@ -272,6 +273,9 @@ public partial class App : Application
         Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,
             openSettings);
         parts.MeetingController = meetingController;
+        parts.ToggleMeeting = meetingController.Toggle;
+        parts.ApplyMeetingShortcutSetting(clickyConfigurationStore.CurrentConfiguration);
+        clickyConfigurationStore.ConfigurationChanged += parts.ApplyMeetingShortcutSetting;
         // Automatic updates (Velopack): checked quietly, installed at the next start, or now by Restart once Clicky is free.
         Updates.IUpdateChannel updateChannel = Updates.VelopackUpdateChannel.Create();
         Updates.ClickyUpdater updater = new(updateChannel, [ExcludeFromCodeCoverage] () => Updates.ClickyUpdater.DescribeBusy(
@@ -506,6 +510,51 @@ internal sealed class ClickyAppParts
         if (shortcutTransition == PushToTalkShortcutTransition.Pressed) dispatcher.BeginInvoke(StartOrFinishDictation);
     }
 
+    /// <summary>ctrl+alt+space or ctrl+alt+m begins as a ctrl+alt press, which started a push-to-talk recording: drop it quietly.</summary>
+    private async Task DropPushToTalkPressAsync()
+    {
+        pushToTalkGestureRecognizer.Cancel();
+        handsFreeCapTimer.Stop();
+        HighlightGesture!.End();
+        await PushToTalkDictation!.DiscardRecording();
+    }
+
+    /// <summary>Starts meeting notes, or stops and saves the running ones (the app sets it to MeetingController.Toggle).</summary>
+    public Action ToggleMeeting { get; set; } = () => { };
+
+    /// <summary>The meeting notes shortcut: starts meeting notes, or stops and saves them, from any app.</summary>
+    public void HandleMeetingShortcutTransition(PushToTalkShortcutTransition shortcutTransition)
+    {
+        if (shortcutTransition == PushToTalkShortcutTransition.Pressed) dispatcher.BeginInvoke(ToggleMeetingFromShortcut);
+    }
+
+    private async void ToggleMeetingFromShortcut()
+    {
+        try
+        {
+            await DropPushToTalkPressAsync();
+            ToggleMeeting();
+        }
+        catch (Exception exception)
+        {
+            Console.WriteLine($"Meeting shortcut failed: {exception}");
+        }
+    }
+
+    /// <summary>The meeting notes shortcut: one with a non-modifier key that isn't the dictation shortcut; "" or anything else turns it off.</summary>
+    public void ApplyMeetingShortcutSetting(ClickyConfiguration clickyConfiguration)
+    {
+        string shortcutText = clickyConfiguration.Meeting.Shortcut;
+        bool isValid = PushToTalkShortcut.TryParse(shortcutText, out PushToTalkShortcut meetingShortcut) && meetingShortcut.TriggerVirtualKeyCode is not null;
+        bool isDictationShortcut = isValid && PushToTalkShortcut.TryParse(clickyConfiguration.Dictation.Shortcut, out PushToTalkShortcut dictationShortcut)
+            && dictationShortcut == meetingShortcut;
+        if (isDictationShortcut)
+            Console.WriteLine($"Meeting shortcut \"{shortcutText}\" is the dictation shortcut; meeting shortcut off.");
+        else if (!isValid && shortcutText.Trim().Length > 0)
+            Console.WriteLine($"Meeting shortcut \"{shortcutText}\" needs a key besides the modifiers (like ctrl+alt+m); meeting shortcut off.");
+        PushToTalkKeyboardHook?.ChangeMeetingShortcut(isValid && !isDictationShortcut ? meetingShortcut : null);
+    }
+
     /// <summary>A turn asked for the notepad: start it unless it's already listening.</summary>
     public void StartDictationIfNotListening() => dispatcher.BeginInvoke(() => { if (!DictationNotepadSession!.IsListening) StartOrFinishDictation(); });
 
@@ -518,11 +567,7 @@ internal sealed class ClickyAppParts
                 await DictationNotepadSession.StopAndInsertAsync();
                 return;
             }
-            // ctrl+alt+space begins as a ctrl+alt press, which started a push-to-talk recording: drop it quietly.
-            pushToTalkGestureRecognizer.Cancel();
-            handsFreeCapTimer.Stop();
-            HighlightGesture!.End();
-            await PushToTalkDictation!.DiscardRecording();
+            await DropPushToTalkPressAsync();
             TypedScreenQuestionRunner!.InterruptCurrentAnswer(); // Clicky stops talking, so the note can't pick up its voice.
             await DictationNotepadSession.StartAsync();
         }
@@ -764,6 +809,7 @@ internal sealed class ClickyAppParts
             ClickyConfigurationStore.ConfigurationChanged -= ApplyStartWithWindowsSetting;
             ClickyConfigurationStore.ConfigurationChanged -= ApplyPushToTalkShortcutSetting;
             ClickyConfigurationStore.ConfigurationChanged -= ApplyDictationSettings;
+            ClickyConfigurationStore.ConfigurationChanged -= ApplyMeetingShortcutSetting;
             ClickyConfigurationStore.ConfigurationChanged -= ApplyVoiceSettings;
             ClickyConfigurationStore.ConfigurationChanged -= ApplyHistorySettings;
             ClickyConfigurationStore.Dispose();
