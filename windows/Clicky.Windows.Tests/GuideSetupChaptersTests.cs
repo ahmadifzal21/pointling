@@ -755,13 +755,17 @@ public sealed class GuideSetupActionsTests
 
         signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.MeetingTranscriptsStepId, MeetingTranscriptionSettings.DeepgramProvider));
         Assert.Equal([MeetingTranscriptionSettings.DeepgramProvider], opened);
+        int publishedBeforeCancel = published.Count;
         keyBox.Close(); // Cancel, its ✕ and Esc all close it.
-        Assert.Equal(new GuideSignal.ButtonClicked(SetUpChapter.KeyNotSavedName), published[^1]);
+        Assert.Equal(publishedBeforeCancel, published.Count); // Queued, not published inside the close: Quit closes the guide card first.
+        StaTestThread.DrainDispatcher();
+        Assert.Equal(new GuideSignal.ButtonClicked(SetUpChapter.KeyNotSavedName), Assert.Single(published.Skip(publishedBeforeCancel)));
 
         signals.Publish(new GuideSignal.ChoiceMade(SetUpChapter.MeetingTranscriptsStepId, MeetingTranscriptionSettings.DeepgramProvider));
         configuration.Meeting.Transcription.Provider = MeetingTranscriptionSettings.DeepgramProvider; // Test and save worked.
         int publishedBeforeClose = published.Count;
         keyBox.Close();
+        StaTestThread.DrainDispatcher();
         Assert.Equal(publishedBeforeClose, published.Count);
         Assert.Equal([MeetingTranscriptionSettings.DeepgramProvider, MeetingTranscriptionSettings.DeepgramProvider], opened);
     });

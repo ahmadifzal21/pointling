@@ -45,16 +45,18 @@ internal static class GuideSetupActions
     /// <param name="openKeyDialog">The tray's handler for a keyless meeting service: opens its key box and returns it.</param>
     public static void FollowMeetingServiceChoices(GuideSignalHub signals, Func<string, Window> openKeyDialog, Func<ClickyConfiguration> currentConfiguration)
     {
-        // No BeginInvoke: ClickyGuide.MakeChoice publishes the choice after its config update returns, so the box never opens inside it.
+        // Opened at once: ClickyGuide.MakeChoice publishes the choice after its config update returns, so the box never opens inside it.
         signals.Published += signal =>
         {
             if (signal is not GuideSignal.ChoiceMade { StepId: SetUpChapter.MeetingTranscriptsStepId, ChoiceId: var provider }
                 || currentConfiguration().Meeting.Transcription.GetService(provider) is not { HasKey: false }) return;
             string providerBefore = currentConfiguration().Meeting.Transcription.GetProvider();
-            openKeyDialog(provider).Closed += (_, _) =>
+            Window keyBox = openKeyDialog(provider);
+            // Queued: Quit closes every window, the guide card first, before OnExit, and a call queued then never runs.
+            keyBox.Closed += (_, _) => keyBox.Dispatcher.BeginInvoke(() =>
             {
                 if (currentConfiguration().Meeting.Transcription.GetProvider() == providerBefore) signals.Publish(new GuideSignal.ButtonClicked(SetUpChapter.KeyNotSavedName));
-            };
+            });
         };
     }
 }
