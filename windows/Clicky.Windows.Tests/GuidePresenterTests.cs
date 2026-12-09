@@ -214,6 +214,33 @@ public sealed class GuidePresenterTests
     });
 
     [Fact]
+    public void TheSetUpCards_ShowTheSpeechModelsDownload_UntilItIsReady() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        rig.Chapters[GuideChapterId.SetUp] = [new GuideStep("s1", "Pick your AI", "Which one answers?")];
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
+        Assert.Equal(Visibility.Collapsed, rig.Card.ModelStatusPanel.Visibility); // Nothing reported yet.
+
+        rig.Presenter.HandleSignal(new GuideSignal.ModelProgress("Downloading live speech model: 42%"));
+        Assert.Equal((Visibility.Visible, "Downloading live speech model: 42%", 42.0),
+            (rig.Card.ModelStatusPanel.Visibility, rig.Card.ModelStatusText.Text, rig.Card.ModelProgressBar.Value));
+        rig.Presenter.HandleSignal(new GuideSignal.ModelProgress("Live speech model ready."));
+        Assert.Equal(Visibility.Collapsed, rig.Card.ModelStatusPanel.Visibility);
+
+        rig.Presenter.HandleSignal(new GuideSignal.ModelProgress("Downloading live speech model: 43%"));
+        rig.Runner.Next(); // Set up's last card: on to Try it: talk.
+        Assert.Equal(GuideChapterId.Talk, rig.Runner.CurrentChapter);
+        Assert.Equal(Visibility.Collapsed, rig.Card.ModelStatusPanel.Visibility);
+
+        rig.Runner.Close();
+        rig.Presenter.HandleSignal(new GuideSignal.ModelProgress("Loading live speech model...")); // Kept while the guide is closed.
+        rig.Runner.Start(GuideChapterId.SetUp, GuideTrigger.Tray);
+        Assert.Equal((Visibility.Visible, "Loading live speech model...", Visibility.Collapsed),
+            (rig.Card.ModelStatusPanel.Visibility, rig.Card.ModelStatusText.Text, rig.Card.ModelProgressBar.Visibility)); // No percentage: no bar.
+        rig.Runner.Close();
+    });
+
+    [Fact]
     public void TheRingIsDrawnAgainWhileTheStepWaits_AndClosingClearsEverything() => StaTestThread.Run(() =>
     {
         Rig rig = new();

@@ -117,7 +117,7 @@ Keep the previous zip until the new build has run for a day: it is the way back.
    arrow `^`; you can drag the icon onto the taskbar to keep it visible.
 2. It creates its settings file, `%APPDATA%\Clicky\clicky.config.json`, with the defaults.
 3. It downloads the speech models into `%LOCALAPPDATA%\Clicky\models`. Progress shows in the panel (left-click the tray
-   icon). Until the voice is ready, replies use the built-in Windows voice.
+   icon) and on the tour's Set up cards. Until the voice is ready, replies use the built-in Windows voice.
 4. Windows may ask for microphone access. If Pointling only ever hears silence, check **Settings > Privacy & security >
    Microphone > Let desktop apps access your microphone**.
 5. A small card opens beside the tray icon and offers **Show me around**: a short tour that has you actually do each
