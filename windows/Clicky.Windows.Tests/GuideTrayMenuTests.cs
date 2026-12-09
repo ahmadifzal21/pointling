@@ -106,6 +106,7 @@ public sealed class GuideTrayMenuTests
         GuideOverlay overlay = new(() => { }, (x, y, bubble) => points.Add($"{x},{y} {bubble}"), _ => { }, _ => { }, () => { }, () => { });
         GuidePresenter presenter = new(runner, resolver, overlay, () => new GuideCardWindow(new GuideCardLook(false, false, true)), () => true,
             System.Windows.Threading.Dispatcher.CurrentDispatcher) { FollowInterval = TimeSpan.FromMilliseconds(20) };
+        Assert.Equal(TimeSpan.FromMilliseconds(20), presenter.FollowInterval);
 
         runner.Start(GuideChapterId.Meetings, GuideTrigger.Tray);
         Assert.False(menu.Visible); // The user opens it: the guide shows the way.

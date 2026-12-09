@@ -74,7 +74,7 @@ internal sealed class GuidePresenter
     private void FollowTrayTarget()
     {
         GuideTargetSpot? now = resolver.Resolve(runner.CurrentStep!.Target); // Runs only while open: closing stops the timer.
-        if (now?.Bounds == spot?.Bounds && now?.Bubble == spot?.Bubble) return;
+        if (now == spot) return;
         MarkTarget(flyThere: areAnimationsOn());
         PlaceCard();
     }

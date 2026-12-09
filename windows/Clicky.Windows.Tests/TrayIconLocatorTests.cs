@@ -74,10 +74,15 @@ public sealed class TrayIconLocatorTests
         Assert.Equal("Right-click me", resolver.Resolve(Guide.GuideTarget.MenuItem("Start meeting notes"))!.Bubble);
         resolver.TrackTrayIcon(false);
 
-        where = new TrayIconLocation(new PixelRect(-500, -500, -400, -400), new PixelRect(-300, -300, -200, -200)); // On no monitor.
-        resolver.TrackTrayIcon(true);
-        Assert.Equal(estimate, resolver.Resolve(Guide.GuideTarget.TrayIcon));
-        resolver.TrackTrayIcon(false);
-        new Guide.GuideTargetResolver(() => [], () => [monitor]).TrackTrayIcon(true); // No locator: nothing to track.
+        foreach (TrayIconLocation nowhere in new TrayIconLocation[] { new(new PixelRect(-500, -500, -400, -400), new PixelRect(-300, -300, -200, -200)), new(null, null) })
+        {
+            where = nowhere; // On no monitor, or nothing found.
+            resolver.TrackTrayIcon(true);
+            Assert.Equal(estimate, resolver.Resolve(Guide.GuideTarget.TrayIcon));
+            resolver.TrackTrayIcon(false);
+        }
+        Guide.GuideTargetResolver withoutLocatorOrMenu = new(() => [], () => [monitor]);
+        withoutLocatorOrMenu.TrackTrayIcon(true); // No locator: nothing to track.
+        withoutLocatorOrMenu.BringIntoView(Guide.GuideTarget.MenuItem("Start meeting notes")); // No menu: nothing to open.
     }
 }
