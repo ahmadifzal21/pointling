@@ -180,6 +180,59 @@ public sealed class CompanionScreenCaptureTests
         if (captureException is not null) throw captureException;
     }
 
+    /// <summary>
+    /// During the first tour a plain screenshot (standing in for another program's, such as a screen share) sees the overlay,
+    /// while Pointling's own capture never does; once the tour ends the plain screenshot doesn't either.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "RealDesktop")] // Needs a desktop compositor drawing a real window.
+    public void DuringTheFirstTour_AnotherProgramSeesTheOverlay_ButPointlingsOwnCaptureNever() => StaTestThread.Run(() =>
+    {
+        SetThreadDpiAwarenessContext(new IntPtr(-4));
+        using DisplayMonitorCatalog displayMonitorCatalog = new();
+        DisplayMonitor monitor = displayMonitorCatalog.Monitors[0];
+        CursorOverlayWindow magentaOverlayWindow = new(monitor, () => { }) { Background = Brushes.Magenta };
+        try
+        {
+            CaptureExclusion.SetFirstTourShowing(true);
+            magentaOverlayWindow.Show();
+            double seen = 0;
+            for (int captureAttempt = 0; captureAttempt < 10 && seen <= 0.9; captureAttempt++)
+            {
+                WaitForComposition();
+                seen = MagentaFraction(PlainGdiScreenshot(monitor));
+            }
+            Assert.True(seen > 0.9, $"Only {seen:P0} of the plain screenshot was magenta.");
+
+            for (int capture = 0; capture < 10; capture++)
+            {
+                Task<IReadOnlyList<CompanionScreenCapture>> own =
+                    CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync([monitor], CancellationToken.None);
+                StaTestThread.WaitFor(own);
+                double ownMagenta = MagentaFraction(own.Result[0].JpegImageBytes);
+                Assert.True(ownMagenta < 0.01, $"Capture {capture}: {ownMagenta:P0} of Pointling's own capture was magenta.");
+            }
+
+            CaptureExclusion.SetFirstTourShowing(false);
+            WaitForComposition();
+            Assert.True(MagentaFraction(PlainGdiScreenshot(monitor)) < 0.01);
+        }
+        finally
+        {
+            CaptureExclusion.SetFirstTourShowing(false);
+            magentaOverlayWindow.Close();
+        }
+    });
+
+    /// <summary>A plain CopyFromScreen of the monitor, standing in for another program's screenshot.</summary>
+    private static byte[] PlainGdiScreenshot(DisplayMonitor monitor) => Task.Run(async () =>
+    {
+        SetThreadDpiAwarenessContext(new IntPtr(-4));
+        SoftwareBitmap monitorBitmap = CompanionScreenCaptureUtility.CaptureMonitorBitmapWithGdi(monitor);
+        (int width, int height) = CompanionScreenCaptureLayout.ComputeScreenshotSize(monitor.Bounds.Width, monitor.Bounds.Height);
+        return await CompanionScreenCaptureUtility.EncodeDownscaledJpegAsync(monitorBitmap, width, height);
+    }).GetAwaiter().GetResult();
+
     private static void WaitForComposition()
     {
         Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);

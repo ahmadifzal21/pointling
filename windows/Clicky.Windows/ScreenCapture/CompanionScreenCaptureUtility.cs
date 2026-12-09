@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Clicky.Windows.Display;
+using Clicky.Windows.Overlay;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
@@ -12,14 +13,16 @@ namespace Clicky.Windows.ScreenCapture;
 /// Port of CompanionScreenCaptureUtility.swift: captures every monitor as a labeled JPEG, cursor screen first.
 /// Monitors are captured in parallel with Windows Graphics Capture, each falling back to GDI BitBlt on its own.
 /// Where Windows won't hide WGC's yellow border (Windows 10, or borderless access denied), GDI is used instead.
-/// Clicky's windows don't need filtering like the Mac's SCContentFilter: they all set WDA_EXCLUDEFROMCAPTURE,
-/// which both WGC and BitBlt honour.
+/// Pointling's windows don't need filtering like the Mac's SCContentFilter: they set WDA_EXCLUDEFROMCAPTURE, which both
+/// WGC and BitBlt honour; during the first tour, when they show in screen shares, each capture hides them first.
 /// </summary>
 internal static class CompanionScreenCaptureUtility
 {
     public static async Task<IReadOnlyList<CompanionScreenCapture>> CaptureAllScreensAsJpegAsync(
         IReadOnlyList<DisplayMonitor> monitors, CancellationToken cancellationToken)
     {
+        // No ConfigureAwait(false) below: the restore must run back on the UI thread, which owns the windows.
+        using IDisposable? pointlingWindowsShownAgainAfterCapture = CaptureExclusion.HideDuringOwnCapture();
         if (monitors.Count == 0) throw new InvalidOperationException("No display available for capture.");
 
         // PerMonitorV2 makes GetCursorPos report physical virtual-screen pixels, the space DisplayMonitor uses.
