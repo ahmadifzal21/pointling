@@ -570,6 +570,8 @@ internal sealed class MeetingPanelWindow : Window
             ? ("Your notes aren't saved. Close anyway?", "Close anyway", "Keep open")
             : ("Stop and save your notes?", "Stop & save", "Keep running");
         closeQuestionRow.Visibility = Visibility.Visible;
+        // The taskbar's Close window can come while minimized: bring the question where it can be seen.
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
     }
 
     /// <summary>What ✕'s row asks while it shows, else null.</summary>

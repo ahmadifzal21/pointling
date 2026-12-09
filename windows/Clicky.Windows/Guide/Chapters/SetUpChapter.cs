@@ -78,7 +78,8 @@ internal static class SetUpChapter
         // shortcut: reads the configuration the chapter was built from; a hand edit of the file replaces it. Rebuilt each time the chapter starts.
         // Picking the provider meetings already use saves no change, so no ConfigChanged comes for it.
         IsDone = signal => signal is GuideSignal.ConfigChanged { Path: "meeting.transcription.provider" }
-            || signal is GuideSignal.ChoiceMade { StepId: MeetingTranscriptsStepId, ChoiceId: var choice } && choice == configuration.Meeting.Transcription.GetProvider(),
+            || signal is GuideSignal.ChoiceMade { StepId: MeetingTranscriptsStepId, ChoiceId: var choice } && choice == configuration.Meeting.Transcription.GetProvider()
+                && configuration.Meeting.Transcription.GetService(choice) is not { HasKey: false },
         StuckHint = signal => signal is GuideSignal.ButtonClicked { Name: KeyNotSavedName }
             ? $"No key was saved, so meetings stay on {MeetingProviderLabel(configuration.Meeting.Transcription.GetProvider())}. Pick again or press Next."
             : null

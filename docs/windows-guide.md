@@ -107,6 +107,9 @@ pwsh -File windows\publish.ps1            # for this PC: uses the installed .NET
 pwsh -File windows\publish.ps1 -Giveaway  # for another PC: includes .NET, so nothing needs installing there
 ```
 
+`-Giveaway` and `-Installer` also need Visual Studio 2022 or later (or its Build Tools) with the "MSVC C++ x64/x86 build
+tools" and "C++ redistributable" components: the build copies Microsoft's C++ runtime from there.
+
 The output is a folder in `windows\publish\` named after the commit, plus a zip of it (with a `.sha256` file) in
 `releases\`. `Pointling.exe` needs the DLLs and the `runtimes\` and `voices\` folders beside it, so copy the whole folder.
 Keep the previous zip until the new build has run for a day: it is the way back.

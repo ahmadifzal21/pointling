@@ -541,6 +541,10 @@ public sealed class MeetingPanelWindowTests
         rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled); // WM_SYSCOMMAND, SC_CLOSE
         Assert.True(handled);
         Assert.Equal("Stop and save your notes?", rig.Panel.CloseQuestion);
+        rig.Panel.WindowState = WindowState.Minimized; // Close window from the taskbar while minimized shows the question.
+        rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled);
+        Assert.Equal(WindowState.Normal, rig.Panel.WindowState);
+        Assert.Equal("Stop and save your notes?", rig.Panel.CloseQuestion);
         handled = false;
         rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF020), IntPtr.Zero, ref handled); // SC_MINIMIZE stays Windows'.
         Assert.False(handled);

@@ -250,6 +250,9 @@ pwsh -File windows\publish.ps1 -Giveaway
 # -> windows\publish\<commit>-selfcontained\ (copy the whole folder) and releases\Pointling-Windows-<commit>-selfcontained.zip
 ```
 
+This one also needs Visual Studio 2022 or later (or its Build Tools) with the "MSVC C++ x64/x86 build tools" and "C++
+redistributable" components: the build copies Microsoft's C++ runtime from there.
+
 ## Documentation
 
 - [docs/windows-guide.md](docs/windows-guide.md): the complete guide to Pointling.

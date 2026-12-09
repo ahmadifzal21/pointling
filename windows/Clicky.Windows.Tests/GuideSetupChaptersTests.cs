@@ -321,6 +321,9 @@ public sealed class GuideSetupChaptersTests
         Assert.False(card.IsDone(new GuideSignal.ConfigChanged("meeting.transcription.language")));
         Assert.True(card.IsDone(new GuideSignal.ChoiceMade("4.1", "local")));     // already local: no config change
         Assert.False(card.IsDone(new GuideSignal.ChoiceMade("4.1", "assemblyai"))); // keyless: the key box opens instead
+        ClickyConfiguration keylessCurrent = new();
+        keylessCurrent.Meeting.Transcription.Provider = MeetingTranscriptionSettings.DeepgramProvider; // its key cleared since
+        Assert.False(SetUpChapter.Steps(keylessCurrent)[^1].IsDone(new GuideSignal.ChoiceMade("4.1", "deepgram")));
         Assert.False(card.IsDone(new GuideSignal.ChoiceMade(SignInChapter.MainStepId, "local")));
         Assert.False(card.IsDone(new GuideSignal.ReplyReady()));
         Assert.Equal("No key was saved, so meetings stay on This PC. Pick again or press Next.", card.StuckHint(new GuideSignal.ButtonClicked(SetUpChapter.KeyNotSavedName)));
