@@ -14,7 +14,7 @@ internal sealed record GuideTargetSpot(PixelRect Bounds, DisplayMonitor Monitor)
 /// <summary>
 /// Finds a step's target. Clicky's own elements are looked up by AutomationId or accessible Name in its open windows, and
 /// <see cref="UIElement.PointToScreen"/> gives physical pixels under PerMonitorV2. NotifyIcon keeps its icon id private, so
-/// the tray icon is where the user last clicked it, else the notification-area end of the taskbar on the main monitor
+/// the tray icon is where the user last clicked it on the taskbar, else the notification-area end of the taskbar on the main monitor
 /// (worked out like the companion panel's placement). Null when nothing is found.
 /// </summary>
 internal sealed class GuideTargetResolver
@@ -63,7 +63,9 @@ internal sealed class GuideTargetResolver
 
     private GuideTargetSpot? ResolveTrayIcon()
     {
-        if (lastTrayClick is { } click && MonitorAt(click.X, click.Y) is { } clickMonitor)
+        // A click inside the work area was in the hidden-icons flyout, which closes again: nothing stays there.
+        // shortcut: an overflowed or auto-hidden icon gets the estimate; upgrade to Shell_NotifyIconGetRect if that is not close enough.
+        if (lastTrayClick is { } click && MonitorAt(click.X, click.Y) is { } clickMonitor && !IsInside(clickMonitor.WorkArea, click.X, click.Y))
             return new GuideTargetSpot(SquareAround(click.X, click.Y, clickMonitor), clickMonitor);
         if (PrimaryMonitor is not { } monitor) return null;
 
@@ -81,6 +83,8 @@ internal sealed class GuideTargetResolver
         };
         return new GuideTargetSpot(SquareAround(x, y, monitor), monitor);
     }
+
+    private static bool IsInside(PixelRect rect, int x, int y) => x >= rect.Left && x < rect.Right && y >= rect.Top && y < rect.Bottom;
 
     /// <summary>The middle of a taskbar strip, or <paramref name="whenEmpty"/> when there is no strip.</summary>
     private static int Middle(int stripStart, int stripEnd, int whenEmpty) => stripEnd > stripStart ? (stripStart + stripEnd) / 2 : whenEmpty;
