@@ -404,6 +404,15 @@ internal static class SettingsCatalog
             "meeting.outputDevice");
 
         const string Notes = "Notes and answers";
+        Text(MeetingsPage, Notes, "Meeting notes shortcut", "Starts meeting notes from any app; pressed again, stops and saves them. Empty turns it off.",
+            "meeting.shortcut", configuration => configuration.Meeting.Shortcut, (configuration, value) => configuration.Meeting.Shortcut = value,
+            SettingKind.Shortcut, ValidateDictationShortcut);
+        Toggle(MeetingsPage, Notes, "Offer notes when a call starts", "When Teams, Zoom, Slack, Discord, Webex, WhatsApp or a Meet call in " +
+            "your browser starts using the microphone, Pointling asks whether to take notes. Only the app's name is read.", "meeting.autoDetect",
+            configuration => configuration.Meeting.AutoDetect, (configuration, value) => configuration.Meeting.AutoDetect = value);
+        Text(MeetingsPage, Notes, "Never offer for", "Apps you said never to ask about, separated by commas. Remove one to be asked again.",
+            "meeting.ignoredApps", configuration => string.Join(", ", configuration.Meeting.IgnoredApps),
+            (configuration, value) => configuration.Meeting.IgnoredApps = [.. value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)]);
         Toggle(MeetingsPage, Notes, "Suggest answers", "Suggest an answer by itself when someone on the call finishes a question.", "meeting.autoAnswer",
             configuration => configuration.Meeting.AutoAnswer, (configuration, value) => configuration.Meeting.AutoAnswer = value);
         Toggle(MeetingsPage, Notes, "Read names from the meeting window", "Screenshots of the meeting app's window only, read by Claude a few " +

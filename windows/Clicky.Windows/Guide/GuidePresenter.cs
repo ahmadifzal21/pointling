@@ -27,6 +27,7 @@ internal sealed class GuidePresenter
     private readonly Func<GuideCardWindow> createCard;
     private readonly Func<bool> areAnimationsOn;
     private readonly DispatcherTimer redrawTimer;
+    private readonly DispatcherTimer followTimer;
     private GuideTargetSpot? spot;
     private string? shownHint;
     private IReadOnlyList<GuideChoiceState> shownChoiceStates = [];
@@ -44,6 +45,8 @@ internal sealed class GuidePresenter
         this.areAnimationsOn = areAnimationsOn;
         redrawTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromSeconds(20) };
         redrawTimer.Tick += (_, _) => MarkTarget(flyThere: false);
+        followTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromSeconds(1) };
+        followTimer.Tick += (_, _) => FollowTrayTarget();
         runner.StepCompleted += (_, method) => celebrateNextStep = method == GuideCompletionMethod.Action;
         runner.StepViewed += (_, _) => ShowCurrentStep();
         runner.Changed += ShowChange;
@@ -57,6 +60,24 @@ internal sealed class GuidePresenter
 
     internal GuideCardWindow? Card { get; private set; }
     internal bool IsRedrawing => redrawTimer.IsEnabled;
+
+    /// <summary>How often a tray step looks for its target moving on (^ opened, icon right-clicked, menu closed); tests shorten it.</summary>
+    internal TimeSpan FollowInterval
+    {
+        get => followTimer.Interval;
+        set => followTimer.Interval = value;
+    }
+
+    internal bool IsFollowingTray => followTimer.IsEnabled;
+
+    /// <summary>The user moved a tray step on (opened the ^ flyout, right-clicked the icon, closed the menu): fly to the new target.</summary>
+    private void FollowTrayTarget()
+    {
+        GuideTargetSpot? now = resolver.Resolve(runner.CurrentStep!.Target); // Runs only while open: closing stops the timer.
+        if (now == spot) return;
+        MarkTarget(flyThere: areAnimationsOn());
+        PlaceCard();
+    }
 
     /// <summary>How often a waiting step's ring is drawn again (20 s, inside the default 30 s drawing lifetime); tests shorten it.</summary>
     internal TimeSpan RedrawInterval
@@ -88,6 +109,7 @@ internal sealed class GuidePresenter
         if (states.SequenceEqual(shownChoiceStates)) return;
         shownChoiceStates = states;
         Card!.SetChoiceStates(states); // Open means a step was shown, which made the card.
+        PlaceCard(); // A choice's detail can grow the card; keep it inside the work area.
     }
 
     /// <summary>Only the Set up cards show the speech model's status, and only until it is ready.</summary>
@@ -101,14 +123,15 @@ internal sealed class GuidePresenter
     }
 
     /// <summary>
-    /// Finds the target again now (an action just opened the window it is in), scrolls it into view and rings it; the buddy flies there only if the
-    /// step's target wasn't found before.
+    /// Finds the target again now (an action just opened the window it is in, or "Show me" the tray menu), scrolls it into view
+    /// and rings it; the buddy flies there only if the target is somewhere new.
     /// </summary>
     public void MarkTargetAgain()
     {
         if (!runner.IsOpen) return;
-        resolver.BringIntoView(runner.CurrentStep!.Target);
-        MarkTarget(flyThere: spot is null && areAnimationsOn());
+        GuideTarget target = runner.CurrentStep!.Target;
+        resolver.BringIntoView(target);
+        MarkTarget(flyThere: resolver.Resolve(target)?.Bounds is { } bounds && bounds != spot?.Bounds && areAnimationsOn());
         PlaceCard();
     }
 
@@ -116,6 +139,11 @@ internal sealed class GuidePresenter
     {
         GuideStep step = runner.CurrentStep!;
         spot = null;
+        resolver.CloseTrayMenu();
+        bool isTrayStep = step.Target.Kind is GuideTargetKind.TrayIcon or GuideTargetKind.TrayMenuItem;
+        resolver.TrackTrayIcon(isTrayStep);
+        if (isTrayStep) followTimer.Start();
+        else followTimer.Stop();
         MarkTarget(flyThere: areAnimationsOn());
         redrawTimer.Stop();
         redrawTimer.Start();
@@ -145,6 +173,9 @@ internal sealed class GuidePresenter
         if (!runner.IsOpen)
         {
             redrawTimer.Stop();
+            followTimer.Stop();
+            resolver.TrackTrayIcon(false);
+            resolver.CloseTrayMenu();
             overlay.ClearDrawing();
             Card!.Dismiss(); // Only an open guide closes, and opening it made the card.
             Card = null;
@@ -165,7 +196,7 @@ internal sealed class GuidePresenter
         if (resolver.Resolve(step.Target) is not { } targetSpot) return;
         spot = targetSpot;
         overlay.ShowTransiently(); // Pointing and drawing need the buddy's overlay up, even with "Show Clicky" off.
-        if (flyThere) overlay.PointAt(targetSpot.Center.X, targetSpot.Center.Y, step.Bubble ?? step.Title);
+        if (flyThere) overlay.PointAt(targetSpot.Center.X, targetSpot.Center.Y, targetSpot.Bubble ?? step.Bubble ?? step.Title);
         PixelRect bounds = targetSpot.Bounds;
         GuidedTarget ringSize = new(new Rect(bounds.Left, bounds.Top, bounds.Width, bounds.Height), step.Title, IsHover: false, Step: 0,
             targetSpot.Monitor.Bounds, targetSpot.Monitor.DpiScaleX);
@@ -178,8 +209,10 @@ internal sealed class GuidePresenter
         if ((spot?.Monitor ?? resolver.PrimaryMonitor) is not { } monitor) return;
         double scale = monitor.DpiScaleX;
         Size cardSize = Card!.CardSize;
+        // Beside an open tray menu, not over it.
+        GuideCardSide preferred = runner.CurrentStep!.Target.Kind == GuideTargetKind.TrayMenuItem ? GuideCardSide.Left : GuideCardSide.Above;
         (int left, int top, GuideCardSide? side) = GuideCardPlacement.Place(monitor.WorkArea, spot?.Bounds,
-            (int)Math.Ceiling(cardSize.Width * scale), (int)Math.Ceiling(cardSize.Height * scale), GuideCardSide.Above, (int)Math.Round(CardGapDips * scale));
+            (int)Math.Ceiling(cardSize.Width * scale), (int)Math.Ceiling(cardSize.Height * scale), preferred, (int)Math.Round(CardGapDips * scale));
         Card.MoveTo(left - (int)Math.Round(Card.ShadowMargin.Left * scale), top - (int)Math.Round(Card.ShadowMargin.Top * scale), side);
     }
 }

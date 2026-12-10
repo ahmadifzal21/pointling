@@ -92,8 +92,20 @@ public sealed class GuidePresenterTests
         resolver.Observe(new GuideSignal.ReplyReady());
         resolver.Observe(new GuideSignal.TrayClicked(1, 1)); // On no monitor: still the corner.
         Assert.Equal(spot, resolver.Resolve(GuideTarget.TrayIcon));
-        resolver.Observe(new GuideSignal.TrayClicked(-29000, -28940));
-        Assert.Equal(new PixelRect(-29016, -28956, -28984, -28924), resolver.Resolve(GuideTarget.TrayIcon)!.Bounds);
+        resolver.Observe(new GuideSignal.TrayClicked(-29040, -29460)); // In the hidden-icons flyout, which closes: still the corner.
+        Assert.Equal(spot, resolver.Resolve(GuideTarget.TrayIcon));
+    }
+
+    [Theory]
+    [InlineData("bottom", -29000, -28940)]
+    [InlineData("top", -29000, -29980)]
+    [InlineData("left", -29980, -29000)]
+    [InlineData("right", -28100, -29000)]
+    public void AClickOnTheTaskbarStrip_IsWhereTheTrayIconIs(string taskbarEdge, int x, int y)
+    {
+        GuideTargetResolver resolver = new(() => [], () => [OffScreenMonitor(taskbarEdge)]);
+        resolver.Observe(new GuideSignal.TrayClicked(x, y));
+        Assert.Equal(new PixelRect(x - 16, y - 16, x + 16, y + 16), resolver.Resolve(GuideTarget.TrayIcon)!.Bounds);
     }
 
     [Fact]

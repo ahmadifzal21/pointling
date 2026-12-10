@@ -359,6 +359,25 @@ public sealed class OverlayDrawingCoverageTests
     });
 
     [Fact]
+    public void AQuestionCard_HasAButtonPerAnswer_EachActingThenClosing() => StaTestThread.Run(() =>
+    {
+        List<string> answers = [];
+        ResultCardWindow card = ShowHidden(() => ResultCardWindow.ShowQuestion("Take notes?", "Nothing is recorded yet.",
+            [("Start notes", () => answers.Add("start")), ("Not now", () => answers.Add("later"))]));
+        try
+        {
+            Assert.Equal(["Start notes", "Not now"], Buttons(card).Select(button => (string)button.Content));
+            Click(Buttons(card)[1]);
+            Assert.Equal(["later"], answers);
+            Assert.False(card.IsVisible);
+        }
+        finally
+        {
+            card.Close();
+        }
+    });
+
+    [Fact]
     public void ANewCard_ReplacesTheOld_AndAStaleCardClosingLaterForgetsNothing() => StaTestThread.Run(() =>
     {
         ResultCardWindow first = ShowHidden(() => ResultCardWindow.Show("first", "1", null, null, _ => true));

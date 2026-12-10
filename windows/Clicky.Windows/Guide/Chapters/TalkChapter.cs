@@ -47,10 +47,11 @@ internal static class TalkChapter
                 Keys = talkKeys,
                 IsDone = signal => signal is GuideSignal.GestureAction { Action: PushToTalkGestureAction.StopAndAnswer, EndsHandsFree: true }
             },
-            new("1.4", "Prefer typing?", "Right-click Pointling, choose Ask about my screen, and type. Enter makes a new line; Shift+Enter sends.")
+            new("1.4", "Prefer typing?", "Right-click Pointling in the tray, choose Ask about my screen and type. Enter makes a new line; Shift+Enter sends.")
             {
-                Target = GuideTarget.TrayIcon,
-                Bubble = "Right-click me",
+                Target = GuideTarget.MenuItem(Tray.TrayContextMenu.AskAboutScreenText),
+                Bubble = "Click here",
+                Action = new GuideAction("Show me", GuideActionIds.ShowTrayMenu),
                 IsDone = signal => signal is GuideSignal.TypedTurnStarted
             }
         ];

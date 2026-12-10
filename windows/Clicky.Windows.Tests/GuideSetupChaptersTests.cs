@@ -64,8 +64,9 @@ public sealed class GuideSetupChaptersTests
         GuideStep typing = TalkChapter.Steps(DefaultConfiguration)[2];
         Assert.Equal(("1.4", "Prefer typing?"), (typing.Id, typing.Title));
         Assert.Contains("Shift+Enter sends", typing.Body);
-        Assert.Equal(GuideTarget.TrayIcon, typing.Target);
-        Assert.Equal("Right-click me", typing.Bubble);
+        Assert.Equal(GuideTarget.MenuItem("Ask about my screen…"), typing.Target);
+        Assert.Equal(GuideActionIds.ShowTrayMenu, typing.Action!.Id);
+        Assert.Equal("Click here", typing.Bubble);
         Assert.True(typing.IsDone(new GuideSignal.TypedTurnStarted()));
         Assert.False(typing.IsDone(new GuideSignal.TranscriptReady("hi")));
     }

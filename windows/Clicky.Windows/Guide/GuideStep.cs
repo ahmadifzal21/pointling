@@ -38,12 +38,14 @@ internal enum GuideTargetKind
 {
     None,
     TrayIcon,
-    OwnElement
+    OwnElement,
+    TrayMenuItem
 }
 
 /// <summary>
-/// What a step points at: nothing (the card stands alone), Clicky's tray icon, or an element in one of Clicky's own windows,
-/// found by its AutomationId (Settings rows are <c>Setting.&lt;json path&gt;</c>) or its accessible Name.
+/// What a step points at: nothing (the card stands alone), Clicky's tray icon, an element in one of Clicky's own windows,
+/// found by its AutomationId (Settings rows are <c>Setting.&lt;json path&gt;</c>) or its accessible Name, or an item of the
+/// tray menu by its text (the guide opens the menu; while it is closed the tray icon is the target).
 /// </summary>
 internal sealed record GuideTarget(GuideTargetKind Kind, string? AutomationId = null, string? Name = null)
 {
@@ -53,6 +55,8 @@ internal sealed record GuideTarget(GuideTargetKind Kind, string? AutomationId = 
     public static GuideTarget Element(string automationId) => new(GuideTargetKind.OwnElement, AutomationId: automationId);
 
     public static GuideTarget Named(string name) => new(GuideTargetKind.OwnElement, Name: name);
+
+    public static GuideTarget MenuItem(string text) => new(GuideTargetKind.TrayMenuItem, Name: text);
 }
 
 /// <summary>A button on the card beside Next that runs something in the app (open Notepad, open Settings); the app registers what each id does.</summary>
@@ -84,6 +88,7 @@ internal static class GuideActionIds
     public const string SignInClaude = "signInClaude";
     public const string SignInCodex = "signInCodex";
     public const string OpenApiSettings = "openApiSettings";
+    public const string ShowTrayMenu = "showTrayMenu";
 }
 
 /// <summary>

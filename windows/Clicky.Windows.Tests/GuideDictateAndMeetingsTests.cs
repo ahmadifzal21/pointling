@@ -57,7 +57,8 @@ public sealed class GuideDictateAndMeetingsTests
         Assert.Equal(["3.1", "3.2"], meetings.Select(s => s.Id));
 
         GuideStep start = meetings[0];
-        Assert.Equal(GuideTarget.TrayIcon, start.Target);
+        Assert.Equal(GuideTarget.MenuItem("Start meeting notes"), start.Target);
+        Assert.Equal(("Click here", GuideActionIds.ShowTrayMenu), (start.Bubble, start.Action!.Id));
         Assert.True(start.IsDone(new GuideSignal.MeetingRunning(true)));
         Assert.False(start.IsDone(new GuideSignal.MeetingRunning(false)));
         Assert.False(start.IsDone(new GuideSignal.ReplyReady()));

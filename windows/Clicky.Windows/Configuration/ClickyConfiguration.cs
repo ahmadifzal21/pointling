@@ -275,6 +275,21 @@ public sealed class AgentSettings
 
 public sealed class MeetingSettings
 {
+    /// <summary>
+    /// Starts meeting notes from anywhere; pressed again, stops and saves them. It needs a non-modifier key, which Pointling
+    /// swallows (Word's ctrl+alt+m comment shortcut gives way to it); "" turns it off. One equal to the dictation shortcut is off.
+    /// </summary>
+    public string Shortcut { get; set; } = "ctrl+alt+m";
+
+    /// <summary>
+    /// Offer to take notes when a call app starts using the microphone (Windows' list of apps using it now, plus the browser's
+    /// call window for Meet and the web apps). Only the app's name is read; nothing is recorded until Start notes is pressed.
+    /// </summary>
+    public bool AutoDetect { get; set; } = true;
+
+    /// <summary>Call apps never offered again ("Never for Zoom" on the offer), by the name the offer showed.</summary>
+    public List<string> IgnoredApps { get; set; } = [];
+
     /// <summary>Suggest an answer by itself when someone on the call finishes a question (the panel can switch it off too).</summary>
     public bool AutoAnswer { get; set; } = true;
 

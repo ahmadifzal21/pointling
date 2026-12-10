@@ -29,6 +29,8 @@ public partial class App : Application
 
     private Mutex? singleInstanceMutex;
     private TrayContextMenu? trayContextMenu;
+    private DispatcherTimer? meetingDetectorTimer; // Polls for a call starting (Meeting/MeetingDetector).
+
     private TrayIconManager? trayIconManager;
     private ClickyAppParts? clickyAppParts;
     private bool isExiting; // Set when OnExit starts; the dispatcher's HasShutdownStarted only turns true after OnExit.
@@ -233,6 +235,7 @@ public partial class App : Application
         parts.DictationNotepadSession.GetPauseBeforePolish = () => clickyConfigurationStore.CurrentConfiguration.Dictation.GetPauseBeforePolish();
         typedScreenQuestionRunner.StartDictation = parts.StartDictationIfNotListening;
         pushToTalkKeyboardHook.DictationShortcutTransitioned += parts.HandleDictationShortcutTransition;
+        pushToTalkKeyboardHook.MeetingShortcutTransitioned += parts.HandleMeetingShortcutTransition;
         if (!pushToTalkKeyboardHook.Start())
         {
             Console.WriteLine("Pointling couldn't install its push-to-talk keyboard hook.");
@@ -243,7 +246,10 @@ public partial class App : Application
 
         // The guide ("Show me around"): steps finished by doing the real thing, on the buddy's overlay and a card of its own.
         Guide.ClickyGuide guide = new(clickyConfigurationStore,
-            new Guide.GuideTargetResolver([ExcludeFromCodeCoverage] () => this.Windows.OfType<Window>(), [ExcludeFromCodeCoverage] () => displayMonitorCatalog.Monitors),
+            new Guide.GuideTargetResolver([ExcludeFromCodeCoverage] () => this.Windows.OfType<Window>(), [ExcludeFromCodeCoverage] () => displayMonitorCatalog.Monitors,
+                new Guide.GuideTrayMenu([ExcludeFromCodeCoverage] () => trayContextMenu?.ContextMenuStrip),
+                new TrayIconLocator([ExcludeFromCodeCoverage] () => TrayIconLocator.ReadFromTaskbar(trayIconManager?.notifyIcon.Text ?? "Pointling"),
+                    TimeSpan.FromMilliseconds(500))),
             new Guide.GuideOverlay(overlayManager.ShowTransiently, overlayManager.PointAt, overlayManager.Draw, overlayManager.RemoveMarks,
                 overlayManager.ClearDrawing, overlayManager.ScheduleTransientHide),
             [ExcludeFromCodeCoverage] () => new Guide.GuideCardWindow(Guide.GuideCardLook.FromSystem()), [ExcludeFromCodeCoverage] () => SystemParameters.ClientAreaAnimation,
@@ -271,6 +277,21 @@ public partial class App : Application
         Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,
             openSettings);
         parts.MeetingController = meetingController;
+        parts.ToggleMeeting = meetingController.Toggle;
+        parts.ApplyMeetingShortcutSetting(clickyConfigurationStore.CurrentConfiguration);
+        Meeting.MeetingDetector meetingDetector = new(Meeting.MeetingDetector.ReadMicrophoneUsers, Meeting.MeetingWindowFinder.EnumerateTopLevelWindows,
+            [ExcludeFromCodeCoverage] () => clickyConfigurationStore.CurrentConfiguration.Meeting,
+            [ExcludeFromCodeCoverage] () => meetingController.IsRunning || guide.Runner.IsOpen);
+        meetingDetector.MeetingNoticed += [ExcludeFromCodeCoverage] (app) =>
+        {
+            (string title, string body, (string Label, Action Run)[] choices) = Meeting.MeetingDetector.Offer(app,
+                [ExcludeFromCodeCoverage] () => { if (!meetingController.IsRunning) meetingController.Toggle(); },
+                [ExcludeFromCodeCoverage] () => clickyConfigurationStore.UpdateAndSave([ExcludeFromCodeCoverage] (configuration) => configuration.Meeting.IgnoredApps.Add(app)));
+            ResultCardWindow.ShowQuestion(title, body, choices);
+        };
+        meetingDetectorTimer = new DispatcherTimer(TimeSpan.FromSeconds(3), DispatcherPriority.Background,
+            [ExcludeFromCodeCoverage] (_, _) => meetingDetector.Poll(), Dispatcher);
+        clickyConfigurationStore.ConfigurationChanged += parts.ApplyMeetingShortcutSetting;
         // Automatic updates (Velopack): checked quietly, installed at the next start, or now by Restart once Clicky is free.
         Updates.IUpdateChannel updateChannel = Updates.VelopackUpdateChannel.Create();
         Updates.ClickyUpdater updater = new(updateChannel, [ExcludeFromCodeCoverage] () => Updates.ClickyUpdater.DescribeBusy(
@@ -505,6 +526,51 @@ internal sealed class ClickyAppParts
         if (shortcutTransition == PushToTalkShortcutTransition.Pressed) dispatcher.BeginInvoke(StartOrFinishDictation);
     }
 
+    /// <summary>ctrl+alt+space or ctrl+alt+m begins as a ctrl+alt press, which started a push-to-talk recording: drop it quietly.</summary>
+    private async Task DropPushToTalkPressAsync()
+    {
+        pushToTalkGestureRecognizer.Cancel();
+        handsFreeCapTimer.Stop();
+        HighlightGesture!.End();
+        await PushToTalkDictation!.DiscardRecording();
+    }
+
+    /// <summary>Starts meeting notes, or stops and saves the running ones (the app sets it to MeetingController.Toggle).</summary>
+    public Action ToggleMeeting { get; set; } = () => { };
+
+    /// <summary>The meeting notes shortcut: starts meeting notes, or stops and saves them, from any app.</summary>
+    public void HandleMeetingShortcutTransition(PushToTalkShortcutTransition shortcutTransition)
+    {
+        if (shortcutTransition == PushToTalkShortcutTransition.Pressed) dispatcher.BeginInvoke(ToggleMeetingFromShortcut);
+    }
+
+    private async void ToggleMeetingFromShortcut()
+    {
+        try
+        {
+            await DropPushToTalkPressAsync();
+            ToggleMeeting();
+        }
+        catch (Exception exception)
+        {
+            Console.WriteLine($"Meeting shortcut failed: {exception}");
+        }
+    }
+
+    /// <summary>The meeting notes shortcut: one with a non-modifier key that isn't the dictation shortcut; "" or anything else turns it off.</summary>
+    public void ApplyMeetingShortcutSetting(ClickyConfiguration clickyConfiguration)
+    {
+        string shortcutText = clickyConfiguration.Meeting.Shortcut;
+        bool isValid = PushToTalkShortcut.TryParse(shortcutText, out PushToTalkShortcut meetingShortcut) && meetingShortcut.TriggerVirtualKeyCode is not null;
+        bool isDictationShortcut = isValid && PushToTalkShortcut.TryParse(clickyConfiguration.Dictation.Shortcut, out PushToTalkShortcut dictationShortcut)
+            && dictationShortcut == meetingShortcut;
+        if (isDictationShortcut)
+            Console.WriteLine($"Meeting shortcut \"{shortcutText}\" is the dictation shortcut; meeting shortcut off.");
+        else if (!isValid && shortcutText.Trim().Length > 0)
+            Console.WriteLine($"Meeting shortcut \"{shortcutText}\" needs a key besides the modifiers (like ctrl+alt+m); meeting shortcut off.");
+        PushToTalkKeyboardHook?.ChangeMeetingShortcut(isValid && !isDictationShortcut ? meetingShortcut : null);
+    }
+
     /// <summary>A turn asked for the notepad: start it unless it's already listening.</summary>
     public void StartDictationIfNotListening() => dispatcher.BeginInvoke(() => { if (!DictationNotepadSession!.IsListening) StartOrFinishDictation(); });
 
@@ -517,11 +583,7 @@ internal sealed class ClickyAppParts
                 await DictationNotepadSession.StopAndInsertAsync();
                 return;
             }
-            // ctrl+alt+space begins as a ctrl+alt press, which started a push-to-talk recording: drop it quietly.
-            pushToTalkGestureRecognizer.Cancel();
-            handsFreeCapTimer.Stop();
-            HighlightGesture!.End();
-            await PushToTalkDictation!.DiscardRecording();
+            await DropPushToTalkPressAsync();
             TypedScreenQuestionRunner!.InterruptCurrentAnswer(); // Clicky stops talking, so the note can't pick up its voice.
             await DictationNotepadSession.StartAsync();
         }
@@ -763,6 +825,7 @@ internal sealed class ClickyAppParts
             ClickyConfigurationStore.ConfigurationChanged -= ApplyStartWithWindowsSetting;
             ClickyConfigurationStore.ConfigurationChanged -= ApplyPushToTalkShortcutSetting;
             ClickyConfigurationStore.ConfigurationChanged -= ApplyDictationSettings;
+            ClickyConfigurationStore.ConfigurationChanged -= ApplyMeetingShortcutSetting;
             ClickyConfigurationStore.ConfigurationChanged -= ApplyVoiceSettings;
             ClickyConfigurationStore.ConfigurationChanged -= ApplyHistorySettings;
             ClickyConfigurationStore.Dispose();
