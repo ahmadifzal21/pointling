@@ -78,7 +78,7 @@ internal sealed class WoofSpeaker : ITextToSpeechSpeaker
     {
         this.kokoro = kokoro;
         this.startWoofAsync = startWoofAsync;
-        this.createServiceVoice = createServiceVoice ?? ((provider, service, voice) => ServiceVoice.Create(provider, service, voice));
+        this.createServiceVoice = createServiceVoice ?? ((provider, service, _) => ServiceVoice.Create(provider, service));
         this.prerenderedLines = prerenderedLines;
         audioOutput = new KokoroAudioOutput(createWavePlayer, KokoroPlayback.waveFormat, getDefaultOutputDeviceId);
         kokoro.StatusChanged += status => StatusChanged?.Invoke(status);
@@ -115,7 +115,7 @@ internal sealed class WoofSpeaker : ITextToSpeechSpeaker
         serviceProblem = problem;
 
         string? wantedVoice = service is { HasKey: true }
-            ? string.Join('|', provider, service.BaseUrl, service.ApiKey, voiceSettings.ServiceVoice, voiceSettings.ServiceVoiceModel)
+            ? string.Join('|', provider, service.BaseUrl, service.ApiKey, service.Voice, service.VoiceModel)
             : engine == TextToSpeechEngineKind.WoofJuno ? "woof" : null;
         if (wantedVoice != startedVoice) StopWoof(); // Another voice, or the service's settings changed.
         if (wantedVoice is null)

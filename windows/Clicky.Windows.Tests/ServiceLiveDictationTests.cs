@@ -157,4 +157,90 @@ public sealed class ServiceLiveDictationTests
         Assert.Null(transcript.TakePhraseToPolish(atPause: false));
         Assert.Equal("Second one. Still going", transcript.TakePhraseToPolish(atPause: true));
     }
+
+    // ---- What a pasted key can do (Settings, API keys) ----
+
+    private sealed class AnsweringServer(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(respond(request));
+    }
+
+    private static ClickyConfiguration WithKey(string provider)
+    {
+        ClickyConfiguration configuration = new();
+        configuration.Meeting.Transcription.GetService(provider)!.ApiKey = "key-1";
+        return configuration;
+    }
+
+    [Fact]
+    public async Task AKeyThatHearsAndSpeaks_IsFoundByTryingBoth_AndARefusalSaysWhy()
+    {
+        TimeSpan refusalWait = Settings.ServiceCheck.RefusalWait;
+        Settings.ServiceCheck.RefusalWait = TimeSpan.FromMilliseconds(150);
+        try
+        {
+            ScriptedSocket listening = new();
+            listening.ConnectGate.SetResult();
+            Settings.ServiceCheckResult works = await Settings.ServiceCheck.CheckAsync("elevenlabs", WithKey("elevenlabs"), CancellationToken.None, () => listening,
+                new HttpClient(new AnsweringServer(_ => new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[9600]) })));
+
+            Assert.Equal((true, "Works (model scribe_v3_live).", true), (works.CanListen, works.ListenNote, works.CanSpeak));
+            Assert.Contains("eleven_v4_turbo", works.SpeakNote);
+            Assert.True(listening.SentCount() > 0); // The silence was really sent.
+
+            // The service takes the connection, then closes it; its voice refuses the key.
+            ScriptedSocket closing = new();
+            closing.ConnectGate.SetResult();
+            closing.Incoming.Writer.TryWrite(null);
+            Settings.ServiceCheckResult refused = await Settings.ServiceCheck.CheckAsync("deepgram", WithKey("deepgram"), CancellationToken.None, () => closing,
+                new HttpClient(new AnsweringServer(_ => new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized) { Content = new StringContent("no speak scope") })));
+
+            Assert.False(refused.CanListen);
+            Assert.False(string.IsNullOrWhiteSpace(refused.ListenNote));
+            Assert.False(refused.CanSpeak);
+            Assert.Contains("HTTP 401", refused.SpeakNote);
+            Assert.DoesNotContain("key-1", refused.ListenNote + refused.SpeakNote);
+        }
+        finally
+        {
+            Settings.ServiceCheck.RefusalWait = refusalWait;
+        }
+    }
+
+    [Fact]
+    public async Task ACustomApi_IsTriedAtItsOwnAddress_AndAssemblyAiHasNoVoice()
+    {
+        List<string> asked = [];
+        ClickyConfiguration custom = WithKey("openai-compatible");
+        custom.Meeting.Transcription.OpenAiCompatible.BaseUrl = "https://speech.example.com/v1";
+        Settings.ServiceCheckResult works = await Settings.ServiceCheck.CheckAsync("openai-compatible", custom, CancellationToken.None, null,
+            new HttpClient(new AnsweringServer(request =>
+            {
+                lock (asked) asked.Add(request.RequestUri!.AbsoluteUri);
+                return request.RequestUri.AbsolutePath.EndsWith("/audio/speech")
+                    ? new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { Content = new StringContent("no speech here") }
+                    : new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("""{"text":""}""") };
+            })));
+
+        Assert.Equal(["https://speech.example.com/v1/audio/speech", "https://speech.example.com/v1/audio/transcriptions"], asked.Order());
+        Assert.Equal((true, false), (works.CanListen, works.CanSpeak));
+        Assert.Contains("HTTP 404", works.SpeakNote);
+
+        ScriptedSocket socket = new(); // Never connects: the wait is cut short by cancelling.
+        using CancellationTokenSource cancelled = new();
+        cancelled.Cancel();
+        Settings.ServiceCheckResult assemblyAi = await Settings.ServiceCheck.CheckAsync("assemblyai", WithKey("assemblyai"), cancelled.Token, () => socket);
+
+        Assert.Equal((false, "AssemblyAI didn't answer.", false, "AssemblyAI has no voice."), (assemblyAi.CanListen, assemblyAi.ListenNote, assemblyAi.CanSpeak, assemblyAi.SpeakNote));
+
+        // Nothing is remembered by the check itself; Settings remembers a result for the exact key, address and models it tried.
+        Assert.Null(Settings.ServiceCheck.Result("openai-compatible", custom));
+        Settings.ServiceCheck.Remember(Settings.ServiceCheck.Signature("openai-compatible", custom.Meeting.Transcription.OpenAiCompatible), works);
+        Assert.True(Settings.ServiceCheck.Offers(custom, "openai-compatible", ServiceJob.Dictation));
+        Assert.False(Settings.ServiceCheck.Offers(custom, "openai-compatible", ServiceJob.Voice));
+        custom.Meeting.Transcription.OpenAiCompatible.VoiceModel = "tts-1";
+        Assert.True(Settings.ServiceCheck.Offers(custom, "openai-compatible", ServiceJob.Voice)); // A changed model is unknown again.
+        Settings.ServiceCheck.Forget("openai-compatible", custom);
+        Assert.False(Settings.ServiceCheck.Offers(new ClickyConfiguration(), "elevenlabs", ServiceJob.Questions)); // No key, no offer.
+    }
 }

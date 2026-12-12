@@ -31,6 +31,9 @@ internal sealed class SettingsWindow : Window
     /// <summary>The clipboard's text for Paste. A test seam.</summary>
     internal static Func<string> ReadClipboardText = ReadClipboard;
 
+    /// <summary>Tries a service's saved key for real (<see cref="ServiceCheck.CheckAsync"/>); the app sets it, so tests never reach a service.</summary>
+    internal static ServiceChecker? CheckService;
+
     private static SettingsWindow? openWindow;
 
     private readonly ClickyConfigurationStore configurationStore;
@@ -40,6 +43,8 @@ internal sealed class SettingsWindow : Window
     internal readonly TextBox SearchBox;
     internal readonly ListBox PageList = new();
     internal readonly StackPanel PageContent = new() { Margin = new Thickness(24, 16, 24, 16) };
+    internal readonly Expander AdvancedOptions = new() { Header = "Advanced options", Margin = new Thickness(0, 10, 0, 0), FontSize = 13 };
+    private readonly StackPanel advancedContent = new() { Margin = new Thickness(0, 12, 0, 0) };
     internal readonly Border ConfigurationErrorBanner;
     internal readonly TextBlock ConfigurationErrorText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
 
@@ -77,6 +82,9 @@ internal sealed class SettingsWindow : Window
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         AutomationProperties.SetAutomationId(this, "SettingsWindow");
 
+        AdvancedOptions.Content = advancedContent;
+        AdvancedOptions.Foreground = Brush("DS.TextPrimary");
+        AutomationProperties.SetAutomationId(AdvancedOptions, "Settings.Advanced");
         SearchBox = StyledTextBox("Settings.Search", "Search settings");
         SearchBox.TextChanged += (_, _) => RenderPage();
         PageList.Background = Brush("DS.Surface1");
@@ -93,6 +101,7 @@ internal sealed class SettingsWindow : Window
         }
         PageList.SelectionChanged += (_, _) =>
         {
+            AdvancedOptions.IsExpanded = false;
             SearchBox.Text = "";
             RenderPage();
         };
@@ -145,35 +154,49 @@ internal sealed class SettingsWindow : Window
     /// <summary>Shows one page of settings (and clears the search).</summary>
     public void ShowPage(string pageName) => PageList.SelectedIndex = SettingsCatalog.Pages.ToList().IndexOf(pageName);
 
-    /// <summary>The selected page grouped by section, or with search text, every setting whose label matches, grouped by page.</summary>
+    /// <summary>
+    /// The selected page grouped by section, its advanced settings under "Advanced options"; or with search text, every setting
+    /// whose label matches, grouped by page.
+    /// </summary>
     private void RenderPage()
     {
         PageContent.Children.Clear();
+        advancedContent.Children.Clear();
         string searchText = SearchBox.Text.Trim();
         bool isSearching = searchText.Length > 0;
         IEnumerable<SettingRow> shownRows = isSearching
             ? settingRows.Where(row => row.Setting.Label.Contains(searchText, StringComparison.OrdinalIgnoreCase))
             : settingRows.Where(row => row.Setting.Page == SettingsCatalog.Pages[Math.Max(PageList.SelectedIndex, 0)]);
         string? lastHeading = null;
+        string? lastAdvancedHeading = null;
         foreach (SettingRow row in shownRows)
         {
+            bool isAdvanced = row.Setting.IsAdvanced && !isSearching;
+            Panel panel = isAdvanced ? advancedContent : PageContent;
+            ref string? lastPanelHeading = ref isAdvanced ? ref lastAdvancedHeading : ref lastHeading;
             string heading = isSearching ? row.Setting.Page : row.Setting.Section;
-            if (heading != lastHeading)
+            if (heading != lastPanelHeading)
             {
-                PageContent.Children.Add(new TextBlock
+                panel.Children.Add(new TextBlock
                 {
                     Text = heading.ToUpperInvariant(),
-                    Margin = new Thickness(0, lastHeading is null ? 0 : 18, 0, 8),
+                    Margin = new Thickness(0, lastPanelHeading is null ? 0 : 18, 0, 8),
                     FontSize = 11,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = Brush("DS.TextTertiary")
+                    Foreground = Brush("DS.TextTertiary"),
+                    // A heading whose settings are all hidden (a service with nothing advanced to set) hides with them.
+                    Visibility = shownRows.Any(other => other.Setting.IsAdvanced == row.Setting.IsAdvanced
+                        && (isSearching ? other.Setting.Page : other.Setting.Section) == heading && other.Container.Visibility == Visibility.Visible)
+                        ? Visibility.Visible
+                        : Visibility.Collapsed
                 });
-                lastHeading = heading;
+                lastPanelHeading = heading;
             }
-            PageContent.Children.Add(row.Container);
+            panel.Children.Add(row.Container);
         }
 
-        if (lastHeading is null) PageContent.Children.Add(new TextBlock { Text = "No setting matches.", Foreground = Brush("DS.TextSecondary") });
+        if (lastAdvancedHeading is not null) PageContent.Children.Add(AdvancedOptions);
+        else if (lastHeading is null) PageContent.Children.Add(new TextBlock { Text = "No setting matches.", Foreground = Brush("DS.TextSecondary") });
     }
 
     private void ApplyConfiguration(ClickyConfiguration configuration)
@@ -199,18 +222,31 @@ internal sealed class SettingsWindow : Window
             _ => TextEditor(setting, messageText)
         };
 
-        StackPanel container = new() { Margin = new Thickness(0, 0, 0, 14) };
-        container.Children.Add(new TextBlock { Text = setting.Label, FontSize = 13, FontWeight = FontWeights.Medium, Foreground = Brush("DS.TextPrimary") });
-        container.Children.Add(new TextBlock
-        {
-            Text = setting.Help,
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = 11,
-            Margin = new Thickness(0, 2, 0, 6),
-            Foreground = Brush("DS.TextTertiary")
-        });
+        StackPanel container = new() { Margin = new Thickness(0, 0, 0, setting.IsCompact ? 8 : 14) };
+        TextBlock labelText = new() { Text = setting.Label, FontSize = 13, FontWeight = FontWeights.Medium, Foreground = Brush("DS.TextPrimary") };
         editor.HorizontalAlignment = HorizontalAlignment.Left;
-        container.Children.Add(editor);
+        if (setting.IsCompact) // The switch, then its label, on one line; the help is the tooltip.
+        {
+            labelText.Margin = new Thickness(10, 0, 0, 0);
+            labelText.VerticalAlignment = VerticalAlignment.Center;
+            StackPanel line = new() { Orientation = Orientation.Horizontal, ToolTip = setting.Help };
+            line.Children.Add(editor);
+            line.Children.Add(labelText);
+            container.Children.Add(line);
+        }
+        else
+        {
+            container.Children.Add(labelText);
+            container.Children.Add(new TextBlock
+            {
+                Text = setting.Help,
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 11,
+                Margin = new Thickness(0, 2, 0, 6),
+                Foreground = Brush("DS.TextTertiary")
+            });
+            container.Children.Add(editor);
+        }
         TextBlock noteText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(0, 6, 0, 0), Foreground = Brush("DS.TextSecondary") };
         AutomationProperties.SetAutomationId(noteText, setting.AutomationId + ".Note");
         if (setting.Note is not null) container.Children.Add(noteText);
@@ -220,7 +256,10 @@ internal sealed class SettingsWindow : Window
         {
             refreshEditor(configuration);
             container.Visibility = setting.IsShown(configuration) ? Visibility.Visible : Visibility.Collapsed;
+            editor.IsEnabled = setting.IsEnabled?.Invoke(configuration) ?? true;
+            labelText.Opacity = editor.IsEnabled ? 1 : 0.5;
             noteText.Text = setting.Note?.Invoke(configuration) ?? "";
+            noteText.Visibility = noteText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         });
     }
 
@@ -269,6 +308,14 @@ internal sealed class SettingsWindow : Window
         };
         return (comboBox, configuration =>
         {
+            if (setting.ChoicesFor?.Invoke(configuration) is { } choicesNow
+                && !choicesNow.SequenceEqual(comboBox.Items.Cast<ComboBoxItem>().Select(item => (SettingChoice)item.Tag)))
+            {
+                isRefreshing = true;
+                comboBox.Items.Clear();
+                foreach (SettingChoice choice in choicesNow) comboBox.Items.Add(new ComboBoxItem { Content = choice.Label, Tag = choice });
+                isRefreshing = false;
+            }
             object? currentValue = setting.Get(configuration);
             ComboBoxItem? currentItem = comboBox.Items.Cast<ComboBoxItem>().FirstOrDefault(item => Equals(((SettingChoice)item.Tag).Value, currentValue));
             if (currentItem is null)
@@ -353,7 +400,9 @@ internal sealed class SettingsWindow : Window
         AutomationProperties.SetName(saveButton, "Save " + setting.Label);
         AutomationProperties.SetName(removeButton, "Remove " + setting.Label);
 
-        saveButton.Click += (_, _) =>
+        const string Checking = "Checking what this key can do…";
+        bool isChecking = false;
+        void Save()
         {
             string plainKey = keyBox.Password.Trim();
             if (plainKey.Length == 0)
@@ -363,13 +412,57 @@ internal sealed class SettingsWindow : Window
             }
             if (!TrySave(setting, UserSecret.ProtectKey(plainKey), messageText)) return;
             keyBox.Clear();
-            ShowMessage(messageText, "Key saved.", isError: false);
-        };
+            ShowMessage(messageText, isChecking ? Checking : "Key saved.", isError: false); // Saving started the check (the refresh below).
+        }
+        saveButton.Click += (_, _) => Save();
         removeButton.Click += (_, _) => TrySave(setting, "", messageText);
         keyRow.Children.Add(saveButton);
         keyRow.Children.Add(removeButton);
 
-        if (apiKeyTester is { } tester)
+        // A service's key is tried as soon as it is saved, and again when its address or a model changes: the refresh below sees
+        // a key with no result yet. One try per key and settings, so a service that is down isn't asked over and over.
+        string? triedSignature = null;
+        async void CheckServiceIfNew(ClickyConfiguration configuration)
+        {
+            if (setting.ServiceProvider is not { } provider || CheckService is not { } checkService) return;
+            if (configuration.Meeting.Transcription.GetService(provider) is not { HasKey: true } service) return;
+            string signature = ServiceCheck.Signature(provider, service);
+            if (signature == triedSignature || ServiceCheck.Result(provider, configuration) is not null) return;
+            triedSignature = signature;
+            isChecking = true;
+            ShowMessage(messageText, Checking, isError: false);
+            try
+            {
+                ServiceCheck.Remember(signature, await checkService(provider, configuration, CancellationToken.None));
+                ShowMessage(messageText, null);
+            }
+            catch (Exception exception)
+            {
+                Console.WriteLine($"Key check for {provider} failed: {exception.GetType().Name}");
+                ShowMessage(messageText, "Couldn't check the key.");
+            }
+            isChecking = false;
+            ApplyConfiguration(configurationStore.CurrentConfiguration); // The result changes what is offered, here and on the other pages.
+        }
+        if (setting.ServiceProvider is { } serviceProvider)
+        {
+            // Pasting is saving: nothing else to press before the key is tried.
+            ((Button)keyRow.Children[1]).Click += (_, _) => Save();
+            keyBox.KeyDown += (_, keyEventArgs) =>
+            {
+                if (keyEventArgs.Key == Key.Enter) Save();
+            };
+            Button checkAgainButton = CreateButton("Check again", setting.AutomationId + ".Check");
+            AutomationProperties.SetName(checkAgainButton, "Check " + setting.Label + " again");
+            checkAgainButton.Click += (_, _) =>
+            {
+                ServiceCheck.Forget(serviceProvider, configurationStore.CurrentConfiguration);
+                triedSignature = null;
+                CheckServiceIfNew(configurationStore.CurrentConfiguration);
+            };
+            keyRow.Children.Add(checkAgainButton);
+        }
+        else if (apiKeyTester is { } tester)
         {
             Button testButton = CreateButton("Test", setting.AutomationId + ".Test");
             AutomationProperties.SetName(testButton, "Test " + setting.Label);
@@ -405,6 +498,7 @@ internal sealed class SettingsWindow : Window
             bool hasKey = !string.IsNullOrWhiteSpace((string?)setting.Get(configuration));
             savedText.Text = hasKey ? "Saved" : "No key saved";
             removeButton.IsEnabled = hasKey;
+            CheckServiceIfNew(configuration);
         });
     }
 

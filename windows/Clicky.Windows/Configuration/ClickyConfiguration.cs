@@ -150,6 +150,54 @@ public sealed class ClickyConfiguration
         ];
     }
 
+    /// <summary>
+    /// The service doing <paramref name="job"/>, by its <c>meeting.transcription</c> name, or "" when this PC does it. One
+    /// place that reads the four settings a service can be switched on in.
+    /// </summary>
+    public string GetServiceFor(ServiceJob job)
+    {
+        static string FromSpeechModel(string speechModel) => speechModel switch
+        {
+            DictationSettings.NemotronSpeechModel => "",
+            DictationSettings.ApiSpeechModel => MeetingTranscriptionSettings.OpenAiCompatibleProvider,
+            _ => speechModel
+        };
+        return job switch
+        {
+            ServiceJob.Questions => FromSpeechModel(new DictationSettings { SpeechModel = Voice.SpeechService ?? "" }.GetSpeechModel()),
+            ServiceJob.Dictation => FromSpeechModel(Dictation.GetSpeechModel()),
+            ServiceJob.Meetings => Meeting.Transcription.GetProvider() is var provider && provider == MeetingTranscriptionSettings.LocalProvider ? "" : provider,
+            _ => Voice.GetVoiceService()
+        };
+    }
+
+    /// <summary>Hands <paramref name="job"/> to a service ("" gives it back to this PC).</summary>
+    public void SetServiceFor(ServiceJob job, string provider)
+    {
+        string speechModel = provider == MeetingTranscriptionSettings.OpenAiCompatibleProvider ? DictationSettings.ApiSpeechModel : provider;
+        switch (job)
+        {
+            case ServiceJob.Questions: Voice.SpeechService = speechModel; break;
+            case ServiceJob.Dictation: Dictation.SpeechModel = speechModel.Length > 0 ? speechModel : DictationSettings.NemotronSpeechModel; break;
+            case ServiceJob.Meetings: Meeting.Transcription.Provider = provider.Length > 0 ? provider : MeetingTranscriptionSettings.LocalProvider; break;
+            default: Voice.VoiceService = provider; break;
+        }
+    }
+
+    /// <summary>
+    /// One custom API instead of two: a transcription API set up for dictation before (<c>dictation.api</c>) moves to
+    /// <c>meeting.transcription.openAiCompatible</c>. Language, prompt and timeout stay. When the custom API already has its own
+    /// key, nothing moves and the old values are left in the file.
+    /// </summary>
+    public void MergeDictationApiIntoCustomApi()
+    {
+        DictationApiSettings old = Dictation.Api;
+        MeetingServiceSettings custom = Meeting.Transcription.OpenAiCompatible;
+        if (string.IsNullOrWhiteSpace(old.BaseUrl) || custom.HasKey) return;
+        (custom.BaseUrl, custom.Model, custom.ApiKey) = (old.BaseUrl, old.Model, old.ApiKey);
+        (old.BaseUrl, old.Model, old.ApiKey) = ("", "", "");
+    }
+
     internal static string ServicePropertyName(string provider) => provider switch
     {
         MeetingTranscriptionSettings.DeepgramProvider => "deepgram",
@@ -158,6 +206,15 @@ public sealed class ClickyConfiguration
         MeetingTranscriptionSettings.OpenAiCompatibleProvider => "openAiCompatible",
         _ => "geminiCompatible"
     };
+}
+
+/// <summary>What a paid service can do for Pointling: hear held-key questions, dictation or meetings, or speak the replies.</summary>
+public enum ServiceJob
+{
+    Questions,
+    Dictation,
+    Meetings,
+    Voice
 }
 
 /// <summary>One API key in the config: its JSON path (for messages), a title for Settings, and how to read and write it.</summary>
@@ -513,16 +570,10 @@ public sealed class VoiceSettings
 
     /// <summary>
     /// "" (the default: <see cref="VoiceEngine"/> speaks, on this PC), or "elevenlabs", "deepgram" or "openai-compatible": that
-    /// service speaks the replies, with its key and address from <c>meeting.transcription</c>. Each reply's text then leaves
+    /// service speaks the replies, with its key, address, voice and voice model from <c>meeting.transcription</c>. Each reply's text then leaves
     /// this PC and is billed by the service; when it fails, Kokoro speaks.
     /// </summary>
     public string VoiceService { get; set; } = "";
-
-    /// <summary>The service's voice (ElevenLabs: a voice ID; OpenAI-compatible: a voice name like "alloy"); empty is its default. Deepgram's voice is part of its model.</summary>
-    public string ServiceVoice { get; set; } = "";
-
-    /// <summary>The service's voice model, e.g. "eleven_flash_v2_5", "aura-2-thalia-en" or "gpt-4o-mini-tts"; empty is its default.</summary>
-    public string ServiceVoiceModel { get; set; } = "";
 
     /// <summary>The <see cref="VoiceService"/> as one of <see cref="VoiceServices"/>, or "" for the voice on this PC.</summary>
     public string GetVoiceService()

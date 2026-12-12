@@ -55,7 +55,13 @@ internal sealed class DictationSpeechToText(ISpeechToTextTranscriber pushToTalkT
             {
                 try
                 {
-                    api = new ApiDictationTranscriber(settings.Api, apiHttpClient);
+                    // The one custom API (meeting.transcription.openAiCompatible); dictation.api keeps the language, prompt and timeout.
+                    if (meeting is { OpenAiCompatible: { HasKey: false } untouched } && untouched.BaseUrl == MeetingServiceSettings.OpenAiCompatibleDefaults().BaseUrl)
+                        throw new InvalidOperationException("The custom API isn't set up: put its address and key in Settings, under API keys.");
+                    api = meeting is null
+                        ? new ApiDictationTranscriber(settings.Api, apiHttpClient)
+                        : new ApiDictationTranscriber(meeting.OpenAiCompatible.BaseUrl, meeting.OpenAiCompatible.Model, meeting.OpenAiCompatible.ApiKey,
+                            settings.Api.Language, settings.Api.Prompt, settings.Api.TimeoutSeconds, "custom API", "meeting.transcription.openAiCompatible", apiHttpClient);
                 }
                 catch (InvalidOperationException exception)
                 {

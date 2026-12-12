@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Text.Json;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Input;
 using Clicky.Windows.Meeting;
@@ -53,6 +54,21 @@ internal sealed record SettingDescriptor(
 
     /// <summary>A live line under the control, e.g. the price of the selected meeting service.</summary>
     public Func<ClickyConfiguration, string>? Note { get; init; }
+
+    /// <summary>Shown under "Advanced options" on its page, closed until asked for.</summary>
+    public bool IsAdvanced { get; init; }
+
+    /// <summary>The choices offered right now, when they depend on the settings (only the services whose key can do the job).</summary>
+    public Func<ClickyConfiguration, IReadOnlyList<SettingChoice>>? ChoicesFor { get; init; }
+
+    /// <summary>A switch that can't be used right now (the service's key can't do that job) is greyed out.</summary>
+    public Func<ClickyConfiguration, bool>? IsEnabled { get; init; }
+
+    /// <summary>A switch drawn on one line with its label, for the short lists under a service.</summary>
+    public bool IsCompact { get; init; }
+
+    /// <summary>On a service's key: the service, which is tried as soon as its key is saved (see <see cref="ServiceCheck"/>).</summary>
+    public string? ServiceProvider { get; init; }
 
     public string AutomationId => "Setting." + JsonPath;
 
@@ -119,11 +135,31 @@ internal static class SettingsCatalog
     public const double MaximumWaitingPhraseDelaySeconds = 10;
     public const int MaximumRetentionDays = 3650;
 
-    /// <summary>The API dictation option, pointed out under the Dictation model (an option, not a measured improvement).</summary>
-    public const string DictationApiNote =
-        "Have an API key? Dictation can use your API's transcription instead: fill in Transcription API below, then pick API. " +
-        "The note's audio goes to that service and your words appear when you stop. " +
-        "ElevenLabs, AssemblyAI and Deepgram show your words as you speak, each with its key from Meetings.";
+    /// <summary>Under each "who does this" choice until a service is set up.</summary>
+    public const string AddServiceNote =
+        "To use ElevenLabs, AssemblyAI, Deepgram or your own API here, paste its key on the API keys page; it shows up here once the key is checked.";
+
+    /// <summary>The settings shown at once on the Voice, Dictation and Meetings pages; the rest of those pages sits under "Advanced options".</summary>
+    private static readonly HashSet<string> SimpleSettings =
+    [
+        "voice.speechService", "voice.voiceService", "voice.voiceEngine", "voice.kokoroVoice",
+        "dictation.shortcut", "dictation.speechModel", "dictation.polish",
+        "meeting.transcription.provider", "meeting.shortcut", "meeting.autoDetect", "meeting.microphoneDevice", "meeting.outputDevice", "meeting.autoAnswer"
+    ];
+
+    /// <summary>A service's name in Settings.</summary>
+    public static string ServiceLabel(string provider) => provider == MeetingTranscriptionSettings.OpenAiCompatibleProvider
+        ? "Custom API (OpenAI-compatible)"
+        : MeetingTranscriptionSettings.DisplayName(provider);
+
+    /// <summary>The label of a service's switch for <paramref name="job"/>.</summary>
+    public static string JobLabel(ServiceJob job) => job switch
+    {
+        ServiceJob.Questions => "Hear my questions",
+        ServiceJob.Dictation => "Hear my dictation",
+        ServiceJob.Meetings => "Hear my meetings",
+        _ => "Speak the replies"
+    };
 
     private const string PaidMeetingNote =
         "Both your mic and the call are sent: about 132 audio hours a month for 3 one-hour meetings a day.";
@@ -193,20 +229,52 @@ internal static class SettingsCatalog
             Func<ClickyConfiguration, object?> get, Action<ClickyConfiguration, object?> set, Func<ClickyConfiguration, string>? note = null) =>
             settings.Add(new(page, section, label, help, SettingKind.Choice, jsonPath, get, set) { Choices = choices, Note = note });
 
+        // Who does a job: this PC, or a service whose key is saved and can do it. Every service is a valid value; only the usable ones are offered.
+        void Who(string page, string section, string label, string help, string jsonPath, ServiceJob job, IReadOnlyList<string> providers,
+            Func<ClickyConfiguration, string>? note = null) =>
+            settings.Add(new(page, section, label, help, SettingKind.Choice, jsonPath, configuration => configuration.GetServiceFor(job),
+                (configuration, value) => configuration.SetServiceFor(job, (string)value!))
+            {
+                Choices = [new("This PC (free)", ""), .. providers.Select(provider => new SettingChoice(ServiceLabel(provider), provider))],
+                ChoicesFor = configuration =>
+                [
+                    new("This PC (free)", ""),
+                    .. providers.Where(provider => configuration.GetServiceFor(job) == provider || ServiceCheck.Offers(configuration, provider, job))
+                        .Select(provider => new SettingChoice(ServiceLabel(provider), provider))
+                ],
+                Note = configuration => (providers.Any(provider => ServiceCheck.Offers(configuration, provider, job)) ? "" : AddServiceNote + " ")
+                    + (note?.Invoke(configuration) ?? "")
+            });
+
         void PickerChoice(string page, string section, string label, string help, string jsonPath, BackendRoutingPickerRow pickerRow,
             Func<ClickyConfiguration, string>? note = null) =>
             Choice(page, section, label, help, jsonPath, pickerRow.Options.Select(option => new SettingChoice(option.Label, option.Value)).ToArray(),
                 pickerRow.GetSelectedValue, pickerRow.SetSelectedValue, note);
 
         // The slot's own Get and Set are bound to one configuration object, so each call finds the slot in the one it is given.
-        void Key(string page, string section, ApiKeySlot slot, Func<ClickyConfiguration, bool>? isShown = null)
+        void Key(string page, string section, ApiKeySlot slot, Func<ClickyConfiguration, bool>? isShown = null, string? serviceProvider = null)
         {
             SettingDescriptor keySetting = null!;
-            keySetting = new(page, section, page == ApiKeysPage ? slot.Title : "API key",
-                "Saved encrypted for your Windows account; Pointling never shows it again.", SettingKind.Key, slot.SettingName,
+            keySetting = new(page, section, serviceProvider is null ? page == ApiKeysPage ? slot.Title : "API key" : ServiceLabel(serviceProvider) + " key",
+                serviceProvider is null
+                    ? "Saved encrypted for your Windows account; Pointling never shows it again."
+                    : "Paste the key and Pointling tries it at once, then offers the service for what the key can do. Saved encrypted for your Windows account.",
+                SettingKind.Key, slot.SettingName,
                 configuration => keySetting.KeySlotIn(configuration).Get(),
-                (configuration, value) => keySetting.KeySlotIn(configuration).Set((string)value!))
-            { IsShown = isShown ?? (_ => true) };
+                (configuration, value) =>
+                {
+                    keySetting.KeySlotIn(configuration).Set((string)value!);
+                    if (serviceProvider is null || ((string)value!).Length > 0) return;
+                    foreach (ServiceJob job in Enum.GetValues<ServiceJob>()) // A removed key gives its jobs back to this PC.
+                        if (configuration.GetServiceFor(job) == serviceProvider) configuration.SetServiceFor(job, "");
+                })
+            {
+                IsShown = isShown ?? (_ => true),
+                ServiceProvider = serviceProvider,
+                Note = serviceProvider is null ? null : configuration => ServiceCheck.Result(serviceProvider, configuration) is { } result
+                    ? $"Hearing (questions, dictation, meetings): {result.ListenNote}\nSpeaking the replies: {result.SpeakNote}"
+                    : ""
+            };
             settings.Add(keySetting);
         }
 
@@ -301,16 +369,8 @@ internal static class SettingsCatalog
         Choice(VoicePage, Hearing, "Speech to text", "Foundry Local transcribes while you hold the keys, with Whisper as its fallback.",
             "voice.speechToText", [new("Foundry Local", SpeechToTextProviderKind.FoundryLocal), new("Whisper", SpeechToTextProviderKind.WhisperLocal)],
             configuration => configuration.Voice.SpeechToText, (configuration, value) => configuration.Voice.SpeechToText = (SpeechToTextProviderKind)value!);
-        Choice(VoicePage, Hearing, "Question speech service", "What hears a held-key question: the model on this PC, or a service " +
-            "(the audio then leaves this PC). API is the transcription API on the Dictation page; the others use their key from API keys.",
-            "voice.speechService",
-            [
-                new("This PC", ""), new("API", DictationSettings.ApiSpeechModel),
-                .. DictationSettings.LiveServiceSpeechModels.Select(service => new SettingChoice(MeetingTranscriptionSettings.DisplayName(service), service))
-            ],
-            configuration => new DictationSettings { SpeechModel = configuration.Voice.SpeechService }.GetSpeechModel() is var speechModel
-                && speechModel == DictationSettings.NemotronSpeechModel ? "" : speechModel,
-            (configuration, value) => configuration.Voice.SpeechService = (string)value!);
+        Who(VoicePage, Hearing, "Who hears your questions", "This PC hears a held-key question for free. A service hears it as you speak; " +
+            "the audio then goes to that service and is billed by it.", "voice.speechService", ServiceJob.Questions, ServiceCheck.Providers);
         Text(VoicePage, Hearing, "Whisper model", "Whisper model name, downloaded on first use, e.g. base.en or small.en.", "voice.whisperModel",
             configuration => configuration.Voice.WhisperModel, (configuration, value) => configuration.Voice.WhisperModel = value);
         WholeNumber(VoicePage, Hearing, "Tap length (ms)", "A press shorter than this is a tap; two quick taps listen hands-free.", "voice.tapMaxMs",
@@ -321,6 +381,9 @@ internal static class SettingsCatalog
             (configuration, value) => configuration.Voice.DoubleTapGapMs = value);
 
         const string Speaking = "Speaking";
+        Who(VoicePage, Speaking, "Who speaks the replies", "This PC speaks for free. A service's voice sounds more natural; each reply's text " +
+            "then goes to that service and is billed by it, and this PC speaks whenever it fails.", "voice.voiceService", ServiceJob.Voice,
+            [.. ServiceCheck.Providers.Where(VoiceSettings.VoiceServices.Contains)]);
         if (Voice.WoofSpeaker.IsAvailableInThisBuild) // A build without Woof has only Kokoro: no engine to pick, no licence.
         {
             Choice(VoicePage, Speaking, "Voice engine", "Kokoro, or Woof Juno (Voice by Underdog Woof): non-commercial licence, so a company " +
@@ -331,14 +394,6 @@ internal static class SettingsCatalog
                 "Turning it off stops Pointling using Woof until you accept again.", "voice.woofLicenseAccepted",
                 configuration => configuration.Voice.WoofLicenseAccepted, (configuration, value) => configuration.Voice.WoofLicenseAccepted = value);
         }
-        Choice(VoicePage, Speaking, "Voice service", "Who speaks the replies: the voice on this PC, or a service with its key from API keys. " +
-            "Each reply's text then goes to that service and is billed by it; Kokoro speaks when it fails.", "voice.voiceService",
-            [new("This PC", ""), .. VoiceSettings.VoiceServices.Select(service => new SettingChoice(MeetingTranscriptionSettings.DisplayName(service), service))],
-            configuration => configuration.Voice.GetVoiceService(), (configuration, value) => configuration.Voice.VoiceService = (string)value!);
-        Text(VoicePage, Speaking, "Service voice", "The service's voice: an ElevenLabs voice ID, or an OpenAI voice name like alloy. Empty uses its default.",
-            "voice.serviceVoice", configuration => configuration.Voice.ServiceVoice, (configuration, value) => configuration.Voice.ServiceVoice = value);
-        Text(VoicePage, Speaking, "Service voice model", "The service's voice model, e.g. eleven_flash_v2_5, aura-2-thalia-en or gpt-4o-mini-tts. Empty uses its default.",
-            "voice.serviceVoiceModel", configuration => configuration.Voice.ServiceVoiceModel, (configuration, value) => configuration.Voice.ServiceVoiceModel = value);
         Choice(VoicePage, Speaking, "Kokoro voice", "The voice Pointling speaks with, from the voices folder.", "voice.kokoroVoice",
             kokoroVoiceNames.Select(voiceName => new SettingChoice(voiceName, voiceName)).ToArray(),
             configuration => configuration.Voice.KokoroVoice, (configuration, value) => configuration.Voice.KokoroVoice = (string)value!);
@@ -360,8 +415,9 @@ internal static class SettingsCatalog
         Text(DictationPage, Notepad, "Dictation shortcut", "Opens the dictation notepad; pressed again, types the note into your app. Empty turns it off.",
             "dictation.shortcut", configuration => configuration.Dictation.Shortcut, (configuration, value) => configuration.Dictation.Shortcut = value,
             SettingKind.Shortcut, ValidateDictationShortcut);
-        PickerChoice(DictationPage, Notepad, "Dictation model", "What hears the dictation: Nemotron live on this PC, or the transcription API below.",
-            "dictation.speechModel", BackendRoutingPickerRows.DictationModel, _ => DictationApiNote);
+        Who(DictationPage, Notepad, "Who hears your dictation", "This PC hears the note for free. ElevenLabs, AssemblyAI and Deepgram show " +
+            "your words as you speak; a custom API shows them when you stop. The audio then goes to that service.", "dictation.speechModel",
+            ServiceJob.Dictation, ServiceCheck.Providers);
         Toggle(DictationPage, Notepad, "Polish", "Corrects each spoken phrase with a local model; off keeps the free rule cleanup only.",
             "dictation.polish", configuration => configuration.Dictation.Polish, (configuration, value) => configuration.Dictation.Polish = value);
         Choice(DictationPage, Notepad, "Polish model", "The correction model on this PC; it downloads at your first dictation.", "dictation.polishModel",
@@ -374,38 +430,25 @@ internal static class SettingsCatalog
             "dictation.pauseBeforePolishSeconds", DictationSettings.MinimumPauseBeforePolishSeconds, DictationSettings.MaximumPauseBeforePolishSeconds,
             configuration => configuration.Dictation.PauseBeforePolishSeconds, (configuration, value) => configuration.Dictation.PauseBeforePolishSeconds = value);
 
-        const string DictationApi = "Transcription API";
-        Text(DictationPage, DictationApi, "API URL", "An OpenAI-compatible transcription API; https:// unless the server is on this PC.",
-            "dictation.api.baseUrl", configuration => configuration.Dictation.Api.BaseUrl, (configuration, value) => configuration.Dictation.Api.BaseUrl = value);
-        Text(DictationPage, DictationApi, "API model", "E.g. gpt-4o-mini-transcribe or whisper-1; empty for servers with one model.",
-            "dictation.api.model", configuration => configuration.Dictation.Api.Model, (configuration, value) => configuration.Dictation.Api.Model = value);
-        Key(DictationPage, DictationApi, new ClickyConfiguration().ApiKeySlots()[1]);
-        Text(DictationPage, DictationApi, "Language", "The spoken language as an ISO code (en), or empty to let the API detect it.",
+        // Kept for a file written before the custom API moved to the API keys page (ClickyConfiguration.MergeDictationApiIntoCustomApi).
+        const string DictationApi = "Custom API";
+        Text(DictationPage, DictationApi, "Old API URL", "Moved to Custom API on the API keys page.", "dictation.api.baseUrl",
+            configuration => configuration.Dictation.Api.BaseUrl, (configuration, value) => configuration.Dictation.Api.BaseUrl = value, isShown: _ => false);
+        Text(DictationPage, DictationApi, "Old API model", "Moved to Custom API on the API keys page.", "dictation.api.model",
+            configuration => configuration.Dictation.Api.Model, (configuration, value) => configuration.Dictation.Api.Model = value, isShown: _ => false);
+        Text(DictationPage, DictationApi, "Language", "For the custom API: the spoken language as an ISO code (en), or empty to let the API detect it.",
             "dictation.api.language", configuration => configuration.Dictation.Api.Language, (configuration, value) => configuration.Dictation.Api.Language = value);
         Text(DictationPage, DictationApi, "Prompt", "Words to expect (names, jargon), sent as the API's prompt.", "dictation.api.prompt",
             configuration => configuration.Dictation.Api.Prompt, (configuration, value) => configuration.Dictation.Api.Prompt = value);
-        WholeNumber(DictationPage, DictationApi, "API timeout (seconds)", "How long to wait for the transcription.", "dictation.api.timeoutSeconds",
+        WholeNumber(DictationPage, DictationApi, "API timeout (seconds)", "How long to wait for the custom API's transcription.", "dictation.api.timeoutSeconds",
             DictationApiSettings.MinimumTimeoutSeconds, DictationApiSettings.MaximumTimeoutSeconds, configuration => configuration.Dictation.Api.TimeoutSeconds,
             (configuration, value) => configuration.Dictation.Api.TimeoutSeconds = value);
 
         // ---- Meetings ----
         const string Service = "Transcription service";
-        PickerChoice(MeetingsPage, Service, "Service", "What hears the meeting. A change applies from the next meeting.",
-            "meeting.transcription.provider", BackendRoutingPickerRows.MeetingTranscription,
+        Who(MeetingsPage, Service, "Who hears your meetings", "What turns the meeting into text. A change applies from the next meeting.",
+            "meeting.transcription.provider", ServiceJob.Meetings, [.. ServiceCheck.Providers, MeetingTranscriptionSettings.GeminiCompatibleProvider],
             configuration => MeetingPriceNote(configuration.Meeting.Transcription.GetProvider()));
-        foreach (string provider in MeetingTranscriptionSettings.Providers.Skip(1))
-        {
-            string serviceJsonPath = "meeting.transcription." + ClickyConfiguration.ServicePropertyName(provider);
-            bool IsSelectedService(ClickyConfiguration configuration) => configuration.Meeting.Transcription.GetProvider() == provider;
-            Key(MeetingsPage, Service, new ClickyConfiguration().ApiKeySlots().Single(slot => slot.SettingName == serviceJsonPath + ".apiKey"),
-                IsSelectedService);
-            Text(MeetingsPage, Service, "Model", "The service's model name.", serviceJsonPath + ".model",
-                configuration => configuration.Meeting.Transcription.GetService(provider)!.Model,
-                (configuration, value) => configuration.Meeting.Transcription.GetService(provider)!.Model = value, isShown: IsSelectedService);
-            Text(MeetingsPage, Service, "Address", "The service's address; https:// unless the server is on this PC.", serviceJsonPath + ".baseUrl",
-                configuration => configuration.Meeting.Transcription.GetService(provider)!.BaseUrl,
-                (configuration, value) => configuration.Meeting.Transcription.GetService(provider)!.BaseUrl = value, isShown: IsSelectedService);
-        }
         Text(MeetingsPage, Service, "Language", "The spoken language as an ISO code (en), or empty to let the service detect it.",
             "meeting.transcription.language", configuration => configuration.Meeting.Transcription.Language,
             (configuration, value) => configuration.Meeting.Transcription.Language = value);
@@ -507,9 +550,70 @@ internal static class SettingsCatalog
         Text(AgentsPage, Jobs, "Jobs folder", "Each job gets a folder in here; environment variables are expanded.", "agents.jobsFolder",
             configuration => configuration.Agents.JobsFolder, (configuration, value) => configuration.Agents.JobsFolder = value, SettingKind.Folder);
 
-        // ---- API keys ----
-        foreach (ApiKeySlot slot in new ClickyConfiguration().ApiKeySlots()) Key(ApiKeysPage, "Saved keys", slot);
+        // ---- API keys: one block per service (paste the key, see what it can do, switch its jobs on), then the other keys ----
+        IReadOnlyList<ApiKeySlot> keySlots = new ClickyConfiguration().ApiKeySlots();
+        void ServiceFields(string provider, bool withVoice)
+        {
+            string section = ServiceLabel(provider);
+            string serviceJsonPath = "meeting.transcription." + ClickyConfiguration.ServicePropertyName(provider);
+            MeetingServiceSettings ServiceOf(ClickyConfiguration configuration) => configuration.Meeting.Transcription.GetService(provider)!;
+            Text(ApiKeysPage, section, "Address", "The service's address; https:// unless the server is on this PC.", serviceJsonPath + ".baseUrl",
+                configuration => ServiceOf(configuration).BaseUrl, (configuration, value) => ServiceOf(configuration).BaseUrl = value);
+            Text(ApiKeysPage, section, "Listening model", "The model that turns speech into text; empty for a server with only one.", serviceJsonPath + ".model",
+                configuration => ServiceOf(configuration).Model, (configuration, value) => ServiceOf(configuration).Model = value);
+            Text(ApiKeysPage, section, "Voice model", provider switch
+                {
+                    MeetingTranscriptionSettings.ElevenLabsProvider => $"The model that speaks. Empty uses {Voice.ServiceVoice.ElevenLabsDefaultModel}, the fast one; eleven_v4 is the most expressive.",
+                    MeetingTranscriptionSettings.DeepgramProvider => $"The model that speaks; its voice is part of the name. Empty uses {Voice.ServiceVoice.DeepgramDefaultModel}.",
+                    _ => $"The model that speaks. Empty uses {Voice.ServiceVoice.OpenAiDefaultModel}."
+                }, serviceJsonPath + ".voiceModel",
+                configuration => ServiceOf(configuration).VoiceModel, (configuration, value) => ServiceOf(configuration).VoiceModel = value, isShown: _ => withVoice);
+            Text(ApiKeysPage, section, "Voice", provider == MeetingTranscriptionSettings.ElevenLabsProvider
+                    ? "An ElevenLabs voice ID, from your voice library. Empty uses Rachel."
+                    : $"The voice's name. Empty uses {Voice.ServiceVoice.OpenAiDefaultVoice}.", serviceJsonPath + ".voice",
+                configuration => ServiceOf(configuration).Voice, (configuration, value) => ServiceOf(configuration).Voice = value,
+                isShown: _ => withVoice && provider != MeetingTranscriptionSettings.DeepgramProvider);
+        }
 
+        foreach (string provider in ServiceCheck.Providers)
+        {
+            string section = ServiceLabel(provider);
+            string serviceJsonPath = "meeting.transcription." + ClickyConfiguration.ServicePropertyName(provider);
+            bool canSpeak = VoiceSettings.VoiceServices.Contains(provider);
+            ServiceFields(provider, canSpeak);
+            Key(ApiKeysPage, section, keySlots.Single(slot => slot.SettingName == serviceJsonPath + ".apiKey"), serviceProvider: provider);
+            foreach (ServiceJob job in Enum.GetValues<ServiceJob>())
+            {
+                if (job == ServiceJob.Voice && !canSpeak) continue;
+                settings.Add(new(ApiKeysPage, section, JobLabel(job), $"{section} does this instead of this PC. On once its key is saved and can do it.",
+                    SettingKind.Toggle, $"service.{ClickyConfiguration.ServicePropertyName(provider)}.{JsonNamingPolicy.CamelCase.ConvertName(job.ToString())}",
+                    configuration => configuration.GetServiceFor(job) == provider,
+                    (configuration, value) =>
+                    {
+                        if ((bool)value!) configuration.SetServiceFor(job, provider);
+                        else if (configuration.GetServiceFor(job) == provider) configuration.SetServiceFor(job, "");
+                    })
+                {
+                    IsCompact = true,
+                    IsEnabled = configuration => configuration.GetServiceFor(job) == provider || ServiceCheck.Offers(configuration, provider, job)
+                });
+            }
+        }
+
+        const string OtherKeys = "Other keys";
+        Key(ApiKeysPage, OtherKeys, keySlots[0]);
+        Key(ApiKeysPage, OtherKeys, keySlots.Single(slot => slot.SettingName == "meeting.transcription.geminiCompatible.apiKey"));
+        Key(ApiKeysPage, OtherKeys, keySlots[1], isShown: _ => false); // dictation.api.apiKey: moved to the custom API.
+        ServiceFields(MeetingTranscriptionSettings.GeminiCompatibleProvider, withVoice: false);
+
+        // The custom API has no address or model of its own to fall back on, so its fields stay in view.
+        string customPath = "meeting.transcription." + ClickyConfiguration.ServicePropertyName(MeetingTranscriptionSettings.OpenAiCompatibleProvider) + ".";
+        return [.. settings.Select(setting => setting with
+        {
+            IsAdvanced = setting.Page == ApiKeysPage
+                ? setting.Kind is SettingKind.Text && !setting.JsonPath.StartsWith(customPath, StringComparison.Ordinal)
+                : setting.Page is VoicePage or DictationPage or MeetingsPage && !SimpleSettings.Contains(setting.JsonPath)
+        })];
         return settings;
     }
 }

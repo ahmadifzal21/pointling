@@ -125,6 +125,8 @@ public partial class App : Application
             (bool works, string message) = await ApiKeyCheck.CheckAsync(slot.SettingName, plainKey, configuration, cancellationToken);
             return new Settings.ApiKeyCheckResult(works, message);
         });
+        Settings.SettingsWindow.CheckService = [ExcludeFromCodeCoverage] (provider, configuration, cancellationToken) =>
+            Settings.ServiceCheck.CheckAsync(provider, configuration, cancellationToken);
         companionPanelWindow.SettingsRequested += [ExcludeFromCodeCoverage] () => Settings.SettingsWindow.Open(clickyConfigurationStore, apiKeyTester);
         CursorOverlayManager cursorOverlayManager = new(displayMonitorCatalog,
             clickyConfigurationStore.CurrentConfiguration.IsClickyCursorAlwaysVisible);

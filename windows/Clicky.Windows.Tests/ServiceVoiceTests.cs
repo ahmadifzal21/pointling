@@ -46,7 +46,7 @@ public sealed class ServiceVoiceTests
 
     [Theory]
     [InlineData("elevenlabs", "https://api.elevenlabs.io/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM/stream?output_format=pcm_24000",
-        """{"model_id":"eleven_flash_v2_5","text":"Hi."}""", "xi-api-key", "key-1")]
+        """{"model_id":"eleven_v4_turbo","text":"Hi."}""", "xi-api-key", "key-1")]
     [InlineData("deepgram", "https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=linear16&sample_rate=24000&container=none",
         """{"text":"Hi."}""", "Authorization", "Token key-1")]
     [InlineData("openai-compatible", "https://api.openai.com/v1/audio/speech",
@@ -56,7 +56,7 @@ public sealed class ServiceVoiceTests
         FakeServer server = new(() => Sound(0x00, 0x40, 0x00, 0xC0, 0x7F)); // 0.5, -0.5 and half a sample.
         MeetingServiceSettings service = new MeetingTranscriptionSettings().GetService(provider)!;
         service.ApiKey = "key-1";
-        using ServiceVoice voice = ServiceVoice.Create(provider, service, new VoiceSettings(), new HttpClient(server));
+        using ServiceVoice voice = ServiceVoice.Create(provider, service, new HttpClient(server));
 
         List<float[]> pieces = await SayAsync(voice, "Hi.");
 
@@ -71,9 +71,8 @@ public sealed class ServiceVoiceTests
     public async Task ThePickedVoiceAndModel_AreSent_AndARefusalSaysWhy()
     {
         FakeServer server = new(() => new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent("""{"error":{"message":"bad key"}}""") });
-        MeetingServiceSettings service = new() { BaseUrl = "https://api.elevenlabs.io", ApiKey = "key-1" };
-        using ServiceVoice voice = ServiceVoice.Create("elevenlabs", service, new VoiceSettings { ServiceVoice = " my voice ", ServiceVoiceModel = "eleven_v3" },
-            new HttpClient(server));
+        MeetingServiceSettings service = new() { BaseUrl = "https://api.elevenlabs.io", ApiKey = "key-1", Voice = " my voice ", VoiceModel = "eleven_v3" };
+        using ServiceVoice voice = ServiceVoice.Create("elevenlabs", service, new HttpClient(server));
 
         InvalidOperationException refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => SayAsync(voice, "Hi."));
 

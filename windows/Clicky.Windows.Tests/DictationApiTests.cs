@@ -201,11 +201,14 @@ public sealed class DictationApiTests : IDisposable
 
         using ClickyConfigurationStore store = ClickyConfigurationStore.LoadOrCreate(ConfigPath);
 
-        string savedKey = store.CurrentConfiguration.Dictation.Api.ApiKey;
+        // The dictation API of an older file is now the one custom API, with its address and key.
+        MeetingServiceSettings custom = store.CurrentConfiguration.Meeting.Transcription.OpenAiCompatible;
+        string savedKey = custom.ApiKey;
+        Assert.Equal(("https://api.openai.com/v1", "", ""), (custom.BaseUrl, custom.Model, store.CurrentConfiguration.Dictation.Api.ApiKey));
         Assert.StartsWith(UserSecret.KeyPrefix, savedKey);
         Assert.DoesNotContain("sk-secret", File.ReadAllText(ConfigPath));
         Assert.Equal("sk-secret", UserSecret.RevealKey(savedKey, "dictation.api.apiKey"));
-        Assert.Equal(savedKey, ClickyConfigurationStore.LoadOrCreate(ConfigPath).CurrentConfiguration.Dictation.Api.ApiKey); // Not encrypted twice.
+        Assert.Equal(savedKey, ClickyConfigurationStore.LoadOrCreate(ConfigPath).CurrentConfiguration.Meeting.Transcription.OpenAiCompatible.ApiKey); // Not encrypted twice.
     }
 
     [Fact]

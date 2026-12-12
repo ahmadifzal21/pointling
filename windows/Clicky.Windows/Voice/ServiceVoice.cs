@@ -25,18 +25,18 @@ internal sealed class ServiceVoice(string name, Func<string, HttpRequestMessage>
     private const int PieceBytes = 9600;
 
     public const string ElevenLabsDefaultVoice = "21m00Tcm4TlvDq8ikWAM"; // "Rachel", in every ElevenLabs account's default voices.
-    public const string ElevenLabsDefaultModel = "eleven_flash_v2_5";
+    public const string ElevenLabsDefaultModel = "eleven_v4_turbo"; // The real-time model; heard working on 12 Dec 2026.
     public const string DeepgramDefaultModel = "aura-2-thalia-en";
     public const string OpenAiDefaultVoice = "alloy";
     public const string OpenAiDefaultModel = "gpt-4o-mini-tts";
 
     /// <exception cref="InvalidOperationException">The service's address is wrong, or its key was encrypted on another PC.</exception>
-    public static ServiceVoice Create(string provider, MeetingServiceSettings service, VoiceSettings voice, HttpClient? httpClient = null)
+    public static ServiceVoice Create(string provider, MeetingServiceSettings service, HttpClient? httpClient = null)
     {
         string name = MeetingTranscriptionSettings.DisplayName(provider);
         string key = UserSecret.RevealKey(service.ApiKey, $"the {name} key");
-        string voiceName = voice.ServiceVoice.Trim();
-        string model = voice.ServiceVoiceModel.Trim();
+        string voiceName = service.Voice.Trim();
+        string model = service.VoiceModel.Trim();
         string OrDefault(string value, string defaultValue) => value.Length > 0 ? value : defaultValue;
 
         (Uri uri, object body, AuthenticationHeaderValue? authorization) = provider switch

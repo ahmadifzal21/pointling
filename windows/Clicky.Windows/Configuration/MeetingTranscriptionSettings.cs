@@ -96,6 +96,12 @@ public sealed class MeetingServiceSettings
 
     public bool HasKey => !string.IsNullOrWhiteSpace(ApiKey);
 
+    /// <summary>The model that speaks the replies, e.g. "eleven_v4_turbo", "aura-2-thalia-en" or "gpt-4o-mini-tts"; empty is the service's default.</summary>
+    public string VoiceModel { get; set; } = "";
+
+    /// <summary>The voice (ElevenLabs: a voice ID; OpenAI-compatible: a name like "alloy"); empty is the default. Deepgram's voice is part of its model.</summary>
+    public string Voice { get; set; } = "";
+
     internal static MeetingServiceSettings DeepgramDefaults() => new() { BaseUrl = "https://api.deepgram.com", Model = "nova-3" };
 
     internal static MeetingServiceSettings AssemblyAiDefaults() => new() { BaseUrl = "https://streaming.assemblyai.com", Model = "assemblyai-stt-3-7-realtime" };
