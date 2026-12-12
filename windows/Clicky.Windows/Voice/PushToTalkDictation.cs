@@ -150,6 +150,7 @@ internal sealed class PushToTalkDictation
 
             double recordedSeconds = (double)recordedSamples.Length / SpeechClip.SampleRateHertz;
 
+            Console.WriteLine($"Push-to-talk recorded {recordedSeconds:0.00} s while held {heldFor.TotalSeconds:0.00} s, peak {recordedSamples.Select(Math.Abs).DefaultIfEmpty().Max():0.0000}.");
             switch (SpeechClip.GetRejection(recordedSamples))
             {
                 case SpeechClipRejection.TooShort:

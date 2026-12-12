@@ -61,6 +61,9 @@ internal sealed class ApiDictationTranscriber : ISpeechToTextTranscriber
     /// <summary>Where the audio goes ("api.groq.com"), for the notepad to say so.</summary>
     public string Host => requestUri.Host;
 
+    /// <summary>The model asked for, for the log ("" when the server has only one).</summary>
+    public string Model => model;
+
     public event Action<string>? StatusChanged { add { } remove { } }
 
     public void Prepare(VoiceSettings voiceSettings)

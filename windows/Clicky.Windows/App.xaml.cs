@@ -144,6 +144,7 @@ public partial class App : Application
         parts.TextToSpeechSpeaker = textToSpeechSpeaker;
         textToSpeechSpeaker.StatusChanged += parts.ShowVoiceNoteFromAnyThread;
         textToSpeechSpeaker.StatusChanged += parts.PublishVoiceStatus;
+        textToSpeechSpeaker.Services = clickyConfigurationStore.CurrentConfiguration.Meeting.Transcription;
         textToSpeechSpeaker.Prepare(clickyConfigurationStore.CurrentConfiguration.Voice);
         MicrophoneRecorder microphoneRecorder = new() { KeepOpenAfterRecording = ClickyAppParts.GetMicrophoneKeepOpenTime(clickyConfigurationStore.CurrentConfiguration.Voice) };
         parts.MicrophoneRecorder = microphoneRecorder;
@@ -208,7 +209,11 @@ public partial class App : Application
         companionPanelWindow.JobsFolder = agentJobManager.JobsRootFolder;
         HighlightGesture highlighter = new(globalMouseHook, overlayManager.ShowHighlightTrail, overlayManager.HideHighlightTrail);
         parts.HighlightGesture = highlighter;
-        PushToTalkDictation pushToTalkDictation = new(cursorOverlayManager, speechToTextTranscriber,
+        // Held-key questions go to the model on this PC unless voice.speechService names a service (applied with the dictation settings).
+        DictationSpeechToText questionSpeechToText = new(speechToTextTranscriber, use: "question");
+        parts.QuestionSpeechToText = questionSpeechToText;
+        questionSpeechToText.StatusChanged += parts.ShowVoiceNoteFromAnyThread;
+        PushToTalkDictation pushToTalkDictation = new(cursorOverlayManager, questionSpeechToText,
             companionPanelWindow.SetVoiceNote, Dispatcher, microphoneRecorder, interactionStateMachine: companionInteractionStateMachine,
             answerTranscriptAsync: (transcript, turnId, cancellationToken) =>
                 typedScreenQuestionRunner.AnswerAsync(transcript, callerCancellationToken: cancellationToken, turnId: turnId,
@@ -398,6 +403,7 @@ internal sealed class ClickyAppParts
     public MicrophoneRecorder? MicrophoneRecorder { get; set; }
     public DictationNotepadSession? DictationNotepadSession { get; set; }
     public DictationSpeechToText? DictationSpeechToText { get; set; }
+    public DictationSpeechToText? QuestionSpeechToText { get; set; }
     public ITextToSpeechSpeaker? TextToSpeechSpeaker { get; set; }
     public CompanionInteractionStateMachine? InteractionStateMachine { get; set; }
     public TypedScreenQuestionRunner? TypedScreenQuestionRunner { get; set; }
@@ -727,6 +733,7 @@ internal sealed class ClickyAppParts
     public void ApplyVoiceSettings(ClickyConfiguration clickyConfiguration)
     {
         SpeechToTextTranscriber?.Prepare(clickyConfiguration.Voice);
+        if (TextToSpeechSpeaker is WoofSpeaker speaker) speaker.Services = clickyConfiguration.Meeting.Transcription;
         TextToSpeechSpeaker?.Prepare(clickyConfiguration.Voice);
         if (MicrophoneRecorder is not null) MicrophoneRecorder.KeepOpenAfterRecording = GetMicrophoneKeepOpenTime(clickyConfiguration.Voice);
         ApplyGestureTimings(clickyConfiguration.Voice);
@@ -787,9 +794,11 @@ internal sealed class ClickyAppParts
         PushToTalkKeyboardHook?.ChangeDictationShortcut(isShortcutValid ? dictationShortcut : null);
 
         string speechModel = settings.SpeechModel.Trim().ToLowerInvariant();
-        if (speechModel is not (DictationSettings.NemotronSpeechModel or DictationSettings.ApiSpeechModel or ""))
-            Console.WriteLine($"Dictation speechModel \"{settings.SpeechModel}\" isn't \"nemotron\" or \"api\"; using nemotron.");
-        DictationSpeechToText?.Use(settings);
+        if (speechModel.Length > 0 && speechModel != settings.GetSpeechModel())
+            Console.WriteLine($"Dictation speechModel \"{settings.SpeechModel}\" isn't \"nemotron\", \"api\", \"elevenlabs\", \"assemblyai\" or \"deepgram\"; using nemotron.");
+        DictationSpeechToText?.Use(settings, clickyConfiguration.Meeting.Transcription);
+        QuestionSpeechToText?.Use(new DictationSettings { SpeechModel = clickyConfiguration.Voice.SpeechService, Api = settings.Api },
+            clickyConfiguration.Meeting.Transcription);
 
         string? wantedModel = settings.Polish && settings.GetPolishModel().Length > 0 ? settings.GetPolishModel() : null;
         if (wantedModel == wantedCorrectorModel) return;

@@ -40,6 +40,12 @@ internal interface ILiveTranscription : IDisposable
     /// talks. Foundry's Nemotron sends a few words about every 0.55 s. Transcribers without live text never raise it.
     /// </summary>
     event Action<string>? TextChanged { add { } remove { } }
+
+    /// <summary>
+    /// How many words at the start of the last <see cref="TextChanged"/> text won't be revised, read on the thread that raised
+    /// it; null when the text only ever grows (Nemotron).
+    /// </summary>
+    int? StableWordCount => null;
 }
 
 internal static class SpeechToTextTranscriberFactory

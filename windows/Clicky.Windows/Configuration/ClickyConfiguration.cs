@@ -438,12 +438,25 @@ public sealed class DictationSettings
     public const string NemotronSpeechModel = "nemotron";
     public const string ApiSpeechModel = "api";
 
+    /// <summary>The services that hear a note live, by their <c>meeting.transcription</c> names.</summary>
+    public static readonly IReadOnlyList<string> LiveServiceSpeechModels =
+        [MeetingTranscriptionSettings.ElevenLabsProvider, MeetingTranscriptionSettings.AssemblyAiProvider, MeetingTranscriptionSettings.DeepgramProvider];
+
     /// <summary>
-    /// What hears the dictation: "nemotron" (the default, the same live model as push-to-talk: words appear as you speak) or
-    /// "api" (the transcription API in <see cref="Api"/>: the audio leaves this PC and the words appear when you stop). Any
-    /// other value (an older "parakeet" too) is Nemotron; when the API fails, Nemotron hears the note.
+    /// What hears the dictation: "nemotron" (the default, the same live model as push-to-talk: words appear as you speak),
+    /// "api" (the transcription API in <see cref="Api"/>: the audio leaves this PC and the words appear when you stop), or
+    /// "elevenlabs", "assemblyai" or "deepgram" (that service's live transcription, with its key, address and model from
+    /// <c>meeting.transcription</c>: the audio leaves this PC and the words appear as you speak). Any other value (an older
+    /// "parakeet" too) is Nemotron; when a service fails, Nemotron hears the note.
     /// </summary>
     public string SpeechModel { get; set; } = NemotronSpeechModel;
+
+    /// <summary>The <see cref="SpeechModel"/> as one of the choices; anything unknown is Nemotron.</summary>
+    public string GetSpeechModel()
+    {
+        string speechModel = SpeechModel.Trim().ToLowerInvariant();
+        return speechModel == ApiSpeechModel || LiveServiceSpeechModels.Contains(speechModel) ? speechModel : NemotronSpeechModel;
+    }
 
     public DictationApiSettings Api { get; set; } = new();
 }
@@ -485,6 +498,38 @@ public sealed class VoiceSettings
 
     /// <summary>Whisper GGML model name, downloaded on first use (for example "base.en", "small.en"); also Foundry's fallback.</summary>
     public string WhisperModel { get; set; } = "base.en";
+
+    /// <summary>
+    /// What hears a held-key question: "" (the default: the speech model on this PC), or a service as in
+    /// <c>dictation.speechModel</c>: "api" (the transcription API in <c>dictation.api</c>), "elevenlabs", "assemblyai" or
+    /// "deepgram" (with that service's key from <c>meeting.transcription</c>). The audio then leaves this PC; when the service
+    /// fails, the model on this PC hears the question.
+    /// </summary>
+    public string SpeechService { get; set; } = "";
+
+    /// <summary>The services that can speak the replies, by their <c>meeting.transcription</c> names.</summary>
+    public static readonly IReadOnlyList<string> VoiceServices =
+        [MeetingTranscriptionSettings.ElevenLabsProvider, MeetingTranscriptionSettings.DeepgramProvider, MeetingTranscriptionSettings.OpenAiCompatibleProvider];
+
+    /// <summary>
+    /// "" (the default: <see cref="VoiceEngine"/> speaks, on this PC), or "elevenlabs", "deepgram" or "openai-compatible": that
+    /// service speaks the replies, with its key and address from <c>meeting.transcription</c>. Each reply's text then leaves
+    /// this PC and is billed by the service; when it fails, Kokoro speaks.
+    /// </summary>
+    public string VoiceService { get; set; } = "";
+
+    /// <summary>The service's voice (ElevenLabs: a voice ID; OpenAI-compatible: a voice name like "alloy"); empty is its default. Deepgram's voice is part of its model.</summary>
+    public string ServiceVoice { get; set; } = "";
+
+    /// <summary>The service's voice model, e.g. "eleven_flash_v2_5", "aura-2-thalia-en" or "gpt-4o-mini-tts"; empty is its default.</summary>
+    public string ServiceVoiceModel { get; set; } = "";
+
+    /// <summary>The <see cref="VoiceService"/> as one of <see cref="VoiceServices"/>, or "" for the voice on this PC.</summary>
+    public string GetVoiceService()
+    {
+        string service = (VoiceService ?? "").Trim().ToLowerInvariant();
+        return VoiceServices.Contains(service) ? service : "";
+    }
 
     /// <summary>Kokoro-82M (in-process, KokoroSharp, ONNX on the CPU) voice name, used unless Woof Juno speaks, e.g. "af_heart", "am_michael", "bf_emma" (the .npy files in the voices folder).</summary>
     public string KokoroVoice { get; set; } = "af_heart";

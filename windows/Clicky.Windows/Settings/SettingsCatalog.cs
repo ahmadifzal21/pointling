@@ -122,7 +122,8 @@ internal static class SettingsCatalog
     /// <summary>The API dictation option, pointed out under the Dictation model (an option, not a measured improvement).</summary>
     public const string DictationApiNote =
         "Have an API key? Dictation can use your API's transcription instead: fill in Transcription API below, then pick API. " +
-        "The note's audio goes to that service and your words appear when you stop.";
+        "The note's audio goes to that service and your words appear when you stop. " +
+        "ElevenLabs, AssemblyAI and Deepgram show your words as you speak, each with its key from Meetings.";
 
     private const string PaidMeetingNote =
         "Both your mic and the call are sent: about 132 audio hours a month for 3 one-hour meetings a day.";
@@ -300,6 +301,16 @@ internal static class SettingsCatalog
         Choice(VoicePage, Hearing, "Speech to text", "Foundry Local transcribes while you hold the keys, with Whisper as its fallback.",
             "voice.speechToText", [new("Foundry Local", SpeechToTextProviderKind.FoundryLocal), new("Whisper", SpeechToTextProviderKind.WhisperLocal)],
             configuration => configuration.Voice.SpeechToText, (configuration, value) => configuration.Voice.SpeechToText = (SpeechToTextProviderKind)value!);
+        Choice(VoicePage, Hearing, "Question speech service", "What hears a held-key question: the model on this PC, or a service " +
+            "(the audio then leaves this PC). API is the transcription API on the Dictation page; the others use their key from API keys.",
+            "voice.speechService",
+            [
+                new("This PC", ""), new("API", DictationSettings.ApiSpeechModel),
+                .. DictationSettings.LiveServiceSpeechModels.Select(service => new SettingChoice(MeetingTranscriptionSettings.DisplayName(service), service))
+            ],
+            configuration => new DictationSettings { SpeechModel = configuration.Voice.SpeechService }.GetSpeechModel() is var speechModel
+                && speechModel == DictationSettings.NemotronSpeechModel ? "" : speechModel,
+            (configuration, value) => configuration.Voice.SpeechService = (string)value!);
         Text(VoicePage, Hearing, "Whisper model", "Whisper model name, downloaded on first use, e.g. base.en or small.en.", "voice.whisperModel",
             configuration => configuration.Voice.WhisperModel, (configuration, value) => configuration.Voice.WhisperModel = value);
         WholeNumber(VoicePage, Hearing, "Tap length (ms)", "A press shorter than this is a tap; two quick taps listen hands-free.", "voice.tapMaxMs",
@@ -320,6 +331,14 @@ internal static class SettingsCatalog
                 "Turning it off stops Pointling using Woof until you accept again.", "voice.woofLicenseAccepted",
                 configuration => configuration.Voice.WoofLicenseAccepted, (configuration, value) => configuration.Voice.WoofLicenseAccepted = value);
         }
+        Choice(VoicePage, Speaking, "Voice service", "Who speaks the replies: the voice on this PC, or a service with its key from API keys. " +
+            "Each reply's text then goes to that service and is billed by it; Kokoro speaks when it fails.", "voice.voiceService",
+            [new("This PC", ""), .. VoiceSettings.VoiceServices.Select(service => new SettingChoice(MeetingTranscriptionSettings.DisplayName(service), service))],
+            configuration => configuration.Voice.GetVoiceService(), (configuration, value) => configuration.Voice.VoiceService = (string)value!);
+        Text(VoicePage, Speaking, "Service voice", "The service's voice: an ElevenLabs voice ID, or an OpenAI voice name like alloy. Empty uses its default.",
+            "voice.serviceVoice", configuration => configuration.Voice.ServiceVoice, (configuration, value) => configuration.Voice.ServiceVoice = value);
+        Text(VoicePage, Speaking, "Service voice model", "The service's voice model, e.g. eleven_flash_v2_5, aura-2-thalia-en or gpt-4o-mini-tts. Empty uses its default.",
+            "voice.serviceVoiceModel", configuration => configuration.Voice.ServiceVoiceModel, (configuration, value) => configuration.Voice.ServiceVoiceModel = value);
         Choice(VoicePage, Speaking, "Kokoro voice", "The voice Pointling speaks with, from the voices folder.", "voice.kokoroVoice",
             kokoroVoiceNames.Select(voiceName => new SettingChoice(voiceName, voiceName)).ToArray(),
             configuration => configuration.Voice.KokoroVoice, (configuration, value) => configuration.Voice.KokoroVoice = (string)value!);
