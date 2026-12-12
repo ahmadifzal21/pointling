@@ -132,7 +132,7 @@ public sealed class SettingsWindowTests
     public void Keys_ArePastedSavedEncryptedAndRemoved_AndNeverShown() => RunWithWindow(rig =>
     {
         rig.Window.ShowPage(SettingsCatalog.ApiKeysPage);
-        const string Id = "Setting.dictation.api.apiKey";
+        const string Id = "Setting.meeting.transcription.geminiCompatible.apiKey";
         PasswordBox keyBox = rig.Control<PasswordBox>(Id);
         TextBlock message = rig.Control<TextBlock>(Id + ".Message");
         Assert.Equal("No key saved", rig.Control<TextBlock>(Id + ".Status").Text);
@@ -147,7 +147,7 @@ public sealed class SettingsWindowTests
         Assert.Equal("sk-test-123", keyBox.Password);
         rig.Click(rig.Control<Button>(Id + ".Save"));
 
-        string savedKey = rig.Store.CurrentConfiguration.Dictation.Api.ApiKey;
+        string savedKey = rig.Store.CurrentConfiguration.Meeting.Transcription.GeminiCompatible.ApiKey;
         Assert.StartsWith(UserSecret.KeyPrefix, savedKey);
         Assert.Equal("sk-test-123", UserSecret.RevealKey(savedKey, "test"));
         Assert.DoesNotContain("sk-test-123", File.ReadAllText(rig.Store.ConfigurationFilePath));
@@ -157,7 +157,7 @@ public sealed class SettingsWindowTests
         Assert.True(rig.Control<Button>(Id + ".Remove").IsEnabled);
 
         rig.Click(rig.Control<Button>(Id + ".Remove"));
-        Assert.Equal("", rig.Store.CurrentConfiguration.Dictation.Api.ApiKey);
+        Assert.Equal("", rig.Store.CurrentConfiguration.Meeting.Transcription.GeminiCompatible.ApiKey);
         Assert.Equal("No key saved", rig.Control<TextBlock>(Id + ".Status").Text);
     });
 
@@ -179,8 +179,8 @@ public sealed class SettingsWindowTests
             Button test = rig.Control<Button>(Id + ".Test");
             TextBlock message = rig.Control<TextBlock>(Id + ".Message");
 
-            rig.Click(rig.Control<Button>("Setting.dictation.api.apiKey.Test"));
-            Assert.Equal("There is no key to test.", rig.Control<TextBlock>("Setting.dictation.api.apiKey.Message").Text);
+            rig.Click(rig.Control<Button>("Setting.meeting.transcription.geminiCompatible.apiKey.Test"));
+            Assert.Equal("There is no key to test.", rig.Control<TextBlock>("Setting.meeting.transcription.geminiCompatible.apiKey.Message").Text);
             rig.Click(test); // The answering API's key is optional: a local server is tested without one.
             Assert.Equal("Key works", message.Text);
 
@@ -259,20 +259,78 @@ public sealed class SettingsWindowTests
     });
 
     [Fact]
-    public void Meetings_ShowOnlyTheSelectedServicesFields_AndItsPrice() => RunWithWindow(rig =>
+    public void Meetings_OfferAServiceOnceItsKeyIsSaved_AndShowItsPrice() => RunWithWindow(rig =>
     {
         rig.Window.ShowPage(SettingsCatalog.MeetingsPage);
         ComboBox service = rig.Control<ComboBox>("Setting.meeting.transcription.provider");
-        Assert.StartsWith("Free", rig.Control<TextBlock>("Setting.meeting.transcription.provider.Note").Text);
-        Assert.False(rig.RowOf("Setting.meeting.transcription.deepgram.model").IsVisible);
+        TextBlock note = rig.Control<TextBlock>("Setting.meeting.transcription.provider.Note");
+        Assert.Equal(["This PC (free)"], service.Items.Cast<ComboBoxItem>().Select(item => (string)item.Content));
+        Assert.StartsWith(SettingsCatalog.AddServiceNote + " Free", note.Text);
 
+        rig.Store.UpdateAndSave(configuration => configuration.Meeting.Transcription.Deepgram.ApiKey = UserSecret.ProtectKey("dg-key"));
         service.SelectedItem = service.Items.Cast<ComboBoxItem>().Single(item => (string)item.Content == "Deepgram");
 
         Assert.Equal("deepgram", rig.Store.CurrentConfiguration.Meeting.Transcription.Provider);
-        Assert.True(rig.RowOf("Setting.meeting.transcription.deepgram.model").IsVisible);
-        Assert.Equal(rig.Store.CurrentConfiguration.Meeting.Transcription.Deepgram.Model, rig.Control<TextBox>("Setting.meeting.transcription.deepgram.model").Text);
-        Assert.False(rig.RowOf("Setting.meeting.transcription.assemblyAi.model").IsVisible);
-        Assert.Contains("$0.29", rig.Control<TextBlock>("Setting.meeting.transcription.provider.Note").Text);
+        Assert.StartsWith("Deepgram Nova-3", note.Text);
+        // The less-used meeting settings wait under Advanced options, closed.
+        Assert.Same(rig.Window.AdvancedOptions, rig.Window.PageContent.Children[^1]);
+        Assert.False(rig.Window.AdvancedOptions.IsExpanded);
+        Assert.Contains(rig.Control<TextBox>("Setting.meeting.notesModel"), Descendants<TextBox>(rig.Window.AdvancedOptions));
+        Assert.DoesNotContain(service, Descendants<ComboBox>(rig.Window.AdvancedOptions));
+    });
+
+    [Fact]
+    public void AServiceKey_IsTriedWhenPasted_AndItsSwitchesFollowWhatItCanDo() => RunWithWindow(rig =>
+    {
+        List<string> checkedProviders = [];
+        TaskCompletionSource<ServiceCheckResult> check = new();
+        SettingsWindow.CheckService = (provider, _, _) =>
+        {
+            checkedProviders.Add(provider);
+            return check.Task;
+        };
+        try
+        {
+            rig.Window.ShowPage(SettingsCatalog.ApiKeysPage);
+            const string Id = "Setting.meeting.transcription.elevenLabs.apiKey";
+            ToggleButton hearQuestions = rig.Control<ToggleButton>("Setting.service.elevenLabs.questions");
+            ToggleButton speak = rig.Control<ToggleButton>("Setting.service.elevenLabs.voice");
+            Assert.False(hearQuestions.IsEnabled); // No key yet.
+            Assert.DoesNotContain(rig.Descendants<ToggleButton>(), toggle => AutomationProperties.GetAutomationId(toggle) == "Setting.service.assemblyAi.voice");
+
+            rig.ClipboardText = "el-key";
+            rig.Click(rig.Control<Button>(Id + ".Paste")); // Pasting saves, and saving starts the check.
+
+            Assert.Equal("el-key", UserSecret.RevealKey(rig.Store.CurrentConfiguration.Meeting.Transcription.ElevenLabs.ApiKey, "test"));
+            Assert.Equal(["elevenlabs"], checkedProviders);
+            Assert.Equal("Checking what this key can do…", rig.Control<TextBlock>(Id + ".Message").Text);
+
+            check.SetResult(new ServiceCheckResult(true, "Works (model scribe_v3_live).", false, "ElevenLabs returned HTTP 401: no text_to_speech permission."));
+            rig.PumpDispatcher();
+
+            Assert.Equal("Hearing (questions, dictation, meetings): Works (model scribe_v3_live).\nSpeaking the replies: ElevenLabs returned HTTP 401: no text_to_speech permission.",
+                rig.Control<TextBlock>(Id + ".Note").Text);
+            Assert.True(hearQuestions.IsEnabled);
+            Assert.False(speak.IsEnabled);
+            hearQuestions.IsChecked = true;
+            Assert.Equal("elevenlabs", rig.Store.CurrentConfiguration.Voice.SpeechService);
+            rig.Window.ShowPage(SettingsCatalog.VoicePage);
+            Assert.Equal(["This PC (free)", "ElevenLabs"], rig.Control<ComboBox>("Setting.voice.speechService").Items.Cast<ComboBoxItem>().Select(item => (string)item.Content));
+            Assert.Equal(["This PC (free)"], rig.Control<ComboBox>("Setting.voice.voiceService").Items.Cast<ComboBoxItem>().Select(item => (string)item.Content));
+
+            // The same key isn't tried twice; a changed voice model is a new question. Removing the key gives its jobs back to this PC.
+            rig.Store.UpdateAndSave(configuration => configuration.Voice.KokoroSpeed = 1.1);
+            Assert.Single(checkedProviders);
+            rig.Store.UpdateAndSave(configuration => configuration.Meeting.Transcription.ElevenLabs.VoiceModel = "eleven_v4");
+            Assert.Equal(2, checkedProviders.Count);
+            rig.Window.ShowPage(SettingsCatalog.ApiKeysPage);
+            rig.Click(rig.Control<Button>(Id + ".Remove"));
+            Assert.Equal("", rig.Store.CurrentConfiguration.Voice.SpeechService);
+        }
+        finally
+        {
+            SettingsWindow.CheckService = null;
+        }
     });
 
     [Fact]
@@ -525,6 +583,10 @@ public sealed class SettingsWindowTests
         public FrameworkElement RowOf(string automationId) =>
             Window.PageContent.Children.OfType<StackPanel>().Single(row => SettingsWindowTests.Descendants<FrameworkElement>(row)
                 .Any(control => AutomationProperties.GetAutomationId(control) == automationId));
+
+        /// <summary>Runs what an awaited check posted back to the window.</summary>
+        public void PumpDispatcher() =>
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
         public void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
 

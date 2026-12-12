@@ -116,7 +116,12 @@ internal sealed class DictationNotepadSession
         getCorrector(); // The correction model loads (downloading the first time) as the notepad opens, not at start-up.
 
         ILiveTranscription? live = speechToTextTranscriber.BeginLiveTranscription(); // Before the microphone, so no buffer is missed.
-        if (live is not null) live.TextChanged += heardText => dispatcher.BeginInvoke(() => HandleHeard(thisGeneration, heardText));
+        if (live is not null)
+            live.TextChanged += heardText =>
+            {
+                int? stableWordCount = live.StableWordCount; // Read here: it goes with this text, on the thread that raised it.
+                dispatcher.BeginInvoke(() => HandleHeard(thisGeneration, heardText, stableWordCount));
+            };
         liveTranscription = live;
         notepad.SetStatus(live is null
             ? $"Listening… {speechToTextTranscriber.ListeningNotice ?? "The live speech model isn't ready, so your words appear when you stop."} " + stopHint()
@@ -210,10 +215,10 @@ internal sealed class DictationNotepadSession
     }
 
     /// <summary>The live text grew: show it, and correct the phrases that are ready.</summary>
-    internal void HandleHeard(int sessionGeneration, string heardText)
+    internal void HandleHeard(int sessionGeneration, string heardText, int? stableWordCount = null)
     {
         if (sessionGeneration != generation || !isListening) return;
-        transcript.SetHeardText(heardText);
+        transcript.SetHeardText(heardText, stableWordCount);
         Refresh();
         pauseTimer.Stop();
         pauseTimer.Interval = GetPauseBeforePolish();

@@ -15,6 +15,7 @@ internal sealed partial class DictationTranscript
     private readonly List<(string Text, int RawEnd)> settledPhrases = []; // RawEnd: the raw word count up to its end
     private string[] rawWords = [];
     private int settledRawWordCount;
+    private int stableRawWordCount;
     private int phraseInFlightEnd = -1;
     private bool isPhraseInFlightMidSentence;
 
@@ -36,12 +37,18 @@ internal sealed partial class DictationTranscript
     public string Text => SettledText.EndsWith('\n') ? (SettledText + PendingText).TrimEnd(' ') : (SettledText + " " + PendingText).Trim();
 
     /// <summary>Everything heard so far, as the speech model has it now.</summary>
-    public void SetHeardText(string heardText)
+    /// <param name="stableWordCount">
+    /// How many of the words the speech model won't revise (ElevenLabs rewrites the line being said); null: all of them.
+    /// Phrases are cut by word count, so the words after these only go to the model at a pause, when they have stopped changing.
+    /// </param>
+    public void SetHeardText(string heardText, int? stableWordCount = null)
     {
         string[] words = heardText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         // A shorter text would cut settled phrases: keep what we have (the stream only grows; the closing transcript may re-split).
         // An empty one is a closing transcript that failed: it never wipes words heard live.
-        if (words.Length > 0 && words.Length >= Math.Max(settledRawWordCount, phraseInFlightEnd)) rawWords = words;
+        if (words.Length == 0 || words.Length < Math.Max(settledRawWordCount, phraseInFlightEnd)) return;
+        rawWords = words;
+        stableRawWordCount = Math.Min(stableWordCount ?? words.Length, words.Length);
     }
 
     /// <summary>
@@ -60,7 +67,9 @@ internal sealed partial class DictationTranscript
             settledPhrases[^1] = (settledPhrases[^1].Text.TrimEnd(' ', '.', ',', '?', '!') + mark, settledRawWordCount);
             if (!HasPendingWords) return null;
         }
-        int windowEnd = Math.Min(rawWords.Length, settledRawWordCount + MaxPhraseWords);
+        int readyWords = atPause ? rawWords.Length : stableRawWordCount;
+        if (readyWords <= settledRawWordCount) return null;
+        int windowEnd = Math.Min(readyWords, settledRawWordCount + MaxPhraseWords);
         int sentenceEnd = Array.FindLastIndex(rawWords, windowEnd - 1, windowEnd - settledRawWordCount, word => SentenceEndRegex().IsMatch(word));
         int end;
         if (atPause && windowEnd == rawWords.Length) end = rawWords.Length;

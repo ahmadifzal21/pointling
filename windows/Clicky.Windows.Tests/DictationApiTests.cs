@@ -201,11 +201,14 @@ public sealed class DictationApiTests : IDisposable
 
         using ClickyConfigurationStore store = ClickyConfigurationStore.LoadOrCreate(ConfigPath);
 
-        string savedKey = store.CurrentConfiguration.Dictation.Api.ApiKey;
+        // The dictation API of an older file is now the one custom API, with its address and key.
+        MeetingServiceSettings custom = store.CurrentConfiguration.Meeting.Transcription.OpenAiCompatible;
+        string savedKey = custom.ApiKey;
+        Assert.Equal(("https://api.openai.com/v1", "", ""), (custom.BaseUrl, custom.Model, store.CurrentConfiguration.Dictation.Api.ApiKey));
         Assert.StartsWith(UserSecret.KeyPrefix, savedKey);
         Assert.DoesNotContain("sk-secret", File.ReadAllText(ConfigPath));
         Assert.Equal("sk-secret", UserSecret.RevealKey(savedKey, "dictation.api.apiKey"));
-        Assert.Equal(savedKey, ClickyConfigurationStore.LoadOrCreate(ConfigPath).CurrentConfiguration.Dictation.Api.ApiKey); // Not encrypted twice.
+        Assert.Equal(savedKey, ClickyConfigurationStore.LoadOrCreate(ConfigPath).CurrentConfiguration.Meeting.Transcription.OpenAiCompatible.ApiKey); // Not encrypted twice.
     }
 
     [Fact]
@@ -250,9 +253,9 @@ public sealed class DictationApiTests : IDisposable
         notepad.SetStatus("Listening…");
         List<RadioButton> segments = Descendants<RadioButton>(notepad).ToList();
 
-        Assert.Equal(["Nemotron", "API"], segments.Select(segment => (string)segment.Content));
+        Assert.Equal(["Nemotron", "API", "ElevenLabs", "AssemblyAI", "Deepgram"], segments.Select(segment => (string)segment.Content));
         Assert.All(segments, segment => Assert.False(segment.Focusable));
-        Assert.Equal([true, false], segments.Select(segment => segment.IsChecked == true));
+        Assert.Equal([true, false, false, false, false], segments.Select(segment => segment.IsChecked == true));
 
         // As Narrator (and a mouse click, through the radio button's own toggle) selects it.
         ((System.Windows.Automation.Provider.ISelectionItemProvider)new System.Windows.Automation.Peers.RadioButtonAutomationPeer(segments[1])).Select();
@@ -261,7 +264,7 @@ public sealed class DictationApiTests : IDisposable
         Assert.Contains(Descendants<TextBlock>(notepad), text => text.Text == "API hears your next note.");
 
         store.UpdateAndSave(configuration => configuration.Dictation.SpeechModel = "nemotron"); // The tray menu.
-        Assert.Equal([true, false], segments.Select(segment => segment.IsChecked == true));
+        Assert.Equal([true, false, false, false, false], segments.Select(segment => segment.IsChecked == true));
         notepad.Close();
     });
 

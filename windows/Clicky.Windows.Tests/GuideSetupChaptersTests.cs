@@ -85,7 +85,7 @@ public sealed class GuideSetupChaptersTests
             GuideTargetResolver resolver = new(() => [window], () => [Everywhere]);
             window.ShowPage(SettingsCatalog.ApiKeysPage);
             window.UpdateLayout();
-            foreach (ApiKeySlot slot in store.CurrentConfiguration.ApiKeySlots())
+            foreach (ApiKeySlot slot in store.CurrentConfiguration.ApiKeySlots().Where(slot => slot.SettingName != "dictation.api.apiKey")) // Moved to the custom API.
                 Assert.True(resolver.Resolve(GuideTarget.Element("Setting." + slot.SettingName)) is not null, $"{slot.SettingName}'s row isn't on the API keys page.");
             // Pick your AI's key step rings the answering API's row on the Answering page, scrolled into view.
             window.ShowPage(SettingsCatalog.AnsweringPage);

@@ -150,6 +150,54 @@ public sealed class ClickyConfiguration
         ];
     }
 
+    /// <summary>
+    /// The service doing <paramref name="job"/>, by its <c>meeting.transcription</c> name, or "" when this PC does it. One
+    /// place that reads the four settings a service can be switched on in.
+    /// </summary>
+    public string GetServiceFor(ServiceJob job)
+    {
+        static string FromSpeechModel(string speechModel) => speechModel switch
+        {
+            DictationSettings.NemotronSpeechModel => "",
+            DictationSettings.ApiSpeechModel => MeetingTranscriptionSettings.OpenAiCompatibleProvider,
+            _ => speechModel
+        };
+        return job switch
+        {
+            ServiceJob.Questions => FromSpeechModel(new DictationSettings { SpeechModel = Voice.SpeechService ?? "" }.GetSpeechModel()),
+            ServiceJob.Dictation => FromSpeechModel(Dictation.GetSpeechModel()),
+            ServiceJob.Meetings => Meeting.Transcription.GetProvider() is var provider && provider == MeetingTranscriptionSettings.LocalProvider ? "" : provider,
+            _ => Voice.GetVoiceService()
+        };
+    }
+
+    /// <summary>Hands <paramref name="job"/> to a service ("" gives it back to this PC).</summary>
+    public void SetServiceFor(ServiceJob job, string provider)
+    {
+        string speechModel = provider == MeetingTranscriptionSettings.OpenAiCompatibleProvider ? DictationSettings.ApiSpeechModel : provider;
+        switch (job)
+        {
+            case ServiceJob.Questions: Voice.SpeechService = speechModel; break;
+            case ServiceJob.Dictation: Dictation.SpeechModel = speechModel.Length > 0 ? speechModel : DictationSettings.NemotronSpeechModel; break;
+            case ServiceJob.Meetings: Meeting.Transcription.Provider = provider.Length > 0 ? provider : MeetingTranscriptionSettings.LocalProvider; break;
+            default: Voice.VoiceService = provider; break;
+        }
+    }
+
+    /// <summary>
+    /// One custom API instead of two: a transcription API set up for dictation before (<c>dictation.api</c>) moves to
+    /// <c>meeting.transcription.openAiCompatible</c>. Language, prompt and timeout stay. When the custom API already has its own
+    /// key, nothing moves and the old values are left in the file.
+    /// </summary>
+    public void MergeDictationApiIntoCustomApi()
+    {
+        DictationApiSettings old = Dictation.Api;
+        MeetingServiceSettings custom = Meeting.Transcription.OpenAiCompatible;
+        if (string.IsNullOrWhiteSpace(old.BaseUrl) || custom.HasKey) return;
+        (custom.BaseUrl, custom.Model, custom.ApiKey) = (old.BaseUrl, old.Model, old.ApiKey);
+        (old.BaseUrl, old.Model, old.ApiKey) = ("", "", "");
+    }
+
     internal static string ServicePropertyName(string provider) => provider switch
     {
         MeetingTranscriptionSettings.DeepgramProvider => "deepgram",
@@ -158,6 +206,15 @@ public sealed class ClickyConfiguration
         MeetingTranscriptionSettings.OpenAiCompatibleProvider => "openAiCompatible",
         _ => "geminiCompatible"
     };
+}
+
+/// <summary>What a paid service can do for Pointling: hear held-key questions, dictation or meetings, or speak the replies.</summary>
+public enum ServiceJob
+{
+    Questions,
+    Dictation,
+    Meetings,
+    Voice
 }
 
 /// <summary>One API key in the config: its JSON path (for messages), a title for Settings, and how to read and write it.</summary>
@@ -438,12 +495,25 @@ public sealed class DictationSettings
     public const string NemotronSpeechModel = "nemotron";
     public const string ApiSpeechModel = "api";
 
+    /// <summary>The services that hear a note live, by their <c>meeting.transcription</c> names.</summary>
+    public static readonly IReadOnlyList<string> LiveServiceSpeechModels =
+        [MeetingTranscriptionSettings.ElevenLabsProvider, MeetingTranscriptionSettings.AssemblyAiProvider, MeetingTranscriptionSettings.DeepgramProvider];
+
     /// <summary>
-    /// What hears the dictation: "nemotron" (the default, the same live model as push-to-talk: words appear as you speak) or
-    /// "api" (the transcription API in <see cref="Api"/>: the audio leaves this PC and the words appear when you stop). Any
-    /// other value (an older "parakeet" too) is Nemotron; when the API fails, Nemotron hears the note.
+    /// What hears the dictation: "nemotron" (the default, the same live model as push-to-talk: words appear as you speak),
+    /// "api" (the transcription API in <see cref="Api"/>: the audio leaves this PC and the words appear when you stop), or
+    /// "elevenlabs", "assemblyai" or "deepgram" (that service's live transcription, with its key, address and model from
+    /// <c>meeting.transcription</c>: the audio leaves this PC and the words appear as you speak). Any other value (an older
+    /// "parakeet" too) is Nemotron; when a service fails, Nemotron hears the note.
     /// </summary>
     public string SpeechModel { get; set; } = NemotronSpeechModel;
+
+    /// <summary>The <see cref="SpeechModel"/> as one of the choices; anything unknown is Nemotron.</summary>
+    public string GetSpeechModel()
+    {
+        string speechModel = SpeechModel.Trim().ToLowerInvariant();
+        return speechModel == ApiSpeechModel || LiveServiceSpeechModels.Contains(speechModel) ? speechModel : NemotronSpeechModel;
+    }
 
     public DictationApiSettings Api { get; set; } = new();
 }
@@ -485,6 +555,32 @@ public sealed class VoiceSettings
 
     /// <summary>Whisper GGML model name, downloaded on first use (for example "base.en", "small.en"); also Foundry's fallback.</summary>
     public string WhisperModel { get; set; } = "base.en";
+
+    /// <summary>
+    /// What hears a held-key question: "" (the default: the speech model on this PC), or a service as in
+    /// <c>dictation.speechModel</c>: "api" (the transcription API in <c>dictation.api</c>), "elevenlabs", "assemblyai" or
+    /// "deepgram" (with that service's key from <c>meeting.transcription</c>). The audio then leaves this PC; when the service
+    /// fails, the model on this PC hears the question.
+    /// </summary>
+    public string SpeechService { get; set; } = "";
+
+    /// <summary>The services that can speak the replies, by their <c>meeting.transcription</c> names.</summary>
+    public static readonly IReadOnlyList<string> VoiceServices =
+        [MeetingTranscriptionSettings.ElevenLabsProvider, MeetingTranscriptionSettings.DeepgramProvider, MeetingTranscriptionSettings.OpenAiCompatibleProvider];
+
+    /// <summary>
+    /// "" (the default: <see cref="VoiceEngine"/> speaks, on this PC), or "elevenlabs", "deepgram" or "openai-compatible": that
+    /// service speaks the replies, with its key, address, voice and voice model from <c>meeting.transcription</c>. Each reply's text then leaves
+    /// this PC and is billed by the service; when it fails, Kokoro speaks.
+    /// </summary>
+    public string VoiceService { get; set; } = "";
+
+    /// <summary>The <see cref="VoiceService"/> as one of <see cref="VoiceServices"/>, or "" for the voice on this PC.</summary>
+    public string GetVoiceService()
+    {
+        string service = (VoiceService ?? "").Trim().ToLowerInvariant();
+        return VoiceServices.Contains(service) ? service : "";
+    }
 
     /// <summary>Kokoro-82M (in-process, KokoroSharp, ONNX on the CPU) voice name, used unless Woof Juno speaks, e.g. "af_heart", "am_michael", "bf_emma" (the .npy files in the voices folder).</summary>
     public string KokoroVoice { get; set; } = "af_heart";

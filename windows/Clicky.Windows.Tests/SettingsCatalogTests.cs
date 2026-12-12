@@ -19,11 +19,13 @@ public sealed class SettingsCatalogTests
     {
         List<string> configurationPaths = [];
         CollectSettablePaths(typeof(ClickyConfiguration), "", configurationPaths);
-        string[] nonKeyPaths = Catalog.Where(setting => setting.Kind != SettingKind.Key).Select(setting => setting.JsonPath).ToArray();
+        // The "service.…" switches are a second way to set who does a job, not a property of their own.
+        string[] nonKeyPaths = Catalog.Where(setting => setting.Kind != SettingKind.Key && !setting.JsonPath.StartsWith("service."))
+            .Select(setting => setting.JsonPath).ToArray();
 
         Assert.Equal(configurationPaths.Where(path => !path.EndsWith(".apiKey")).Order(), nonKeyPaths.Order());
-        Assert.Equal(new ClickyConfiguration().ApiKeySlots().Select(slot => slot.SettingName),
-            Catalog.Where(setting => setting.Page == SettingsCatalog.ApiKeysPage).Select(setting => setting.JsonPath));
+        Assert.Equal(new ClickyConfiguration().ApiKeySlots().Select(slot => slot.SettingName).Order(),
+            Catalog.Where(setting => setting.Kind == SettingKind.Key && setting.Page == SettingsCatalog.ApiKeysPage).Select(setting => setting.JsonPath).Order());
         Assert.All(Catalog.Where(setting => setting.Kind == SettingKind.Key), keySetting => Assert.EndsWith(".apiKey", keySetting.JsonPath));
         Assert.All(Catalog, setting => Assert.Contains(setting.Page, SettingsCatalog.Pages));
         Assert.All(Catalog, setting => Assert.False(string.IsNullOrWhiteSpace(setting.Help)));
@@ -37,7 +39,8 @@ public sealed class SettingsCatalogTests
         string configurationFilePath = Path.Combine(configurationFolder, ClickyConfigurationStore.ConfigurationFileName);
         try
         {
-            foreach (SettingDescriptor setting in Catalog)
+            // The old dictation API's address, model and key move to the custom API when the file is read, so they don't come back.
+            foreach (SettingDescriptor setting in Catalog.Where(setting => setting.JsonPath is not ("dictation.api.baseUrl" or "dictation.api.model" or "dictation.api.apiKey")))
             {
                 if (File.Exists(configurationFilePath)) File.Delete(configurationFilePath);
                 using ClickyConfigurationStore store = ClickyConfigurationStore.LoadOrCreate(configurationFilePath);
@@ -47,7 +50,7 @@ public sealed class SettingsCatalogTests
                 using ClickyConfigurationStore reloadedStore = ClickyConfigurationStore.LoadOrCreate(configurationFilePath);
 
                 Assert.True(Equals(changedValue, setting.Get(reloadedStore.CurrentConfiguration)), $"{setting.JsonPath} did not round-trip");
-                Assert.True(setting.IsShown(reloadedStore.CurrentConfiguration) || setting.Page == SettingsCatalog.MeetingsPage);
+                Assert.True(setting.IsShown(reloadedStore.CurrentConfiguration) || setting.JsonPath.Contains(".voice")); // A service without a voice has no voice fields.
             }
         }
         finally
@@ -75,23 +78,44 @@ public sealed class SettingsCatalogTests
     }
 
     [Fact]
-    public void MeetingServiceFields_ShowOnlyForTheSelectedService_AndThePriceFollows()
+    public void AService_IsOfferedForAJobOnceItsKeyIsSavedAndCanDoIt_AndGivesItsJobsBackWhenTheKeyGoes()
     {
         ClickyConfiguration configuration = new();
-        string[] ShownMeetingPaths() => Catalog.Where(setting => setting.Page == SettingsCatalog.MeetingsPage && setting.IsShown(configuration))
-            .Select(setting => setting.JsonPath).ToArray();
-        SettingDescriptor serviceSetting = Catalog.Single(setting => setting.JsonPath == "meeting.transcription.provider");
+        SettingDescriptor Setting(string jsonPath) => Catalog.Single(setting => setting.JsonPath == jsonPath);
+        string[] Offered(string jsonPath) => Setting(jsonPath).ChoicesFor!(configuration).Select(choice => choice.Label).ToArray();
+        SettingDescriptor meetings = Setting("meeting.transcription.provider");
+        SettingDescriptor deepgramKey = Setting("meeting.transcription.deepgram.apiKey");
+        SettingDescriptor deepgramSpeaks = Setting("service.deepgram.voice");
 
-        Assert.DoesNotContain(ShownMeetingPaths(), path => path.Contains("deepgram"));
-        Assert.StartsWith("Free", serviceSetting.Note!(configuration));
+        Assert.Equal(["This PC (free)"], Offered("meeting.transcription.provider"));
+        Assert.StartsWith(SettingsCatalog.AddServiceNote + " Free", meetings.Note!(configuration));
+        Assert.False(deepgramSpeaks.IsEnabled!(configuration));
 
-        configuration.Meeting.Transcription.Provider = "deepgram";
+        deepgramKey.Set(configuration, "dpapi:deepgram-test-key"); // Not checked yet: offered for everything it might do.
+        Assert.Equal(["This PC (free)", "Deepgram"], Offered("meeting.transcription.provider"));
+        Assert.Equal(["This PC (free)", "Deepgram"], Offered("voice.voiceService"));
+        Assert.Equal("", deepgramKey.Note!(configuration));
 
-        Assert.Equal(["meeting.transcription.deepgram.apiKey", "meeting.transcription.deepgram.model", "meeting.transcription.deepgram.baseUrl"],
-            ShownMeetingPaths().Where(path => path.Contains("deepgram")));
-        Assert.DoesNotContain(ShownMeetingPaths(), path => path.Contains("assemblyAi"));
-        Assert.Contains("$0.29", serviceSetting.Note!(configuration));
-        Assert.Equal("API key", Catalog.Single(setting => setting.Page == SettingsCatalog.MeetingsPage && setting.JsonPath.EndsWith("deepgram.apiKey")).Label);
+        ServiceCheck.Remember(ServiceCheck.Signature("deepgram", configuration.Meeting.Transcription.Deepgram), new(true, "Works (model nova-3).", false, "No voice on this plan."));
+        Assert.Equal(["This PC (free)", "Deepgram"], Offered("dictation.speechModel"));
+        Assert.Equal(["This PC (free)"], Offered("voice.voiceService"));
+        Assert.False(deepgramSpeaks.IsEnabled!(configuration));
+        Assert.Contains("No voice on this plan.", deepgramKey.Note!(configuration));
+
+        Setting("service.deepgram.meetings").Set(configuration, true);
+        Setting("service.deepgram.dictation").Set(configuration, true);
+        Assert.Equal(("deepgram", "deepgram"), (configuration.Meeting.Transcription.Provider, configuration.Dictation.SpeechModel));
+        Assert.Contains("$0.29", meetings.Note!(configuration));
+        Setting("service.assemblyAi.meetings").Set(configuration, false); // Not AssemblyAI's job to give back.
+        Assert.Equal("deepgram", meetings.Get(configuration));
+
+        deepgramKey.Set(configuration, "");
+        Assert.Equal(("local", "nemotron"), (configuration.Meeting.Transcription.Provider, configuration.Dictation.SpeechModel));
+        Assert.DoesNotContain(Catalog, setting => setting.JsonPath == "service.assemblyAi.voice"); // AssemblyAI has no voice.
+        Assert.True(Setting("voice.kokoroSpeed").IsAdvanced);
+        Assert.False(Setting("voice.voiceService").IsAdvanced);
+        Assert.False(Setting("meeting.transcription.openAiCompatible.baseUrl").IsAdvanced); // The custom API needs its address up front.
+        Assert.True(Setting("meeting.transcription.elevenLabs.voiceModel").IsAdvanced);
     }
 
     [Fact]
@@ -221,16 +245,16 @@ public sealed class SettingsCatalogTests
     [Fact]
     public void KeySettings_ReadAndWriteTheSlotOfTheConfigurationTheyAreGiven()
     {
-        SettingDescriptor keySetting = Catalog.Single(setting => setting.Page == SettingsCatalog.ApiKeysPage && setting.JsonPath == "dictation.api.apiKey");
+        SettingDescriptor keySetting = Catalog.Single(setting => setting.Page == SettingsCatalog.ApiKeysPage && setting.JsonPath == "meeting.transcription.geminiCompatible.apiKey");
         ClickyConfiguration first = new();
         ClickyConfiguration second = new();
 
         keySetting.Set(second, "dpapi:abc");
 
         Assert.Equal("", keySetting.Get(first));
-        Assert.Equal("dpapi:abc", second.Dictation.Api.ApiKey);
-        Assert.Equal("dictation.api.apiKey", keySetting.KeySlotIn(second).SettingName);
-        Assert.Equal("Dictation API", keySetting.Label);
+        Assert.Equal("dpapi:abc", second.Meeting.Transcription.GeminiCompatible.ApiKey);
+        Assert.Equal("meeting.transcription.geminiCompatible.apiKey", keySetting.KeySlotIn(second).SettingName);
+        Assert.Equal("Meetings: Gemini-compatible", keySetting.Label);
     }
 
     // ---- helpers ----

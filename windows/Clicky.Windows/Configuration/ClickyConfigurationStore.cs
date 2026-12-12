@@ -240,8 +240,12 @@ public sealed class ClickyConfigurationStore : IDisposable
 
     // A literal "null" falls back to defaults rather than failing (an empty file is a parse error, as before). Keys this build
     // no longer has (say "textToSpeech" or "assemblyAiApiKey" from older builds) are ignored.
-    internal static ClickyConfiguration ParseConfigurationJson(string configurationJson) =>
-        JsonSerializer.Deserialize<ClickyConfiguration>(configurationJson, ConfigurationJsonSerializerOptions) ?? new ClickyConfiguration();
+    internal static ClickyConfiguration ParseConfigurationJson(string configurationJson)
+    {
+        ClickyConfiguration configuration = JsonSerializer.Deserialize<ClickyConfiguration>(configurationJson, ConfigurationJsonSerializerOptions) ?? new ClickyConfiguration();
+        configuration.MergeDictationApiIntoCustomApi();
+        return configuration;
+    }
 
     internal static string SerializeConfigurationJson(ClickyConfiguration clickyConfiguration)
     {
