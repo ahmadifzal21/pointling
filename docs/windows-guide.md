@@ -4,12 +4,8 @@ Pointling is an AI companion that sits next to your cursor. You hold a key and a
 at your monitors, answers out loud, flies its blue cursor to what it's talking about, draws on the screen as it explains,
 and can walk you through a task one step at a time.
 
-Pointling is an unofficial Windows port of [Clicky](https://github.com/farzaa/clicky), the open-source macOS app created
-by Farza. It is not made by, affiliated with or endorsed by Farza, Humansongs, Inc. or HeyClicky.
-
-The idea, the blue-cursor companion, the voice prompt it started from and the pointing format all come from Farza's work
-(MIT). This project ports it to Windows and adds walkthroughs, drawing, tools and local speech. Earlier builds of this
-port were called "Clicky"; some folder names on your PC still are (see [Files Pointling keeps](#9-files-pointling-keeps)).
+Pointling started as a Windows port of an open-source Mac app ([CREDITS.md](../CREDITS.md)) and adds walkthroughs,
+drawing, tools and local speech. Earlier builds were called "Clicky"; some folder names on your PC still are (see [Files Pointling keeps](#9-files-pointling-keeps)).
 
 **Contents**
 
@@ -514,6 +510,5 @@ Pull requests are welcome. Please keep the safety rules in [section 8](#8-privac
 
 ---
 
-Pointling is an unofficial Windows port of [Clicky](https://github.com/farzaa/clicky), the open-source macOS app created
-by [Farza](https://github.com/farzaa); the original Mac app lives there. Pointling's code is open source under the MIT License;
+Pointling's code is open source under the MIT License;
 the models it downloads keep their own licences ([CREDITS.md](../CREDITS.md)). See [LICENSE](../LICENSE).

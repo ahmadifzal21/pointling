@@ -56,13 +56,13 @@ public sealed class TrayMenuAndIconCoverageTests
     });
 
     [Fact]
-    public void AboutPointling_ShowsTheUnofficialPortLinesReadOnly() => RunWithMenu(rig =>
+    public void AboutPointling_ShowsTheNotAffiliatedLinesReadOnly() => RunWithMenu(rig =>
     {
         System.Windows.Forms.ToolStripMenuItem aboutItem = Item(rig.Menu, "About Pointling");
 
         Assert.Equal(TrayContextMenu.AboutLines, aboutItem.DropDownItems.Cast<System.Windows.Forms.ToolStripItem>().Select(item => item.Text));
         Assert.All(aboutItem.DropDownItems.Cast<System.Windows.Forms.ToolStripItem>(), item => Assert.False(item.Enabled));
-        Assert.Contains("not made by, affiliated with or endorsed by Farza, Humansongs, Inc. or HeyClicky", TrayContextMenu.AboutLines[1]);
+        Assert.Contains("not made by, affiliated with or endorsed by Humansongs, Inc. or HeyClicky", TrayContextMenu.AboutLines[1]);
         Assert.Equal("Licence: MIT. Models keep their own licences (see CREDITS.md).", TrayContextMenu.AboutLines[2]);
     });
 
