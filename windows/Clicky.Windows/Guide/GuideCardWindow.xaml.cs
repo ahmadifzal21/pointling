@@ -35,8 +35,9 @@ internal sealed record GuideCardContent(string ChapterName, GuideStep Step, stri
 }
 
 /// <summary>
-/// The guide's card. Like <see cref="ResultCardWindow"/> it takes clicks but never focus and stays out of screenshots. It
-/// materializes from its target's side, glides from where it is to each new place, cross-fades its text and eases its height,
+/// The guide's card: an ordinary window that shows without taking focus and stays out of screenshots. It is not topmost, so
+/// the tray flyout, the tray menu and the buddy all come in front of it, and clicking it brings it back. It rises into its
+/// place, glides when its height moves its top, cross-fades its text and eases its height,
 /// all on one critically damped spring and all interruptible (no animation starts from a fixed value, so fast Next/Back
 /// clicks stay continuous). With Windows animations off it only cross-fades.
 /// </summary>
@@ -58,7 +59,6 @@ internal sealed partial class GuideCardWindow : Window
     private bool areKeysLit;
     private string? closeLabel;
     private string? actionId;
-    private GuideCardSide? side;
     private (int Left, int Top) glideFrom;
     private (int Left, int Top) glideTo;
 
@@ -170,13 +170,9 @@ internal sealed partial class GuideCardWindow : Window
         foreach (Border keyCap in keyCaps) KeyCapVisual.SetLit(keyCap, isLit, this);
     }
 
-    /// <summary>
-    /// Puts the card at a physical-pixel top-left. The first time it materializes there from <paramref name="targetSide"/>
-    /// (the side of the target it sits on); after that it glides from where it is now.
-    /// </summary>
-    public void MoveTo(int left, int top, GuideCardSide? targetSide)
+    /// <summary>Puts the card at a physical-pixel top-left. The first time it rises into place there; after that it glides.</summary>
+    public void MoveTo(int left, int top)
     {
-        side = targetSide;
         if (!IsPlaced)
         {
             IsPlaced = true;
@@ -330,19 +326,12 @@ internal sealed partial class GuideCardWindow : Window
     }
 
     /// <summary>
-    /// Entrance: fades in while scaling up from 96 % around the edge that faces the target and moving in from it. Exit: the same
-    /// path back. Reduced motion: the fade alone. No animation sets a start value, so an exit can interrupt an entrance.
+    /// Entrance: fades in while scaling up from 96 % around its bottom edge and rising into place. Exit: the same path back. Reduced motion: the fade alone. No animation sets a start value, so an exit can interrupt an entrance.
     /// </summary>
     private void AnimateShell(bool isEntering, Action? whenDone)
     {
-        (double offsetX, double offsetY, Point origin) = side switch
-        {
-            GuideCardSide.Below => (0.0, -EnterOffsetDips, new Point(0.5, 0)),
-            GuideCardSide.Left => (EnterOffsetDips, 0.0, new Point(1, 0.5)),
-            GuideCardSide.Right => (-EnterOffsetDips, 0.0, new Point(0, 0.5)),
-            _ => (0.0, EnterOffsetDips, new Point(0.5, 1)) // Above a target, or a card with no target: it rises into place.
-        };
-        CardShell.RenderTransformOrigin = origin;
+        (double offsetX, double offsetY) = (0.0, EnterOffsetDips);
+        CardShell.RenderTransformOrigin = new Point(0.5, 1);
         if (isEntering)
         {
             CardShell.Opacity = 0;
@@ -374,7 +363,7 @@ internal sealed partial class GuideCardWindow : Window
     /// <summary>Physical pixels, like the companion panel: WPF's Left/Top are DIPs of whichever monitor the window is on.</summary>
     private void SetScreenPosition(int left, int top)
     {
-        SetWindowPos(new WindowInteropHelper(this).EnsureHandle(), HwndTopmost, left, top, 0, 0, SwpNoSize | SwpNoActivate);
+        SetWindowPos(new WindowInteropHelper(this).EnsureHandle(), IntPtr.Zero, left, top, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
         ScreenPosition = (left, top);
     }
 
@@ -386,15 +375,14 @@ internal sealed partial class GuideCardWindow : Window
     {
         base.OnSourceInitialized(eventArgs);
         IntPtr handle = new WindowInteropHelper(this).Handle;
-        SetWindowLong(handle, GwlExStyle, GetWindowLong(handle, GwlExStyle) | WsExNoActivate | WsExToolWindow);
+        SetWindowLong(handle, GwlExStyle, GetWindowLong(handle, GwlExStyle) | WsExToolWindow); // Activatable: a click brings it to the front.
         Overlay.CaptureExclusion.Register(this, "guide card");
     }
 
     private const int GwlExStyle = -20;
-    private const int WsExNoActivate = 0x08000000;
     private const int WsExToolWindow = 0x00000080;
-    private static readonly IntPtr HwndTopmost = new(-1);
     private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
 
     [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowLong(IntPtr handle, int index);

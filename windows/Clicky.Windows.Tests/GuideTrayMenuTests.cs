@@ -112,6 +112,7 @@ public sealed class GuideTrayMenuTests
         Assert.False(menu.Visible); // The user opens it: the guide shows the way.
         Assert.True(presenter.IsFollowingTray);
         Assert.Equal(["116,39976 Click here"], points); // The ^ first.
+        (int, int) home = presenter.Card!.ScreenPosition;
 
         where = new TrayIconLocation(new PixelRect(200, 39000, 232, 39032), null); // The user opened the flyout.
         PumpUntil(() => points.Count == 2);
@@ -121,9 +122,7 @@ public sealed class GuideTrayMenuTests
         Assert.True(menu.Visible);
         PumpUntil(() => points.Count == 3);
         Assert.EndsWith(" Click here", points[2]);
-        System.Drawing.Rectangle row = menu.RectangleToScreen(menu.Items[1].Bounds);
-        (int left, _) = presenter.Card!.ScreenPosition;
-        Assert.True(left + 24 + presenter.Card.CardSize.Width <= row.Left, "The card sits left of the menu, not over it.");
+        Assert.Equal(home, presenter.Card!.ScreenPosition); // The buddy moved; the card stayed in its corner.
 
         runner.Next();
         Assert.False(menu.Visible);

@@ -113,7 +113,7 @@ public sealed class GuideCardWindowTests
 
         card.ShowStep(Content(HoldStep with { Action = new GuideAction("Open Notepad", GuideActionIds.OpenNotepad) }), celebrate: false);
         Assert.Equal((Visibility.Visible, "Open Notepad"), (card.ActionButton.Visibility, card.ActionButton.Content));
-        card.MoveTo(-30000, -30000, null);
+        card.MoveTo(-30000, -30000);
         card.UpdateLayout();
         // On its own line above Back, Skip chapter and Next, so none of them is squeezed.
         foreach (Button button in new[] { card.BackButton, card.SkipButton, card.ActionButton, card.NextButton })
@@ -149,7 +149,7 @@ public sealed class GuideCardWindowTests
         Assert.Equal(["Claude Code, Main", "Codex, Not installed", "API key", "No backup"], card.ChoiceButtons.Select(AutomationProperties.GetName));
         Assert.Equal([false, true, true, true], card.ChoiceButtons.Select(button => button.IsEnabled)); // A missing state is a plain choice.
         Assert.Equal(Visibility.Visible, card.ChoicesPanel.Visibility);
-        card.MoveTo(-30000, -30000, null);
+        card.MoveTo(-30000, -30000);
         card.UpdateLayout();
         foreach (Button button in card.ChoiceButtons.Concat([card.BackButton, card.SkipButton, card.ActionButton, card.NextButton]))
             Assert.True(button.RenderSize.Width + button.Margin.Left + button.Margin.Right >= button.DesiredSize.Width - 0.5, $"{AutomationProperties.GetName(button)} is squeezed.");
@@ -230,24 +230,20 @@ public sealed class GuideCardWindowTests
         foreach (Window card in new Window[] { translucent, solid, highContrast }) card.Close();
     });
 
-    [Theory]
-    [InlineData((int)GuideCardSide.Above)]
-    [InlineData((int)GuideCardSide.Below)]
-    [InlineData((int)GuideCardSide.Left)]
-    [InlineData((int)GuideCardSide.Right)]
-    [InlineData(-1)] // No target.
-    public void TheCard_MaterializesFromItsTargetsSide_ThenGlidesFromWhereItIs(int sideNumber) => StaTestThread.Run(() =>
+    [Fact]
+    public void TheCard_RisesIntoPlace_ThenGlidesFromWhereItIs_AndIsAnOrdinaryWindowAClickBringsForward() => StaTestThread.Run(() =>
     {
-        GuideCardSide? side = sideNumber < 0 ? null : (GuideCardSide)sideNumber;
         GuideCardWindow card = new(Animated);
         card.ShowStep(Content(HoldStep), celebrate: false);
         Assert.False(card.IsPlaced);
 
-        card.MoveTo(-30000, -30000, side);
+        card.MoveTo(-30000, -30000);
         Assert.True(card.IsPlaced && card.IsVisible);
+        Assert.False(card.Topmost); // The tray flyout and menu open in front of it.
+        Assert.Equal(0, GuideUiTestKit.GetWindowLong(new System.Windows.Interop.WindowInteropHelper(card).Handle, -20) & 0x08000000); // Clicking activates it.
         Assert.Equal((-30000, -30000), card.ScreenPosition);
         Assert.True(card.CardShell.HasAnimatedProperties);
-        card.MoveTo(-29800, -29900, side);
+        card.MoveTo(-29800, -29900);
         Assert.True(GuideUiTestKit.PumpUntil(() => card.ScreenPosition == (-29800, -29900)));
         card.Close();
     });
@@ -257,9 +253,9 @@ public sealed class GuideCardWindowTests
     {
         GuideCardWindow card = new(ReducedMotion);
         card.ShowStep(Content(HoldStep), celebrate: false);
-        card.MoveTo(-30000, -30000, GuideCardSide.Above);
+        card.MoveTo(-30000, -30000);
         Assert.False(card.ShellScale.HasAnimatedProperties);
-        card.MoveTo(-29000, -29500, GuideCardSide.Above);
+        card.MoveTo(-29000, -29500);
         Assert.Equal((-29000, -29500), card.ScreenPosition);
         bool closed = false;
         card.Closed += (_, _) => closed = true;
@@ -272,7 +268,7 @@ public sealed class GuideCardWindowTests
     {
         GuideCardWindow card = new(Animated);
         card.ShowStep(Content(HoldStep), celebrate: false);
-        card.MoveTo(-30000, -30000, GuideCardSide.Below);
+        card.MoveTo(-30000, -30000);
         bool closed = false;
         card.Closed += (_, _) => closed = true;
         card.Dismiss();
@@ -304,4 +300,6 @@ internal static class GuideUiTestKit
         }
         return true;
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] internal static extern int GetWindowLong(IntPtr handle, int index);
 }
