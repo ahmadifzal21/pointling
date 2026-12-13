@@ -206,13 +206,12 @@ internal sealed class GuidePresenter
 
     private void PlaceCard()
     {
-        if ((spot?.Monitor ?? resolver.PrimaryMonitor) is not { } monitor) return;
+        // One fixed home, the main monitor's bottom-right corner: the buddy flies to each target, the card stays put.
+        if (resolver.PrimaryMonitor is not { } monitor) return;
         double scale = monitor.DpiScaleX;
         Size cardSize = Card!.CardSize;
-        // Beside an open tray menu, not over it.
-        GuideCardSide preferred = runner.CurrentStep!.Target.Kind == GuideTargetKind.TrayMenuItem ? GuideCardSide.Left : GuideCardSide.Above;
-        (int left, int top, GuideCardSide? side) = GuideCardPlacement.Place(monitor.WorkArea, spot?.Bounds,
-            (int)Math.Ceiling(cardSize.Width * scale), (int)Math.Ceiling(cardSize.Height * scale), preferred, (int)Math.Round(CardGapDips * scale));
-        Card.MoveTo(left - (int)Math.Round(Card.ShadowMargin.Left * scale), top - (int)Math.Round(Card.ShadowMargin.Top * scale), side);
+        (int left, int top) = GuideCardPlacement.Corner(monitor.WorkArea, (int)Math.Ceiling(cardSize.Width * scale),
+            (int)Math.Ceiling(cardSize.Height * scale), (int)Math.Round(CardGapDips * scale));
+        Card.MoveTo(left - (int)Math.Round(Card.ShadowMargin.Left * scale), top - (int)Math.Round(Card.ShadowMargin.Top * scale));
     }
 }

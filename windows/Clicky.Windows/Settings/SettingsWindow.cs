@@ -35,6 +35,7 @@ internal sealed class SettingsWindow : Window
     internal static ServiceChecker? CheckService;
 
     private static SettingsWindow? openWindow;
+    private static readonly HashSet<string> checksRunning = [];
 
     private readonly ClickyConfigurationStore configurationStore;
     private readonly ApiKeyTester? apiKeyTester;
@@ -427,8 +428,22 @@ internal sealed class SettingsWindow : Window
             if (setting.ServiceProvider is not { } provider || CheckService is not { } checkService) return;
             if (configuration.Meeting.Transcription.GetService(provider) is not { HasKey: true } service) return;
             string signature = ServiceCheck.Signature(provider, service);
-            if (signature == triedSignature || ServiceCheck.Result(provider, configuration) is not null) return;
+            if (ServiceCheck.Result(provider, configuration) is not null)
+            {
+                if (messageText.Text == Checking) ShowMessage(messageText, null); // A check another page's row started has ended.
+                return;
+            }
+            if (signature == triedSignature)
+            {
+                if (messageText.Text == Checking && !checksRunning.Contains(signature)) ShowMessage(messageText, "Couldn't check the key.");
+                return;
+            }
             triedSignature = signature;
+            if (!checksRunning.Add(signature))
+            {
+                ShowMessage(messageText, Checking, isError: false); // Rows are rebuilt on a page change: the first row's check is still out.
+                return;
+            }
             isChecking = true;
             ShowMessage(messageText, Checking, isError: false);
             try
@@ -442,6 +457,7 @@ internal sealed class SettingsWindow : Window
                 ShowMessage(messageText, "Couldn't check the key.");
             }
             isChecking = false;
+            checksRunning.Remove(signature);
             ApplyConfiguration(configurationStore.CurrentConfiguration); // The result changes what is offered, here and on the other pages.
         }
         if (setting.ServiceProvider is { } serviceProvider)

@@ -163,7 +163,7 @@ public sealed class GuidePresenterTests
     }
 
     [Fact]
-    public void AStepWithATarget_FliesTheBuddyThere_RingsIt_AndPutsTheCardAboveIt() => StaTestThread.Run(() =>
+    public void AStepWithATarget_FliesTheBuddyThere_RingsIt_AndLeavesTheCardInItsCorner() => StaTestThread.Run(() =>
     {
         Rig rig = new();
         rig.Presenter.HandleSignal(new GuideSignal.ShortcutHeld(true)); // No card yet: nothing to light.
@@ -174,9 +174,9 @@ public sealed class GuidePresenterTests
         Assert.Equal(("Welcome", "In your tray"), (rig.Card.ChapterText.Text, rig.Card.TitleText.Text));
         Assert.True(rig.Card.IsPlaced);
         (int left, int top) = rig.Card.ScreenPosition;
-        Assert.True(top + 24 + rig.Card.CardSize.Height <= -28960 - 12, "The card sits above the tray icon.");
+        Assert.Equal(-28080 - 12, left + 24 + (int)Math.Ceiling(rig.Card.CardSize.Width));
+        Assert.Equal(-30000 + 1032 - 12, top + 24 + (int)Math.Ceiling(rig.Card.CardSize.Height));
         Assert.Equal(TimeSpan.FromSeconds(20), rig.Presenter.RedrawInterval);
-        Assert.True(left + 24 + rig.Card.CardSize.Width <= -28080);
 
         rig.Presenter.HandleSignal(new GuideSignal.ShortcutHeld(true));
         Assert.Same(rig.Card.FindResource("DS.Accent"), rig.Card.KeyCaps[0].Background);
