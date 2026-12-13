@@ -3,9 +3,6 @@
 An AI companion that lives next to your cursor. Hold a key, ask about what's on your screen, and Pointling answers out loud,
 flies its cursor to the right button, draws on your screen, and walks you through a task one click at a time.
 
-Pointling is an unofficial Windows port of [Clicky](https://github.com/farzaa/clicky), the open-source macOS app created by
-Farza. It is not made by, affiliated with or endorsed by Farza, Humansongs, Inc. or HeyClicky.
-
 [![Download Pointling for Windows](docs/download-for-windows.svg)](https://github.com/ahmadifzal21/pointling-releases/releases/latest/download/PointlingApp-win-Setup.exe)
 &nbsp; [All versions and what's new](https://github.com/ahmadifzal21/pointling/releases)
 
@@ -23,11 +20,7 @@ You need:
 - about 1.2 GB downloaded at first start (the speech models)
 - an existing Claude or ChatGPT plan, or an API key
 
-> **Credit.** Clicky was created by **Farza** ([@farzaa](https://github.com/farzaa)), who open-sourced the macOS app under
-> the MIT license: **[github.com/farzaa/clicky](https://github.com/farzaa/clicky)**. This project started from his code
-> and ports it to Windows (in [`windows/`](windows/), a WPF / .NET 10 tray app). Thank you, Farza.
->
-> Earlier builds of this port were published under the name "Clicky". The data folders on your PC keep that name
+> Earlier builds were published under the name "Clicky". The data folders on your PC keep that name
 > (`%APPDATA%\Clicky`, `%LOCALAPPDATA%\Clicky`), so settings, history and models carry over.
 
 ## What Pointling does
@@ -65,6 +58,11 @@ you prefer it.
 | Dictation: clean-up | Qwen 2.5 1.5B ("Lighter": Qwen 2.5 0.5B) | none |
 | Meeting transcripts | Whisper base.en, with Silero VAD and CAM++ | ElevenLabs, AssemblyAI, Deepgram, or an OpenAI- or Gemini-compatible service |
 | Answering your questions | a model served on your own PC through an OpenAI-compatible address (the tour's "Local" preset; it must be able to read images) | Claude Code, Codex, or an API key (OpenAI, Anthropic, OpenRouter) |
+
+**One part is not open source.** Pointling's code is MIT, and every default model is under an open licence, except
+the Woof Juno voice. The setup tour offers Woof Juno, and it is under the Underdog Non-Commercial License 1.0: free for
+personal, non-commercial use with credit, not for use by or for a company. Pick Kokoro (Apache-2.0) in the tour or under
+Settings > Voice for a fully open setup. Details are in [CREDITS.md](CREDITS.md).
 
 To run Pointling with **nothing leaving your PC**, pick the Local preset for the answering AI and keep every other part
 on its default.
@@ -142,8 +140,8 @@ restored.
 
 ## On a Mac
 
-This repository holds only the Windows port. For the Mac app, see Farza's
-[Clicky repository](https://github.com/farzaa/clicky).
+Pointling is a Windows app (in [`windows/`](windows/), WPF / .NET 10). The open-source Mac app it started from is
+named in [CREDITS.md](CREDITS.md).
 
 ## The models Pointling uses
 
@@ -256,7 +254,7 @@ redistributable" components: the build copies Microsoft's C++ runtime from there
 ## Documentation
 
 - [docs/windows-guide.md](docs/windows-guide.md): the complete guide to Pointling.
-- [windows/archive/PORTING-PLAN.md](windows/archive/PORTING-PLAN.md): how each part of Farza's Mac app maps to its Windows
+- [windows/archive/PORTING-PLAN.md](windows/archive/PORTING-PLAN.md): how each part of the original Mac app maps to its Windows
   counterpart.
 - [AGENTS.md](AGENTS.md): architecture notes for coding agents (Claude Code, Codex) working on this repo.
 
@@ -272,7 +270,8 @@ model, voice, dataset and library Pointling uses, with its license.
 Pointling's code is open source under the [MIT License](LICENSE); models it downloads have their own licenses listed
 in [CREDITS.md](CREDITS.md), a few of which (Woof Juno) restrict how you may use them.
 
-- [LICENSE](LICENSE) carries Farza's copyright notice too, for the parts that come from his Clicky.
+- [LICENSE](LICENSE) carries a second copyright notice, for the parts that come from the Mac app Pointling started
+  from ([CREDITS.md](CREDITS.md)).
 - Libraries keep their own licenses as well ([CREDITS.md](CREDITS.md), [LICENSE-APACHE](LICENSE-APACHE)).
 - Version 1.1.0 was released under PolyForm Noncommercial 1.0.0; from 1.1.1 Pointling is MIT.
 

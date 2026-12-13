@@ -5,6 +5,15 @@ under open licenses.
 
 Pointling's own code is MIT ([LICENSE](LICENSE)); each model and library below keeps its own licence.
 
+## Where Pointling came from
+
+Pointling started as an unofficial Windows port of [Clicky](https://github.com/farzaa/clicky), the open-source macOS
+app created by **Farza** ([@farzaa](https://github.com/farzaa)), who released it under the MIT license. The idea, the
+blue-cursor companion, the voice prompt Pointling's started from and the pointing format come from his work, and
+[LICENSE](LICENSE) carries his copyright notice. Thank you, Farza.
+
+Pointling is not made by, affiliated with or endorsed by Farza, Humansongs, Inc. or HeyClicky.
+
 ## Voices (text to speech)
 
 | What | From | License | Used for |

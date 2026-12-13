@@ -29,8 +29,8 @@ internal sealed class TrayContextMenu : IDisposable
     /// <summary>"About Pointling": read-only lines saying whose app this is not, and under which licences it ships.</summary>
     internal static readonly string[] AboutLines =
     [
-        "Pointling is an unofficial Windows port of Clicky, the open-source macOS app created by Farza.",
-        "It is not made by, affiliated with or endorsed by Farza, Humansongs, Inc. or HeyClicky.",
+        "Pointling is an independent open-source app for Windows.",
+        "It is not made by, affiliated with or endorsed by Humansongs, Inc. or HeyClicky.",
         "Licence: MIT. Models keep their own licences (see CREDITS.md).",
         "LICENSE, NOTICE and CREDITS.md are in Pointling's install folder.",
     ];
