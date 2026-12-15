@@ -87,6 +87,12 @@ internal sealed class TypedScreenQuestionRunner(
     /// <summary>Whether to read the text in the screenshots with OCR (config readScreenText, SN-1).</summary>
     public Func<bool> ShouldReadScreenText { get; set; } = () => true;
 
+    /// <summary>
+    /// Whether a turn is spoken, read once when it starts. Off while meeting notes run: the call would hear Pointling, so the
+    /// answer only shows (no waiting phrase, no error line).
+    /// </summary>
+    public Func<bool> ShouldSpeak { get; set; } = () => true;
+
     /// <summary>Whether the last question was spoken; a walkthrough's follow-ups carry it on.</summary>
     private bool lastQuestionWasVoice = true;
 
@@ -379,8 +385,9 @@ internal sealed class TypedScreenQuestionRunner(
             foreach ((string _, Action run) in clickedSideEffects) run();
         }
         (CompanionChatRequest Request, RoutedChatResponse Response)? turnToSave = null;
+        ITextToSpeechSpeaker? speaker = ShouldSpeak() ? textToSpeechSpeaker : null; // Null: ReplyPlayback shows the reply silently.
         Action logFirstSound = () => TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.SpeechStarted);
-        if (textToSpeechSpeaker is not null) textToSpeechSpeaker.SoundStarted += logFirstSound;
+        if (speaker is not null) speaker.SoundStarted += logFirstSound;
         Action logPointerLanded = () => TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.PointerLanded);
         cursorOverlayManager.PointerLanded += logPointerLanded;
         isRunning = true;
@@ -399,7 +406,7 @@ internal sealed class TypedScreenQuestionRunner(
         Channel<string> textDeltas = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
         IReadOnlyList<CompanionScreenCapture> screenCaptures = [];
         ReplyPlayback replyPlayback = null!; // Assigned next; PerformReplyCall reads it only once the reply plays.
-        replyPlayback = new(textToSpeechSpeaker,
+        replyPlayback = new(speaker,
             onSpeechStarting: () =>
             {
                 TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.SpeechQueued);
@@ -671,7 +678,7 @@ internal sealed class TypedScreenQuestionRunner(
             await replyPlayback.WaitUntilPlayedAsync();
             replyPlayed = true;
             if (replyPlayback.HasStartedSpeaking && !cancellationToken.IsCancellationRequested) ShowFinishedResponse(bubbleText);
-            if (replaceLine is not null && textToSpeechSpeaker is not null) await SpeakLineAsync(textToSpeechSpeaker, replaceLine, cancellationToken);
+            if (replaceLine is not null && speaker is not null) await SpeakLineAsync(speaker, replaceLine, cancellationToken);
             if (!trigger.IsWalkthrough && !suggestedThisTurn) waitingEdit = null; // They moved on (or it was just pasted).
             if (isDictationAsked && !cancellationToken.IsCancellationRequested) StartDictation?.Invoke(); // Its card was clicked mid-reply.
             WatchForTheNextStep(replyPlayback, armedATargetThisTurn, openedPage, screenCaptures, cancellationToken);
@@ -689,14 +696,14 @@ internal sealed class TypedScreenQuestionRunner(
             Trace.TraceWarning($"Question failed: {exception}");
             bubbleText = $"Pointling couldn't answer: {exception.Message}";
             TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.Failed, bubbleText);
-            interactionStateMachine.Apply(textToSpeechSpeaker is null
+            interactionStateMachine.Apply(speaker is null
                 ? CompanionInteractionTrigger.InteractionEnded : CompanionInteractionTrigger.ReplyReady);
             ShowFinishedResponse(bubbleText);
-            if (textToSpeechSpeaker is not null) await SpeakErrorLineAsync(textToSpeechSpeaker, cancellationToken);
+            if (speaker is not null) await SpeakErrorLineAsync(speaker, cancellationToken);
         }
 
         turnEnded = true; // A dictate() card clicked from now on starts the notepad at once.
-        if (textToSpeechSpeaker is not null) textToSpeechSpeaker.SoundStarted -= logFirstSound;
+        if (speaker is not null) speaker.SoundStarted -= logFirstSound;
         cursorOverlayManager.PointerLanded -= logPointerLanded;
         TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.TurnEnded);
         string timingLine = CompanionTurnTiming.Describe(TurnEventLog.ReadTurn(thisTurnId));

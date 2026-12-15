@@ -267,6 +267,21 @@ public sealed class AppShellClickyAppPartsCoverageTests
     });
 
     [Fact]
+    public void AFinishedJob_DuringMeetingNotes_IsShownButNotSaid() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        RecordingSpeaker speaker = new();
+        rig.Parts.TextToSpeechSpeaker = speaker;
+        rig.Parts.InteractionStateMachine = new CompanionInteractionStateMachine(_ => { });
+        rig.Parts.ShouldSpeak = () => false; // Meeting notes run: the call would hear it.
+
+        rig.Parts.AnnounceFinishedJob(new AgentJob("job-1", "Report", "task", @"C:\jobs\Report") { Status = AgentJobStatus.Done, LastMessage = "All set." });
+
+        Assert.Equal("Report is done.", Assert.Single(rig.ResultCards).Headline);
+        Assert.Empty(speaker.Spoken);
+    });
+
+    [Fact]
     public void AFinishedJob_IsNotSpoken_WhileAPressWaitsForTheMicrophonesFirstSound() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();

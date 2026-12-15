@@ -287,6 +287,10 @@ public partial class App : Application
                 await CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, CancellationToken.None)));
         parts.MeetingController = meetingController;
         parts.ShowOrStartMeeting = meetingController.ShowOrStart;
+        // While meeting notes run the call would hear Pointling: answers only show, job news only shows on its card, and an
+        // answer playing when the notes start is cut off. "Speak test line" stays audible: it's the user's own click.
+        typedScreenQuestionRunner.ShouldSpeak = parts.ShouldSpeak = [ExcludeFromCodeCoverage] () => !meetingController.IsRunning;
+        meetingController.RunningChanged += [ExcludeFromCodeCoverage] (isRunning) => { if (isRunning) typedScreenQuestionRunner.InterruptCurrentAnswer(); };
         parts.ApplyMeetingShortcutSetting(clickyConfigurationStore.CurrentConfiguration);
         Meeting.MeetingDetector meetingDetector = new(Meeting.MeetingDetector.ReadMicrophoneUsers, Meeting.MeetingWindowFinder.EnumerateTopLevelWindows,
             [ExcludeFromCodeCoverage] () => clickyConfigurationStore.CurrentConfiguration.Meeting,
@@ -328,7 +332,8 @@ public partial class App : Application
             companionPanelWindow.ShowUpdateReady(version);
             readyMenu.ShowUpdateReady(version);
             (string title, string text) = Updates.ClickyUpdater.DescribeNotification(version);
-            readyTrayIcon.ShowNotification(title, text);
+            // Skipped while meeting notes run: a Windows notification shows in a screen share. The panel and tray still say it.
+            if (!meetingController.IsRunning) readyTrayIcon.ShowNotification(title, text);
         };
         trayIconManager.TrayIconLeftClicked += companionPanelWindow.TogglePanel;
         trayIconManager.TrayIconLeftClicked += guide.PublishTrayClick;
@@ -460,7 +465,10 @@ internal sealed class ClickyAppParts
         }
     }
 
-    /// <summary>A finished background job is shown on a card, and said aloud when Clicky isn't talking.</summary>
+    /// <summary>Whether Pointling may speak by itself: off while meeting notes run, so the call never hears it (the app sets it).</summary>
+    public Func<bool> ShouldSpeak { get; set; } = () => true;
+
+    /// <summary>A finished background job is shown on a card, and said aloud when Clicky isn't talking and may speak.</summary>
     public void AnnounceFinishedJob(Clicky.Windows.Agents.AgentJob job)
     {
         string headline = job.Status switch
@@ -470,7 +478,7 @@ internal sealed class ClickyAppParts
             _ => $"{job.Title} didn't work out."
         };
         ShowResultCard(headline, $"{job.LastMessage}\n\n**Folder:** {job.Folder}");
-        if (InteractionStateMachine!.CurrentState == CompanionVoiceState.Idle) _ = TextToSpeechSpeaker!.SpeakAsync(headline, CancellationToken.None);
+        if (ShouldSpeak() && InteractionStateMachine!.CurrentState == CompanionVoiceState.Idle) _ = TextToSpeechSpeaker!.SpeakAsync(headline, CancellationToken.None);
     }
 
     /// <summary>

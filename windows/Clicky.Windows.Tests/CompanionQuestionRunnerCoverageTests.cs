@@ -1196,6 +1196,28 @@ public sealed class CompanionQuestionRunnerCoverageTests : IDisposable
         Assert.DoesNotContain(harness.Runner.TurnEventLog.ReadAfter(0), turnEvent => turnEvent.Kind == CompanionTurnEventKind.FillerQueued);
     });
 
+    [Fact]
+    public void DuringMeetingNotes_AVoiceAnswerAndAFailure_AreShownButNeverSaid_NorIsAWaitingPhrase() => StaTestThread.Run(() =>
+    {
+        bool fails = false;
+        using RunnerHarness harness = new((_, _, _) => fails ? throw new InvalidOperationException("backend down") : Task.FromResult("over there."));
+        harness.Runner.GetWaitingPhraseDelay = () => TimeSpan.Zero;
+        harness.Runner.ShouldSpeak = () => false; // Meeting notes run: the call would hear Pointling.
+
+        Assert.Equal("over there.", harness.AskByVoice("where is it"));
+        fails = true;
+        Assert.Equal("Pointling couldn't answer: backend down", harness.AskByVoice("and now"));
+
+        Assert.Empty(harness.Speaker!.SpokenTexts);
+        Assert.DoesNotContain(harness.Runner.TurnEventLog.ReadAfter(0), turnEvent => turnEvent.Kind == CompanionTurnEventKind.FillerQueued);
+        Assert.Equal(CompanionVoiceState.Idle, harness.StateMachine.CurrentState);
+
+        harness.Runner.ShouldSpeak = () => true; // Saved: the same question is said again.
+        fails = false;
+        harness.AskByVoice("where is it");
+        Assert.Contains("over there.", harness.Speaker.SpokenTexts);
+    });
+
     /// <summary>A voice turn whose waiting phrase falls due only once its first line has started playing.</summary>
     private static List<string> SpokenWithTheWaitingPhraseDueAfterTheFirstLine(Func<CompanionChatRequest, CancellationToken, Action<string>?, Task<string>> reply)
     {

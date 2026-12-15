@@ -65,7 +65,7 @@ background. Nothing changes while you use it. When an update is ready:
 
 - the panel (left-click the tray icon) shows **"Pointling 1.2.3 is ready. Restart now?"** with a **Restart** button,
 - the tray menu's first item is **Restart to update to 1.2.3**,
-- and one Windows notification says so.
+- and one Windows notification says so, unless you're taking meeting notes (it would show in a screen share).
 
 **Restart** closes Pointling, installs the update and opens it again, in a few seconds. If Pointling is busy (answering,
 listening, speaking, dictating, taking meeting notes, or running a background job), it says it will restart once it's
@@ -200,6 +200,10 @@ meanwhile waits in the window. Bring it back where it was with the tray's **Show
 so is **–**; if saving failed it asks again: **Close anyway** closes the window without the notes, and the tray offers
 **Start meeting notes** again; **Keep open** keeps it. Once they're saved it just closes the window.
 
+While meeting notes run, Pointling stays silent, so the people on the call never hear it: answers to your questions
+(spoken or typed) show in their bubble without being read out, with no "one moment" first, and an answer still playing
+when you start the notes stops. **Speak test line** still speaks, because you asked for it.
+
 ### Looking back at a conversation
 
 Rest the pointer at the **top centre of your main screen**. A thin bar appears and fills over half a second, then the
@@ -320,7 +324,8 @@ a **background job**: a separate Claude Code (or Codex) agent that works for min
 - Each job works inside its own folder, `%USERPROFILE%\Clicky Jobs\<job>`. A Claude job can read, edit and write files
   there and search the web; it can't run commands or read files elsewhere. A Codex job runs in Codex's `workspace-write`
   sandbox: it can run commands, but can only write inside its folder.
-- Pointling tells you when a job needs you or has finished, and shows its result on a card.
+- Pointling tells you when a job needs you or has finished, and shows its result on a card. While you're taking
+  meeting notes it only shows the card, so the call doesn't hear it.
 - The panel lists jobs and has **Open jobs folder** and **Stop running jobs**.
 
 ## 7. Settings
