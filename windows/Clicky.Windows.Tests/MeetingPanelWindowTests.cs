@@ -22,7 +22,6 @@ public sealed class MeetingPanelWindowTests
         public bool CopySucceeds { get; set; } = true;
         public List<IntPtr> Registered { get; } = [];
         public List<IntPtr> Unregistered { get; } = [];
-        public List<(IntPtr Handle, bool IsFlashing)> Flashes { get; } = [];
         public MeetingPanelWindow Panel { get; }
 
         public List<MeetingTranscriberChoice> Choices { get; } = [new("Local (Whisper base.en)", "local"), new("Deepgram", "deepgram", IsCurrent: true)];
@@ -48,8 +47,7 @@ public sealed class MeetingPanelWindowTests
                 ChooseFolder: folderIsWired ? folder => Calls.Add($"folder {folder}") : null,
                 SetScreenIncluded: screenIsWired ? isOn => Calls.Add($"screen {isOn}") : null),
                 registerHotkey: handle => { Registered.Add(handle); return hotkeyFree; },
-                unregisterHotkey: handle => Unregistered.Add(handle),
-                setTaskbarButtonFlashing: (handle, isFlashing) => Flashes.Add((handle, isFlashing))) { Opacity = 0 };
+                unregisterHotkey: handle => Unregistered.Add(handle)) { Opacity = 0 };
             Panel.Show();
         }
 
@@ -530,45 +528,45 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
-    public void Minimize_SendsTheWindowToItsTaskbarButton_WithoutTakingFocus_AndItComesBackWhereItWas() => StaTestThread.Run(() =>
+    public void Hide_LeavesNoTaskbarButton_AndShowAgainBringsItBackWhereItWas_WithoutTakingFocus() => StaTestThread.Run(() =>
     {
         Rig rig = new();
         IntPtr handle = new WindowInteropHelper(rig.Panel).Handle;
-        Assert.True(rig.Panel.ShowInTaskbar);
+        Assert.False(rig.Panel.ShowInTaskbar);
         Assert.Equal("Pointling meeting notes", rig.Panel.Title);
-        Assert.Equal(0x08000000 | 0x00040000, GetWindowLong(handle, -20) & (0x08000000 | 0x00040000 | 0x80)); // NOACTIVATE+APPWINDOW, no TOOLWINDOW
-        Button minimize = rig.Named("Minimize meeting notes");
-        Assert.Equal("\uE921", minimize.Content);
-        Assert.Equal("Minimize meeting notes", minimize.ToolTip);
-        Assert.Equal(Color.FromRgb(0xEC, 0xEE, 0xED), HoverForeground(minimize));
+        // NOACTIVATE+TOOLWINDOW, no APPWINDOW: no taskbar button or preview, no Alt+Tab entry, all of which show in a screen share.
+        Assert.Equal(0x08000000 | 0x80, GetWindowLong(handle, -20) & (0x08000000 | 0x00040000 | 0x80));
+        Button hide = rig.Named("Hide meeting notes");
+        Assert.Equal("\uE921", hide.Content);
+        Assert.Equal("Hide meeting notes: the tray's Show meeting notes or the meeting shortcut brings them back", hide.ToolTip);
+        Assert.Equal(Color.FromRgb(0xEC, 0xEE, 0xED), HoverForeground(hide));
         (double left, double top) = (rig.Panel.Left, rig.Panel.Top);
         IntPtr activeBefore = GetActiveWindow();
-        Click(minimize);
-        Assert.True(IsIconic(handle));
-        Assert.Equal(WindowState.Minimized, rig.Panel.WindowState);
+
+        Click(hide);
+        Assert.False(rig.Panel.IsVisible);
+        rig.Panel.ShowSuggestion(new(1, MeetingSuggestionKind.Automatic, Line("Speaker 1", "What's the budget?")) { Text = "About 40k.", State = MeetingSuggestionState.Done });
+        Assert.False(rig.Panel.IsVisible); // An answer waits in the window.
+        Assert.Empty(rig.Calls); // The notes keep running.
+        rig.Panel.ShowAgain();
+        Assert.True(rig.Panel.IsVisible);
+        Assert.Equal((left, top), (rig.Panel.Left, rig.Panel.Top));
         Assert.Equal(activeBefore, GetActiveWindow());
         Assert.NotEqual(handle, GetForegroundWindow());
-        Assert.Empty(rig.Calls); // The notes keep running.
-        ShowWindow(handle, 4); // SW_SHOWNOACTIVATE: the taskbar's restore, without activation.
-        Assert.Equal(WindowState.Normal, rig.Panel.WindowState);
-        Assert.Equal((left, top), (rig.Panel.Left, rig.Panel.Top));
-        rig.Panel.Close();
-    });
 
-    [Fact]
-    public void AnAnswerReadyWhileMinimized_FlashesTheTaskbarButton_UntilTheWindowIsBack() => StaTestThread.Run(() =>
-    {
-        Rig rig = new();
-        IntPtr handle = new WindowInteropHelper(rig.Panel).Handle;
-        MeetingSuggestion ready = new(1, MeetingSuggestionKind.Automatic, Line("Speaker 1", "What's the budget?")) { Text = "About 40k.", State = MeetingSuggestionState.Done };
-        rig.Panel.ShowSuggestion(ready); // On screen: nothing to flash.
-        Click(rig.Named("Minimize meeting notes"));
-        rig.Panel.ShowSuggestion(new(2, MeetingSuggestionKind.Automatic, Line("Speaker 1", "Anything else?"))); // Thinking: may still pass.
-        Assert.Empty(rig.Flashes);
-        rig.Panel.ShowSuggestion(ready);
-        Assert.Equal([(handle, true)], rig.Flashes);
-        ShowWindow(handle, 4);
-        Assert.Equal([(handle, true), (handle, false)], rig.Flashes);
+        ShowWindow(handle, 7); // SW_SHOWMINNOACTIVE, as Win+D or Win+M: with no taskbar button, ShowAgain is the way back.
+        Assert.True(IsIconic(handle));
+        rig.Panel.ShowAgain();
+        Assert.False(IsIconic(handle));
+        Assert.Equal((left, top), (rig.Panel.Left, rig.Panel.Top));
+        Assert.Equal(activeBefore, GetActiveWindow());
+        Assert.NotEqual(handle, GetForegroundWindow());
+
+        Click(hide);
+        bool handled = false;
+        rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0312, new IntPtr(MeetingPanelWindow.HotkeyId), IntPtr.Zero, ref handled); // Ctrl+Shift+Space.
+        Assert.True(rig.Panel.IsVisible); // The answer it asks for shows where it's read.
+        Assert.Equal(["answer"], rig.Calls);
         rig.Panel.Close();
     });
 
@@ -605,7 +603,10 @@ public sealed class MeetingPanelWindowTests
     {
         Rig rig = new();
         Button close = rig.Named("Close meeting notes");
-        rig.Panel.ShowSaving(); // The tray's Stop meeting notes.
+        Click(rig.Named("Hide meeting notes"));
+        rig.Panel.ShowSaving(); // Stopped while hidden (MeetingController.Toggle, as the test harnesses do): saving is never out of sight.
+        Assert.True(rig.Panel.IsVisible);
+        Assert.False(rig.Named("Hide meeting notes").IsEnabled);
         Assert.False(close.IsEnabled);
         Assert.False(rig.Button("Stop & save").IsEnabled);
         rig.Panel.ShowSaveFailed("disk full");
@@ -627,7 +628,7 @@ public sealed class MeetingPanelWindowTests
         rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled); // WM_SYSCOMMAND, SC_CLOSE
         Assert.True(handled);
         Assert.Equal("Stop and save your notes?", rig.Panel.CloseQuestion);
-        rig.Panel.WindowState = WindowState.Minimized; // Close window from the taskbar while minimized shows the question.
+        rig.Panel.WindowState = WindowState.Minimized; // Alt+F4 while minimized (Win+D) shows the question.
         rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled);
         Assert.Equal(WindowState.Normal, rig.Panel.WindowState);
         Assert.Equal("Stop and save your notes?", rig.Panel.CloseQuestion);
@@ -638,8 +639,7 @@ public sealed class MeetingPanelWindowTests
         rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled);
         Assert.True(handled);
         Assert.Null(rig.Panel.CloseQuestion); // Off while saving, like ✕.
-        rig.Panel.ShowSaved(@"D:\meetings
-otes.md");
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md");
         rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled);
         Assert.False(rig.Panel.IsVisible);
     });
@@ -651,7 +651,7 @@ otes.md");
         rig.Panel.SetSource("OpenAI-compatible, piece by piece"); // The widest line MeetingTranscriberChoices.SourceLabel makes.
         rig.Panel.SetElapsed(TimeSpan.FromSeconds(5025)); // 1:23:45
         Button stop = rig.Button("Stop & save");
-        Button minimize = rig.Named("Minimize meeting notes");
+        Button hide = rig.Named("Hide meeting notes");
         Button close = rig.Named("Close meeting notes");
         void AssertWhole(Button button)
         {
@@ -662,11 +662,11 @@ otes.md");
             Assert.Equal(button.DesiredSize.Width, room, 0.5);
         }
         AssertWhole(stop);
-        AssertWhole(minimize);
+        AssertWhole(hide);
         AssertWhole(close);
         rig.Panel.ShowSaved(@"D:\meetings\notes.md"); // Open notes takes Stop & save's place.
         AssertWhole(stop);
-        AssertWhole(minimize);
+        AssertWhole(hide);
         AssertWhole(close);
         rig.Panel.Close();
     });

@@ -175,22 +175,22 @@ public sealed class TrayMenuAndIconCoverageTests
     });
 
     [Fact]
-    public void TheMeetingItem_StartsOrStopsAMeeting_AndOnlyShowsWhenWired()
+    public void TheMeetingItem_StartsAMeetingOrShowsTheRunningOne_AndOnlyShowsWhenWired()
     {
         using MenuRig rig = new(null);
         Assert.DoesNotContain(rig.Menu.ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripMenuItem>(), item => item.Text!.Contains("meeting notes"));
-        int toggles = 0;
+        int requests = 0;
         using TrayContextMenu menu = new(rig.Store, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { },
-            meetingRequested: () => toggles++);
+            meetingRequested: () => requests++);
 
         Item(menu, "Start meeting notes").PerformClick();
         menu.SetMeetingRunning(true);
-        Assert.Equal("Stop meeting notes", menu.MeetingMenuText);
-        Item(menu, "Stop meeting notes").PerformClick();
+        Assert.Equal("Show meeting notes", menu.MeetingMenuText); // Their window has no taskbar button; it stops on its own Stop & save.
+        Item(menu, "Show meeting notes").PerformClick();
         menu.SetMeetingRunning(false);
 
         Assert.Equal("Start meeting notes", menu.MeetingMenuText);
-        Assert.Equal(2, toggles);
+        Assert.Equal(2, requests);
         Assert.Equal("Ctrl+Alt+M", Item(menu, "Start meeting notes").ShortcutKeyDisplayString); // The default shortcut.
         rig.Store.UpdateAndSave(configuration => configuration.Meeting.Shortcut = " ");
         Assert.Null(Item(menu, "Start meeting notes").ShortcutKeyDisplayString); // Off: no key shown.

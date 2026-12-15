@@ -553,13 +553,13 @@ public sealed class AppShellClickyAppPartsCoverageTests
     });
 
     [Fact]
-    public void TheMeetingShortcut_DropsThePushToTalkPress_AndTogglesTheMeeting() => StaTestThread.Run(() =>
+    public void TheMeetingShortcut_DropsThePushToTalkPress_AndShowsOrStartsTheMeeting() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();
         rig.WirePushToTalk();
-        rig.Parts.ToggleMeeting(); // Nothing wired yet: nothing happens.
+        rig.Parts.ShowOrStartMeeting(); // Nothing wired yet: nothing happens.
         int toggles = 0;
-        rig.Parts.ToggleMeeting = () => { if (++toggles == 2) throw new InvalidOperationException("meeting bug"); };
+        rig.Parts.ShowOrStartMeeting = () => { if (++toggles == 2) throw new InvalidOperationException("meeting bug"); };
 
         // ctrl+alt+m starts as a ctrl+alt press.
         rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0);

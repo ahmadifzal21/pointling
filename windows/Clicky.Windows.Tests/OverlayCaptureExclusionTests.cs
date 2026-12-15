@@ -108,7 +108,7 @@ public sealed class OverlayCaptureExclusionTests
     [Fact]
     public void TheMeetingWindow_StaysHiddenThroughTheFirstTourAndPointlingsCaptures() => StaTestThread.Run(() =>
     {
-        MeetingPanelWindow meetingWindow = new(new MeetingPanelActions(() => { }, () => { }, _ => { }, () => { }, _ => true, _ => { }), _ => true, _ => { }, (_, _) => { });
+        MeetingPanelWindow meetingWindow = new(new MeetingPanelActions(() => { }, () => { }, _ => { }, () => { }, _ => true, _ => { }), _ => true, _ => { });
         try
         {
             IntPtr handle = new WindowInteropHelper(meetingWindow).EnsureHandle(); // OnSourceInitialized calls Exclude

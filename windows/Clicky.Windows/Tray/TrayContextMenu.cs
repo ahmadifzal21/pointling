@@ -35,8 +35,8 @@ internal sealed class TrayContextMenu : IDisposable
         "LICENSE, NOTICE and CREDITS.md are in Pointling's install folder.",
     ];
 
-    /// <summary>The meeting item starts a meeting, or stops the running one.</summary>
-    public void SetMeetingRunning(bool isRunning) => meetingMenuItem.Text = isRunning ? "Stop meeting notes" : StartMeetingText;
+    /// <summary>The meeting item starts a meeting, or brings the running one's window back (stopping is the window's Stop &amp; save).</summary>
+    public void SetMeetingRunning(bool isRunning) => meetingMenuItem.Text = isRunning ? "Show meeting notes" : StartMeetingText;
 
     internal string? MeetingMenuText => meetingMenuItem.Text;
 

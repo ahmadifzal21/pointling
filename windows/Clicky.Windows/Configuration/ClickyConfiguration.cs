@@ -336,8 +336,8 @@ public sealed class AgentSettings
 public sealed class MeetingSettings
 {
     /// <summary>
-    /// Starts meeting notes from anywhere; pressed again, stops and saves them. It needs a non-modifier key, which Pointling
-    /// swallows (Word's ctrl+alt+m comment shortcut gives way to it); "" turns it off. One equal to the dictation shortcut is off.
+    /// Starts meeting notes from anywhere; pressed again while they run, shows their window (never stops them). It needs a
+    /// non-modifier key, which Pointling swallows (Word's ctrl+alt+m comment shortcut gives way to it); "" turns it off. One equal to the dictation shortcut is off.
     /// </summary>
     public string Shortcut { get; set; } = "ctrl+alt+m";
 

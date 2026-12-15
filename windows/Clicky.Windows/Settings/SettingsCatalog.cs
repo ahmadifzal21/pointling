@@ -466,7 +466,7 @@ internal static class SettingsCatalog
             "meeting.outputDevice");
 
         const string Notes = "Notes and answers";
-        Text(MeetingsPage, Notes, "Meeting notes shortcut", "Starts meeting notes from any app; pressed again, stops and saves them. Empty turns it off.",
+        Text(MeetingsPage, Notes, "Meeting notes shortcut", "Starts meeting notes from any app; pressed again while they run, shows their window (Stop & save on it stops them). Empty turns it off.",
             "meeting.shortcut", configuration => configuration.Meeting.Shortcut, (configuration, value) => configuration.Meeting.Shortcut = value,
             SettingKind.Shortcut, ValidateDictationShortcut);
         Toggle(MeetingsPage, Notes, "Offer notes when a call starts", "When Teams, Zoom, Slack, Discord, Webex, WhatsApp or a Meet call in " +

@@ -81,7 +81,6 @@ internal sealed class MeetingPanelWindow : Window
     private readonly MeetingPanelActions actions;
     private readonly Func<IntPtr, bool> registerHotkey;
     private readonly Action<IntPtr> unregisterHotkey;
-    private readonly Action<IntPtr, bool> setTaskbarButtonFlashing;
     private readonly List<MeetingSuggestion> suggestions = [];
     private readonly List<MeetingLine> lines = [];
     private readonly StackPanel suggestionList = new();
@@ -101,6 +100,7 @@ internal sealed class MeetingPanelWindow : Window
     private readonly TextBlock sourceText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button stopButton;
     private readonly Button closeButton;
+    private readonly Button hideButton;
     private readonly WrapPanel closeQuestionRow = new() { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
     private readonly TextBlock closeQuestionText = new() { Foreground = TextBrush, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6) };
     private readonly Button closeConfirmButton;
@@ -128,23 +128,22 @@ internal sealed class MeetingPanelWindow : Window
     private IntPtr handle;
     private bool isHotkeyRegistered;
 
-    public MeetingPanelWindow(MeetingPanelActions actions) : this(actions, RegisterAnswerHotkey, UnregisterAnswerHotkey, SetTaskbarButtonFlashing)
+    public MeetingPanelWindow(MeetingPanelActions actions) : this(actions, RegisterAnswerHotkey, UnregisterAnswerHotkey)
     {
     }
 
-    /// <summary>Takes the hotkey and taskbar-flash calls so tests don't claim ctrl+shift+space or flash a real button.</summary>
-    internal MeetingPanelWindow(MeetingPanelActions actions, Func<IntPtr, bool> registerHotkey, Action<IntPtr> unregisterHotkey, Action<IntPtr, bool> setTaskbarButtonFlashing)
+    /// <summary>Takes the hotkey calls so tests don't claim ctrl+shift+space.</summary>
+    internal MeetingPanelWindow(MeetingPanelActions actions, Func<IntPtr, bool> registerHotkey, Action<IntPtr> unregisterHotkey)
     {
         this.actions = actions;
         this.registerHotkey = registerHotkey;
         this.unregisterHotkey = unregisterHotkey;
-        this.setTaskbarButtonFlashing = setTaskbarButtonFlashing;
         Title = "Pointling meeting notes";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
-        ShowInTaskbar = true; // Its taskbar button is how the window comes back after –.
+        ShowInTaskbar = false; // A taskbar button and its preview would show in a screen share; – hides it, the tray brings it back.
         ShowActivated = false;
         Topmost = true;
         SizeToContent = SizeToContent.Height;
@@ -159,9 +158,10 @@ internal sealed class MeetingPanelWindow : Window
         closeButton = HeaderGlyphButton("\uE8BB", "Close meeting notes", RecordingRed, CloseOrAsk);
         DockPanel.SetDock(closeButton, Dock.Right);
         header.Children.Add(closeButton);
-        Button minimizeButton = HeaderGlyphButton("\uE921", "Minimize meeting notes", TextBrush, () => WindowState = WindowState.Minimized);
-        DockPanel.SetDock(minimizeButton, Dock.Right);
-        header.Children.Add(minimizeButton);
+        hideButton = HeaderGlyphButton("\uE921", "Hide meeting notes", TextBrush, Hide);
+        hideButton.ToolTip = "Hide meeting notes: the tray's Show meeting notes or the meeting shortcut brings them back";
+        DockPanel.SetDock(hideButton, Dock.Right);
+        header.Children.Add(hideButton);
         DockPanel.SetDock(stopButton, Dock.Right);
         header.Children.Add(stopButton);
         header.MouseLeftButtonDown += (_, _) => DragMove();
@@ -687,8 +687,6 @@ internal sealed class MeetingPanelWindow : Window
         if (suggestion.State != MeetingSuggestionState.Passed) suggestions.Insert(0, suggestion);
         if (suggestions.Count > ShownSuggestionCount) suggestions.RemoveRange(ShownSuggestionCount, suggestions.Count - ShownSuggestionCount);
         RenderSuggestions();
-        // Only a Done answer: Thinking and Streaming can still end as Passed.
-        if (suggestion.State == MeetingSuggestionState.Done && WindowState == WindowState.Minimized) setTaskbarButtonFlashing(handle, true);
     }
 
     private void RenderSuggestions()
@@ -758,9 +756,11 @@ internal sealed class MeetingPanelWindow : Window
     /// <summary>Stop &amp; save was pressed, here or in the tray: ✕ is off until the save ends, so a failed save is never hidden.</summary>
     public void ShowSaving()
     {
-        stopButton.IsEnabled = answerButton.IsEnabled = searchButton.IsEnabled = closeButton.IsEnabled = folderButton.IsEnabled = false;
+        // Hide stays off from here on, so saving, Open notes or a failed save is never out of sight.
+        stopButton.IsEnabled = answerButton.IsEnabled = searchButton.IsEnabled = closeButton.IsEnabled = folderButton.IsEnabled = hideButton.IsEnabled = false;
         closeQuestionRow.Visibility = folderBrowser.Visibility = Visibility.Collapsed;
         SetStatus("Saving the transcript and writing the notes…");
+        ShowAgain();
     }
 
     /// <summary>
@@ -778,8 +778,17 @@ internal sealed class MeetingPanelWindow : Window
             ? ("Your notes aren't saved. Close anyway?", "Close anyway", "Keep open")
             : ("Stop and save your notes?", "Stop & save", "Keep running");
         closeQuestionRow.Visibility = Visibility.Visible;
-        // The taskbar's Close window can come while minimized: bring the question where it can be seen.
+        ShowAgain(); // Alt+F4 can come while it's minimized: bring the question where it can be seen.
+    }
+
+    /// <summary>
+    /// Back where it was, without taking focus: after Hide, and after Win+D or Win+M minimized it (with no taskbar button, it
+    /// would have no other way back).
+    /// </summary>
+    public void ShowAgain()
+    {
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Show();
     }
 
     /// <summary>What ✕'s row asks while it shows, else null.</summary>
@@ -806,18 +815,12 @@ internal sealed class MeetingPanelWindow : Window
     {
         base.OnSourceInitialized(eventArgs);
         handle = new WindowInteropHelper(this).Handle;
-        // A WS_EX_NOACTIVATE window gets a taskbar button only with WS_EX_APPWINDOW.
-        SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_APPWINDOW);
+        // A tool window: no taskbar button and no Alt+Tab entry, which would show in a screen share.
+        SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
         Overlay.CaptureExclusion.Exclude(handle, "meeting panel");
         HwndSource.FromHwnd(handle).AddHook(OnWindowMessage); // A shown WPF window always has its source.
         isHotkeyRegistered = registerHotkey(handle);
         if (!isHotkeyRegistered) SetStatus("Ctrl+Shift+Space is taken by another app: use the Answer now button.");
-    }
-
-    protected override void OnStateChanged(EventArgs eventArgs)
-    {
-        base.OnStateChanged(eventArgs);
-        if (WindowState != WindowState.Minimized) setTaskbarButtonFlashing(handle, false);
     }
 
     protected override void OnClosed(EventArgs eventArgs)
@@ -833,6 +836,7 @@ internal sealed class MeetingPanelWindow : Window
         if (message == WmSysCommand && (wParam.ToInt32() & 0xFFF0) == ScClose) { handled = true; if (closeButton.IsEnabled) CloseOrAsk(); return IntPtr.Zero; }
         if (message != WmHotkey || wParam.ToInt32() != HotkeyId) return IntPtr.Zero;
         handled = true;
+        ShowAgain(); // Ctrl+Shift+Space while hidden: the answer shows where it's read.
         actions.AnswerNow();
         return IntPtr.Zero;
     }
@@ -843,35 +847,12 @@ internal sealed class MeetingPanelWindow : Window
     [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Releases the real hotkey; tests pass a fake.")]
     private static void UnregisterAnswerHotkey(IntPtr windowHandle) => UnregisterHotKey(windowHandle, HotkeyId);
 
-    // Stop explicitly on restore: FLASHW_TIMERNOFG waits for the foreground, and this window never gets it.
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Flashes the real taskbar button; tests pass a fake.")]
-    private static void SetTaskbarButtonFlashing(IntPtr windowHandle, bool isFlashing)
-    {
-        FlashWindowInfo info = new() { Size = (uint)Marshal.SizeOf<FlashWindowInfo>(), WindowHandle = windowHandle, Flags = isFlashing ? FlashTray | FlashTimer : FlashStop, Count = 0 };
-        FlashWindowEx(ref info);
-    }
-
-    private const uint FlashStop = 0;
-    private const uint FlashTray = 0x2;
-    private const uint FlashTimer = 0x4;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct FlashWindowInfo
-    {
-        public uint Size;
-        public IntPtr WindowHandle;
-        public uint Flags;
-        public uint Count;
-        public uint TimeoutMilliseconds;
-    }
-
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_NOACTIVATE = 0x08000000;
-    private const int WS_EX_APPWINDOW = 0x00040000;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
 
     [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowLong(IntPtr windowHandle, int index);
     [DllImport("user32.dll", SetLastError = true)] private static extern int SetWindowLong(IntPtr windowHandle, int index, int newLong);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr windowHandle, int id, uint modifiers, uint virtualKey);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr windowHandle, int id);
-    [DllImport("user32.dll")] private static extern bool FlashWindowEx(ref FlashWindowInfo info);
 }

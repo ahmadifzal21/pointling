@@ -190,14 +190,15 @@ Right-click the tray icon > **Start meeting notes** opens a small window at the 
 keyboard from your call and never shows in a screen share. **Stop & save** ends the meeting and writes the notes;
 **Open notes** then opens them. While you're sharing your screen in the call, **Open notes** waits (your notes would
 show in the share): stop sharing, then press it again. The same goes for **Add a service key…**, which opens Settings.
-**–** sends the window to the taskbar (its button is **Pointling meeting notes**)
-while the notes keep running; click that button (it flashes when a suggested answer is ready) to bring it back where it was.
+The window has no taskbar button and isn't in Alt+Tab, since both would show in a screen share. **–** hides it while
+the notes keep running: the transcript, suggested answers and **Ctrl+Shift+Space** go on, and an answer that's ready
+meanwhile waits in the window. Bring it back where it was with the tray's **Show meeting notes**, the meeting shortcut
+(**Ctrl+Alt+M**) or **Ctrl+Shift+Space**. While notes run, neither the tray item nor the shortcut stops them: that's
+**Stop & save** on the window.
 
-**✕** asks first while the meeting runs: **Stop & save**, or **Keep running**. It's greyed out while the notes save; if
-saving failed it asks again: **Close anyway** closes the window without the notes, and the tray offers
-**Start meeting notes** again; **Keep open** keeps it. Once they're saved it just closes the window. The taskbar button's **Close window**
-does what ✕ does. The tray's
-**Stop meeting notes** still stops and saves at once.
+**✕** asks first while the meeting runs: **Stop & save**, or **Keep running**. It's greyed out while the notes save, and
+so is **–**; if saving failed it asks again: **Close anyway** closes the window without the notes, and the tray offers
+**Start meeting notes** again; **Keep open** keeps it. Once they're saved it just closes the window.
 
 ### Looking back at a conversation
 

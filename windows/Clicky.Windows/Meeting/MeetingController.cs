@@ -68,6 +68,17 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(ModelFileDownload.ModelsFolderPath))!, "meetings")
             : Environment.ExpandEnvironmentVariables(settings.Folder);
 
+    /// <summary>
+    /// The meeting shortcut and the tray's item: brings the running meeting's window back (it has no taskbar button), else
+    /// starts meeting notes. It never stops them: that is the window's Stop &amp; save.
+    /// </summary>
+    public void ShowOrStart()
+    {
+        if (run is not { } running) Start();
+        else if (!running.PanelClosed) running.Panel?.ShowAgain();
+    }
+
+    /// <summary>Starts meeting notes, or stops and saves the running ones: the "meeting detected" offer and the test harnesses.</summary>
     public void Toggle()
     {
         if (run is { } running)

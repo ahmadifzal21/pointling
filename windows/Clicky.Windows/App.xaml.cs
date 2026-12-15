@@ -286,7 +286,7 @@ public partial class App : Application
             openSettings, [ExcludeFromCodeCoverage] async () => CompanionScreenQuestion.LabelScreenshots(
                 await CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, CancellationToken.None)));
         parts.MeetingController = meetingController;
-        parts.ToggleMeeting = meetingController.Toggle;
+        parts.ShowOrStartMeeting = meetingController.ShowOrStart;
         parts.ApplyMeetingShortcutSetting(clickyConfigurationStore.CurrentConfiguration);
         Meeting.MeetingDetector meetingDetector = new(Meeting.MeetingDetector.ReadMicrophoneUsers, Meeting.MeetingWindowFinder.EnumerateTopLevelWindows,
             [ExcludeFromCodeCoverage] () => clickyConfigurationStore.CurrentConfiguration.Meeting,
@@ -294,7 +294,7 @@ public partial class App : Application
         meetingDetector.MeetingNoticed += [ExcludeFromCodeCoverage] (app) =>
         {
             (string title, string body, (string Label, Action Run)[] choices) = Meeting.MeetingDetector.Offer(app,
-                [ExcludeFromCodeCoverage] () => { if (!meetingController.IsRunning) meetingController.Toggle(); },
+                meetingController.ShowOrStart,
                 [ExcludeFromCodeCoverage] () => clickyConfigurationStore.UpdateAndSave([ExcludeFromCodeCoverage] (configuration) => configuration.Meeting.IgnoredApps.Add(app)));
             ResultCardWindow.ShowQuestion(title, body, choices);
         };
@@ -314,7 +314,7 @@ public partial class App : Application
             testPointingRequested: pointingTestTour.Run, speakTestLineRequested: parts.SpeakTestLine,
             saveDebugScreenshotsRequested: parts.SaveDebugScreenshots, quitRequested: Shutdown,
             showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory,
-            meetingRequested: meetingController.Toggle,
+            meetingRequested: meetingController.ShowOrStart,
             settingsRequested: openSettings,
             meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => openMeetingServiceKey(provider),
             guideRequested: guide.ShowMeAround, restartToUpdateRequested: restartToUpdate);
@@ -545,21 +545,21 @@ internal sealed class ClickyAppParts
         await PushToTalkDictation!.DiscardRecording();
     }
 
-    /// <summary>Starts meeting notes, or stops and saves the running ones (the app sets it to MeetingController.Toggle).</summary>
-    public Action ToggleMeeting { get; set; } = () => { };
+    /// <summary>Starts meeting notes, or shows the running ones' window; never stops them (the app sets it to MeetingController.ShowOrStart).</summary>
+    public Action ShowOrStartMeeting { get; set; } = () => { };
 
-    /// <summary>The meeting notes shortcut: starts meeting notes, or stops and saves them, from any app.</summary>
+    /// <summary>The meeting notes shortcut: starts meeting notes, or brings their hidden window back, from any app.</summary>
     public void HandleMeetingShortcutTransition(PushToTalkShortcutTransition shortcutTransition)
     {
-        if (shortcutTransition == PushToTalkShortcutTransition.Pressed) dispatcher.BeginInvoke(ToggleMeetingFromShortcut);
+        if (shortcutTransition == PushToTalkShortcutTransition.Pressed) dispatcher.BeginInvoke(ShowOrStartMeetingFromShortcut);
     }
 
-    private async void ToggleMeetingFromShortcut()
+    private async void ShowOrStartMeetingFromShortcut()
     {
         try
         {
             await DropPushToTalkPressAsync();
-            ToggleMeeting();
+            ShowOrStartMeeting();
         }
         catch (Exception exception)
         {
