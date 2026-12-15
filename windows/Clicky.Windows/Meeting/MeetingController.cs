@@ -109,10 +109,15 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             ChooseDevice: option => configurationStore.UpdateAndSave(configuration => MeetingAudioDevices.Choose(configuration.Meeting, option)),
             ChooseFolder: folder => ChooseFolder(meeting, folder))) { BrowseStartFolder = lastPickedFolder };
         // After a failed save, closing the panel (Close anyway) gives the meeting up; at any other time it keeps running or saving.
-        meeting.Panel.Closed += (_, _) => { if (meeting.Stop.LastSaveFailed) Release(meeting); };
+        meeting.Panel.Closed += (_, _) =>
+        {
+            meeting.PanelClosed = true;
+            if (meeting.Stop.LastSaveFailed) Release(meeting);
+        };
         // A clearly new voice past the count: the meeting window is checked now, and the count goes up only if it shows someone joined.
         meeting.Speakers.VoiceBeyondExpected += meeting.Attendees.RequestCheck;
         meeting.Panel.Show();
+        _ = Task.Run(() => FollowCallButtonsAsync(meeting));
         meeting.Timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
             (_, _) => meeting.Panel?.SetElapsed(DateTime.Now - meeting.StartedAt), dispatcher);
         meeting.Starting = Task.Run(() => StartPartsAsync(meeting));
@@ -280,7 +285,6 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             await meeting.Capture.StartAsync().ConfigureAwait(false);
             // A service that already turned the key down said so during start-up; that stays in the status.
             if (meeting.Configuration.Meeting.ReadNames) _ = Task.Run(() => ReadAttendeesAsync(meeting, session));
-            _ = Task.Run(() => FollowCallButtonsAsync(meeting));
             ShowStatus(meeting, $"Listening ({DocumentNote(meeting)}). Paste the consent note in the meeting chat.{missingKeyNote}" +
                 (meeting.CloudProblem is { } problem ? " " + problem : "") + (meeting.Capture.DeviceProblem is { } deviceProblem ? " " + deviceProblem : ""));
             Console.WriteLine($"Meeting started: {meeting.Documents.UsedFiles.Count} document(s), {meeting.Documents.Text.Length} characters.");
@@ -483,11 +487,12 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
 
     /// <summary>
     /// Reads the meeting app's mute button every second: while the user is muted there, Clicky leaves their mic out too. When
-    /// no mute button can be read (the call window closed, a share toolbar hides it), the last known state stays.
+    /// no mute button can be read (the call window closed, a share toolbar hides it), the last known state stays. Runs from
+    /// the panel's opening until it closes, past Stop &amp; save: Open notes and Settings wait while the user shares.
     /// </summary>
     private async Task FollowCallButtonsAsync(MeetingRun meeting)
     {
-        while (!meeting.IsStopping)
+        while (!meeting.PanelClosed)
         {
             await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
             try
@@ -724,6 +729,8 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         /// <summary>Hands a device picked mid-meeting (panel or Settings) to the capture.</summary>
         public Action<ClickyConfiguration>? FollowDeviceSettings { get; set; }
         public volatile bool IsStopping;
+        /// <summary>The panel has closed: nothing of this meeting is on screen any more.</summary>
+        public volatile bool PanelClosed;
         /// <summary>Stop &amp; save: stops once, and saves again after a failed save.</summary>
         public MeetingStop Stop { get; set; } = null!;
         /// <summary>Loading the models and opening the capture; never fails (a failure is shown on the panel).</summary>

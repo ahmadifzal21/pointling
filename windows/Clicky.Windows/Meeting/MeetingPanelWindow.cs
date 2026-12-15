@@ -585,7 +585,13 @@ internal sealed class MeetingPanelWindow : Window
         {
             MenuItem item = new() { Header = choice.Label, IsChecked = choice.IsCurrent };
             AutomationProperties.SetName(item, choice.Label);
-            item.Click += (_, _) => actions.ChooseTranscriber?.Invoke(choice);
+            item.Click += (_, _) =>
+            {
+                // "Add a service key…" opens Settings, a window that would show in the share.
+                if (choice.Provider is null && isSharing)
+                    SetStatus("Settings would show in your screen share: stop sharing, then pick Add a service key… again.");
+                else actions.ChooseTranscriber?.Invoke(choice);
+            };
             TranscriberMenu.Items.Add(item);
         }
         TranscriberMenu.IsOpen = true;
@@ -728,11 +734,19 @@ internal sealed class MeetingPanelWindow : Window
 
     private string? savedNotesPath;
 
-    /// <summary>Stops the meeting; once its notes are saved the same button opens them and closes the panel.</summary>
+    /// <summary>
+    /// Stops the meeting; once its notes are saved the same button opens them and closes the panel, but not while the user
+    /// shares their screen: the editor would show in the share.
+    /// </summary>
     private void StopOrOpenNotes()
     {
         if (savedNotesPath is { } notesFilePath)
         {
+            if (isSharing)
+            {
+                SetStatus($"Notes saved: {notesFilePath}. Stop sharing your screen, then press Open notes.");
+                return;
+            }
             actions.OpenFile(notesFilePath);
             Close();
             return;

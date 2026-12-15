@@ -188,7 +188,9 @@ screenshots, Quit Pointling.
 
 Right-click the tray icon > **Start meeting notes** opens a small window at the top right. It never takes the
 keyboard from your call and never shows in a screen share. **Stop & save** ends the meeting and writes the notes;
-**Open notes** then opens them. **–** sends the window to the taskbar (its button is **Pointling meeting notes**)
+**Open notes** then opens them. While you're sharing your screen in the call, **Open notes** waits (your notes would
+show in the share): stop sharing, then press it again. The same goes for **Add a service key…**, which opens Settings.
+**–** sends the window to the taskbar (its button is **Pointling meeting notes**)
 while the notes keep running; click that button (it flashes when a suggested answer is ready) to bring it back where it was.
 
 **✕** asks first while the meeting runs: **Stop & save**, or **Keep running**. It's greyed out while the notes save; if

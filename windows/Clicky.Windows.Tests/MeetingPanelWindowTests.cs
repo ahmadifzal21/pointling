@@ -480,6 +480,56 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
+    public void OpenNotes_WhileSharingTheScreen_OpensNothing_UntilSharingStops() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        Button stop = rig.Button("Stop & save");
+        Click(stop);
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md");
+        rig.Panel.SetSharing(true, includeScreen: false);
+
+        Click(stop); // The editor would show in the share.
+        Assert.Empty(rig.Opened);
+        Assert.True(rig.Panel.IsVisible);
+        Assert.Equal(@"Notes saved: D:\meetings\notes.md. Stop sharing your screen, then press Open notes.", rig.Panel.Status);
+
+        rig.Panel.SetSharing(false, includeScreen: false);
+        Click(stop);
+        Assert.Equal([@"D:\meetings\notes.md"], rig.Opened);
+        Assert.False(rig.Panel.IsVisible);
+    });
+
+    [Fact]
+    public void AddAServiceKey_WhileSharingTheScreen_OpensNoSettings_ButASwitchStillWorks() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            rig.Choices.Add(new("Add a service key…", null));
+            rig.Panel.SetSharing(true, includeScreen: false);
+            MenuItem[] Items() => [.. rig.Panel.TranscriberMenu!.Items.Cast<MenuItem>()];
+
+            Click(rig.SourceButton);
+            Items()[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); // Settings would show in the share.
+            Assert.Empty(rig.Calls);
+            Assert.Equal("Settings would show in your screen share: stop sharing, then pick Add a service key… again.", rig.Panel.Status);
+            Items()[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); // Another service shows nothing: it still switches.
+            Assert.Equal(["transcriber local"], rig.Calls);
+            CloseMenu(rig.Panel.TranscriberMenu);
+
+            rig.Panel.SetSharing(false, includeScreen: false);
+            Click(rig.SourceButton);
+            Items()[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(["transcriber local", "transcriber "], rig.Calls);
+            CloseMenu(rig.Panel.TranscriberMenu);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
     public void Minimize_SendsTheWindowToItsTaskbarButton_WithoutTakingFocus_AndItComesBackWhereItWas() => StaTestThread.Run(() =>
     {
         Rig rig = new();
