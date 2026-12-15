@@ -228,6 +228,19 @@ internal sealed class TypedScreenQuestionRunner(
         StopCurrentTurn();
     }
 
+    /// <summary>
+    /// Something other than a press takes over (meeting notes, the dictation notepad): the answer stops as on a press, and
+    /// with no press to own the state, Pointling goes back to idle (a cancelled turn leaves it as it was) and its cursor
+    /// fades as after any answer. A held talk key keeps its listening.
+    /// </summary>
+    public void EndCurrentAnswer()
+    {
+        InterruptCurrentAnswer();
+        if (interactionStateMachine.CurrentState is CompanionVoiceState.Listening) return;
+        interactionStateMachine.Apply(CompanionInteractionTrigger.InteractionEnded);
+        cursorOverlayManager.ScheduleTransientHide();
+    }
+
     /// <summary>Cancels the turn in flight and its speech; the walkthrough does this itself before a step's follow-up.</summary>
     internal void StopCurrentTurn()
     {
@@ -302,7 +315,7 @@ internal sealed class TypedScreenQuestionRunner(
 
     /// <summary>
     /// One full turn for <paramref name="userQuestion"/>; returns the text put in the bubble (reply or error). Ends Idle with
-    /// the transient hide scheduled, unless <paramref name="cancellationToken"/> fired (a new press owns the state then).
+    /// the transient hide scheduled, unless <paramref name="cancellationToken"/> fired (a new press, or <see cref="EndCurrentAnswer"/>, owns the state then).
     /// The stages are appended to <see cref="TurnEventLog"/> as turn <paramref name="turnId"/> (a voice turn, started at the key
     /// release), or as a new turn starting now; the turn's timing line is logged at the end.
     /// <paramref name="screenCapturesTask"/> is a capture already started (at the key press); without one the turn captures now.
@@ -686,9 +699,9 @@ internal sealed class TypedScreenQuestionRunner(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             replyPlayback.Stop();
-            bubbleText = ""; // Interrupted by a new press, which now owns the state and the overlay.
+            bubbleText = ""; // Interrupted by a new press (or by meeting notes or the notepad), which now owns the state and the overlay.
             TurnEventLog.Append(thisTurnId, CompanionTurnEventKind.Cancelled);
-            Trace.WriteLine("Answer cancelled by a new press.");
+            Trace.WriteLine("Answer cancelled (a new press, meeting notes or the notepad).");
         }
         catch (Exception exception)
         {

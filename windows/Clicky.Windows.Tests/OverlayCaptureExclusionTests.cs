@@ -18,8 +18,13 @@ public sealed class OverlayCaptureExclusionTests
         Func<IntPtr, uint, bool> realCall = CaptureExclusion.SetDisplayAffinity;
         List<(IntPtr, uint)> calls = [];
         bool succeeds = false;
-        // Only this test's handles: a menu another test opens meanwhile calls it too.
-        CaptureExclusion.SetDisplayAffinity = (handle, affinity) => { if (handle is 42 or 43) lock (calls) calls.Add((handle, affinity)); return succeeds; };
+        // Only this test's handles: a window another test opens meanwhile still gets the real call, which its test reads back.
+        CaptureExclusion.SetDisplayAffinity = (handle, affinity) =>
+        {
+            if (handle is not (42 or 43)) return realCall(handle, affinity);
+            lock (calls) calls.Add((handle, affinity));
+            return succeeds;
+        };
         using WarningRecorder warnings = new();
         try
         {

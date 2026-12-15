@@ -571,6 +571,26 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
+    public void ASaveEnding_BringsBackAWindowMinimizedMeanwhile_AndAClosedOneStaysClosed() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        IntPtr handle = new WindowInteropHelper(rig.Panel).Handle;
+        rig.Panel.ShowSaving();
+        ShowWindow(handle, 7); // Win+D while the notes save: with no taskbar button, the window can't be found otherwise.
+        rig.Panel.ShowSaveFailed("disk full");
+        Assert.False(IsIconic(handle));
+
+        ShowWindow(handle, 7);
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md");
+        Assert.False(IsIconic(handle));
+        Assert.NotEqual(handle, GetForegroundWindow());
+
+        rig.Panel.Close(); // Closed from outside (an Alt+F4 or WM_CLOSE) before the save ended.
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md");
+        Assert.False(rig.Panel.IsVisible);
+    });
+
+    [Fact]
     public void Close_WhileRunning_AsksInARow_ItsStopAndSaveIsTodays_ThenClosesOnceSaved() => StaTestThread.Run(() =>
     {
         Rig rig = new();
@@ -599,7 +619,7 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
-    public void Close_IsOffWhileSaving_FromTheTrayToo_AndAfterAFailedSaveAsksFirst() => StaTestThread.Run(() =>
+    public void Close_IsOffWhileSaving_EvenStartedWhileHidden_AndAfterAFailedSaveAsksFirst() => StaTestThread.Run(() =>
     {
         Rig rig = new();
         Button close = rig.Named("Close meeting notes");

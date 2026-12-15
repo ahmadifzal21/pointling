@@ -67,6 +67,25 @@ public sealed class TrayMenuAndIconCoverageTests
     });
 
     [Fact]
+    public void TheMenuAndItsSubmenus_OpenHiddenFromScreenShares() => RunWithMenu(rig =>
+    {
+        System.Windows.Forms.ContextMenuStrip menu = rig.Menu.ContextMenuStrip;
+        System.Windows.Forms.ToolStripMenuItem aboutItem = Item(rig.Menu, "About Pointling");
+        try
+        {
+            menu.Show(new System.Drawing.Point(0, 0));
+            aboutItem.ShowDropDown();
+
+            Assert.Equal(0x11u, OverlayCaptureExclusionTests.ReadAffinity(menu.Handle));
+            Assert.Equal(0x11u, OverlayCaptureExclusionTests.ReadAffinity(aboutItem.DropDown.Handle));
+        }
+        finally
+        {
+            menu.Close();
+        }
+    });
+
+    [Fact]
     public void OpenConfigFile_OpensItInTheEditor_OrNotepadWithoutOne() => RunWithMenu(rig =>
     {
         Item(rig.Menu, "Open config file").PerformClick();

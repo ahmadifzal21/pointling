@@ -135,6 +135,11 @@ internal sealed class TrayContextMenu : IDisposable
             quitRequested();
         });
 
+        // The menu and each submenu are their own popup windows: hidden from screen shares, like Pointling's other windows.
+        foreach (System.Windows.Forms.ToolStripDropDown dropDown in
+                 (System.Windows.Forms.ToolStripDropDown[])[ContextMenuStrip, .. ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().Where(item => item.HasDropDownItems).Select(item => item.DropDown)])
+            dropDown.Opened += (_, _) => Overlay.CaptureExclusion.Exclude(dropDown.Handle, "tray menu");
+
         clickyConfigurationStore.ConfigurationChanged += RefreshCheckMarks;
         RefreshCheckMarks(clickyConfigurationStore.CurrentConfiguration);
     }

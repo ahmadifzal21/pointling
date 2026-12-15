@@ -282,6 +282,25 @@ public sealed class AppShellClickyAppPartsCoverageTests
     });
 
     [Fact]
+    public void AFinishedJob_WhileTheNotepadListens_IsShownButNotSaid() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WirePushToTalk();
+        rig.WireNotepad("Note.");
+        RecordingSpeaker speaker = new();
+        rig.Parts.TextToSpeechSpeaker = speaker;
+        AgentJob job = new("job-1", "Report", "task", @"C:\jobs\Report") { Status = AgentJobStatus.Done, LastMessage = "All set." };
+
+        rig.Parts.AnnounceFinishedJob(job); // The notepad is closed: said.
+        rig.Parts.StartDictationIfNotListening();
+        PumpUntil(() => rig.Parts.DictationNotepadSession!.IsListening);
+        rig.Parts.AnnounceFinishedJob(job); // The note would get the line.
+
+        Assert.Equal(2, rig.ResultCards.Count);
+        Assert.Equal(["Report is done."], speaker.Spoken);
+    });
+
+    [Fact]
     public void AFinishedJob_IsNotSpoken_WhileAPressWaitsForTheMicrophonesFirstSound() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();

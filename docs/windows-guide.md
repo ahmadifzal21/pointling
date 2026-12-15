@@ -410,11 +410,13 @@ API endpoint you set up (and, for a service like OpenRouter, the model's company
   doing things for it.
 - Background jobs are confined to their own folder (Claude jobs have no shell; Codex jobs use Codex's sandbox).
 
-**What stays visible only to you.** Pointling's cursor, drawings, cards and panel are left out of screenshots and screen
-sharing, except during the very first tour after installing: while it's open they show when you share your whole screen,
+**What stays visible only to you.** Pointling's cursor, drawings, cards, panel and the Ask about my screen… box are left
+out of screenshots and screen sharing, except during the very first tour after installing: while it's open they show when you share your whole screen,
 so someone helping you can follow. Once it ends (finished, skipped or closed) they're hidden for good, also in Show me
-around. The meeting notes window never shows, and neither do Pointling's right-click menus and tooltips, the first tour
-included. Pointling's own screenshots never include its windows.
+around. The meeting notes window never shows, and neither do Pointling's menus (the tray icon's right-click menu
+included) and the tooltips in its windows, the first tour included. Still visible in a share: Settings, the key box, the
+tray icon's own tooltip and the tip on the tray menu's Instant listening item, so open Settings when you're not sharing.
+Pointling's own screenshots leave out the windows hidden from sharing (Settings and the key box are in them).
 Text read from under your highlight is never written to the log, and password boxes are never read.
 
 **Logs.** `%LOCALAPPDATA%\Clicky\logs` (one file per day; files more than 7 days old are deleted) holds timings and status

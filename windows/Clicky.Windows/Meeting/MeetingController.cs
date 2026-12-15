@@ -8,7 +8,7 @@ using Clicky.Windows.Voice;
 namespace Clicky.Windows.Meeting;
 
 /// <summary>
-/// Starts and stops meeting notes from the tray: loads the speech, speaker and voice-detector models, reads the meeting
+/// Starts meeting notes (the tray, the meeting shortcut, the "meeting detected" offer) and stops them from the panel: loads the speech, speaker and voice-detector models, reads the meeting
 /// documents, opens the panel, wires the audio sources through the echo canceller, the echo check and the pause cutter into a
 /// <see cref="MeetingSession"/>, and on stop writes
 /// the notes file and unloads everything. Only one meeting runs at a time. All of this is wiring around real devices,
@@ -75,10 +75,10 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     public void ShowOrStart()
     {
         if (run is not { } running) Start();
-        else if (!running.PanelClosed) running.Panel?.ShowAgain();
+        else running.Panel?.ShowAgain();
     }
 
-    /// <summary>Starts meeting notes, or stops and saves the running ones: the "meeting detected" offer and the test harnesses.</summary>
+    /// <summary>Starts meeting notes, or stops and saves the running ones: the real-meeting test harnesses.</summary>
     public void Toggle()
     {
         if (run is { } running)
@@ -304,6 +304,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         {
             Console.WriteLine($"Meeting couldn't start: {exception}");
             ShowStatus(meeting, $"Couldn't start: {exception.Message}");
+            _ = dispatcher.BeginInvoke(() => meeting.Panel?.ShowAgain()); // Hidden right after starting: the failure has to be seen.
         }
     }
 
@@ -356,7 +357,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     }
 
     /// <summary>
-    /// Stop &amp; save, from the panel or the tray (UI thread). The meeting stops once. A failed save keeps the meeting, so the
+    /// Stop &amp; save, from the panel (or Toggle in the test harnesses; UI thread). The meeting stops once. A failed save keeps the meeting, so the
     /// next press saves the same notes again; what the meeting holds is let go once they are saved.
     /// </summary>
     private async Task StopAsync(MeetingRun meeting)

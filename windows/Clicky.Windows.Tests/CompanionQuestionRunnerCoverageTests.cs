@@ -1115,6 +1115,31 @@ public sealed class CompanionQuestionRunnerCoverageTests : IDisposable
     });
 
     [Fact]
+    public void AnAnswerEndedByMeetingNotes_LeavesPointlingIdle_ButAHeldTalkKeyKeepsListening() => StaTestThread.Run(() =>
+    {
+        TaskCompletionSource asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using RunnerHarness harness = new(async (_, cancellationToken, _) =>
+        {
+            asked.SetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return "never";
+        });
+
+        Task<string> answer = harness.Runner.AnswerAsync("where is it", turnId: harness.Runner.TurnEventLog.StartTurn("release"));
+        StaTestThread.WaitFor(asked.Task);
+        Assert.Equal(CompanionVoiceState.Processing, harness.StateMachine.CurrentState);
+        harness.Runner.EndCurrentAnswer();
+        StaTestThread.WaitFor(answer);
+        StaTestThread.DrainDispatcher();
+
+        Assert.Equal("", answer.Result);
+        Assert.Equal(CompanionVoiceState.Idle, harness.StateMachine.CurrentState); // Not stuck thinking: typed questions work again.
+        harness.StateMachine.Apply(CompanionInteractionTrigger.ShortcutPressed);
+        harness.Runner.EndCurrentAnswer();
+        Assert.Equal(CompanionVoiceState.Listening, harness.StateMachine.CurrentState);
+    });
+
+    [Fact]
     public void CreateRouter_ReadsTheConfigOnEachQuestion() => StaTestThread.Run(() =>
     {
         using ClickyConfigurationStore configurationStore = ClickyConfigurationStore.LoadOrCreate(

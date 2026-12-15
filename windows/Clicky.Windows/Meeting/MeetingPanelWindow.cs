@@ -753,7 +753,7 @@ internal sealed class MeetingPanelWindow : Window
         actions.Stop();
     }
 
-    /// <summary>Stop &amp; save was pressed, here or in the tray: ✕ is off until the save ends, so a failed save is never hidden.</summary>
+    /// <summary>Stop &amp; save was pressed: ✕ is off until the save ends, so a failed save is never hidden.</summary>
     public void ShowSaving()
     {
         // Hide stays off from here on, so saving, Open notes or a failed save is never out of sight.
@@ -781,12 +781,15 @@ internal sealed class MeetingPanelWindow : Window
         ShowAgain(); // Alt+F4 can come while it's minimized: bring the question where it can be seen.
     }
 
+    private bool isClosed;
+
     /// <summary>
     /// Back where it was, without taking focus: after Hide, and after Win+D or Win+M minimized it (with no taskbar button, it
-    /// would have no other way back).
+    /// would have no other way back). Closed (from outside while saving), it stays closed.
     /// </summary>
     public void ShowAgain()
     {
+        if (isClosed) return;
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Show();
     }
@@ -801,6 +804,7 @@ internal sealed class MeetingPanelWindow : Window
         SetStatus($"Notes saved: {notesFilePath}");
         stopButton.Content = "Open notes";
         stopButton.IsEnabled = closeButton.IsEnabled = true;
+        ShowAgain(); // Win+D during saving minimized it: Open notes has to be found.
     }
 
     /// <summary>Saving failed (a full disk, a locked folder): Stop can be tried again, and saves the same notes.</summary>
@@ -809,6 +813,7 @@ internal sealed class MeetingPanelWindow : Window
         saveFailed = true;
         SetStatus($"Couldn't save the notes: {message.TrimEnd('.')}. Press Stop & save to try again.");
         stopButton.IsEnabled = closeButton.IsEnabled = true;
+        ShowAgain();
     }
 
     protected override void OnSourceInitialized(EventArgs eventArgs)
@@ -827,6 +832,7 @@ internal sealed class MeetingPanelWindow : Window
     {
         if (isHotkeyRegistered) unregisterHotkey(handle);
         isHotkeyRegistered = false;
+        isClosed = true;
         base.OnClosed(eventArgs);
     }
 

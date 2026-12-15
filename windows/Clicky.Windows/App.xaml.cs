@@ -290,7 +290,7 @@ public partial class App : Application
         // While meeting notes run the call would hear Pointling: answers only show, job news only shows on its card, and an
         // answer playing when the notes start is cut off. "Speak test line" stays audible: it's the user's own click.
         typedScreenQuestionRunner.ShouldSpeak = parts.ShouldSpeak = [ExcludeFromCodeCoverage] () => !meetingController.IsRunning;
-        meetingController.RunningChanged += [ExcludeFromCodeCoverage] (isRunning) => { if (isRunning) typedScreenQuestionRunner.InterruptCurrentAnswer(); };
+        meetingController.RunningChanged += [ExcludeFromCodeCoverage] (isRunning) => { if (isRunning) parts.EndCurrentTurn(); };
         parts.ApplyMeetingShortcutSetting(clickyConfigurationStore.CurrentConfiguration);
         Meeting.MeetingDetector meetingDetector = new(Meeting.MeetingDetector.ReadMicrophoneUsers, Meeting.MeetingWindowFinder.EnumerateTopLevelWindows,
             [ExcludeFromCodeCoverage] () => clickyConfigurationStore.CurrentConfiguration.Meeting,
@@ -468,7 +468,10 @@ internal sealed class ClickyAppParts
     /// <summary>Whether Pointling may speak by itself: off while meeting notes run, so the call never hears it (the app sets it).</summary>
     public Func<bool> ShouldSpeak { get; set; } = () => true;
 
-    /// <summary>A finished background job is shown on a card, and said aloud when Clicky isn't talking and may speak.</summary>
+    /// <summary>
+    /// A finished background job is shown on a card, and said aloud when Clicky isn't talking and may speak, and the notepad
+    /// isn't listening (it would type the line into the note).
+    /// </summary>
     public void AnnounceFinishedJob(Clicky.Windows.Agents.AgentJob job)
     {
         string headline = job.Status switch
@@ -478,7 +481,8 @@ internal sealed class ClickyAppParts
             _ => $"{job.Title} didn't work out."
         };
         ShowResultCard(headline, $"{job.LastMessage}\n\n**Folder:** {job.Folder}");
-        if (ShouldSpeak() && InteractionStateMachine!.CurrentState == CompanionVoiceState.Idle) _ = TextToSpeechSpeaker!.SpeakAsync(headline, CancellationToken.None);
+        if (ShouldSpeak() && DictationNotepadSession?.IsListening != true && InteractionStateMachine!.CurrentState == CompanionVoiceState.Idle)
+            _ = TextToSpeechSpeaker!.SpeakAsync(headline, CancellationToken.None);
     }
 
     /// <summary>
@@ -545,6 +549,16 @@ internal sealed class ClickyAppParts
     }
 
     /// <summary>ctrl+alt+space or ctrl+alt+m begins as a ctrl+alt press, which started a push-to-talk recording: drop it quietly.</summary>
+    /// <summary>
+    /// Meeting notes or the dictation notepad take over: a voice question still being transcribed is dropped, and the answer
+    /// in progress ends with Pointling idle.
+    /// </summary>
+    public void EndCurrentTurn()
+    {
+        PushToTalkDictation!.DropReleasedQuestion();
+        TypedScreenQuestionRunner!.EndCurrentAnswer();
+    }
+
     private async Task DropPushToTalkPressAsync()
     {
         pushToTalkGestureRecognizer.Cancel();
@@ -602,7 +616,7 @@ internal sealed class ClickyAppParts
                 return;
             }
             await DropPushToTalkPressAsync();
-            TypedScreenQuestionRunner!.InterruptCurrentAnswer(); // Clicky stops talking, so the note can't pick up its voice.
+            EndCurrentTurn(); // Clicky stops talking, so the note can't pick up its voice.
             await DictationNotepadSession.StartAsync();
         }
         catch (Exception exception)

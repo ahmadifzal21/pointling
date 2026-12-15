@@ -50,6 +50,7 @@ public sealed class TypedQuestionWindowTests
     public void Opens_FocusedOnANamedEmptyBox_WithThePlaceholderAndHint_AndMaterializes() => WithWindow(window =>
     {
         Assert.Same(window.QuestionBox, FocusManager.GetFocusedElement(window));
+        Assert.Equal(0x11u, OverlayCaptureExclusionTests.ReadAffinity(window)); // A question typed during a call stays out of the share.
         Assert.True(window.QuestionBox.AcceptsReturn);
         Assert.Equal("Your question", AutomationProperties.GetName(window.QuestionBox));
         Assert.Equal("Shift + Enter to send · Enter for a new line", AutomationProperties.GetHelpText(window.QuestionBox));
