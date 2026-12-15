@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using Clicky.Windows.Display;
 using Clicky.Windows.Meeting;
 using Clicky.Windows.Overlay;
@@ -16,7 +18,8 @@ public sealed class OverlayCaptureExclusionTests
         Func<IntPtr, uint, bool> realCall = CaptureExclusion.SetDisplayAffinity;
         List<(IntPtr, uint)> calls = [];
         bool succeeds = false;
-        CaptureExclusion.SetDisplayAffinity = (handle, affinity) => { calls.Add((handle, affinity)); return succeeds; };
+        // Only this test's handles: a menu another test opens meanwhile calls it too.
+        CaptureExclusion.SetDisplayAffinity = (handle, affinity) => { if (handle is 42 or 43) lock (calls) calls.Add((handle, affinity)); return succeeds; };
         using WarningRecorder warnings = new();
         try
         {
@@ -139,6 +142,33 @@ public sealed class OverlayCaptureExclusionTests
             CaptureExclusion.SetFirstTourShowing(false);
             overlay.Close();
             card.Close();
+        }
+    });
+
+    [Fact]
+    public void MenusAndTooltips_OpenHiddenFromScreenShares_AndOneWithNoWindowIsLeftAlone() => StaTestThread.Run(() =>
+    {
+        CaptureExclusion.ExcludeMenusAndTooltips(); // Once in this test run, as the app does at start-up.
+        Window owner = OffScreenWindow();
+        ContextMenu menu = new() { PlacementTarget = owner, Items = { new MenuItem { Header = "Headset microphone" } } };
+        ToolTip tip = new() { PlacementTarget = owner, Content = "The call plays on \"Headset\"." };
+        try
+        {
+            menu.IsOpen = true;
+            tip.IsOpen = true;
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+
+            Assert.Equal(0x11u, ReadAffinity(((HwndSource)PresentationSource.FromVisual(menu)).Handle));
+            Assert.Equal(0x11u, ReadAffinity(((HwndSource)PresentationSource.FromVisual(tip)).Handle));
+            new ContextMenu().RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent)); // Never shown: nothing to hide, nothing thrown.
+        }
+        finally
+        {
+            menu.IsOpen = false;
+            tip.IsOpen = false;
+            // The popups finish closing on the dispatcher: without this pump the test thread never ends.
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            owner.Close();
         }
     });
 

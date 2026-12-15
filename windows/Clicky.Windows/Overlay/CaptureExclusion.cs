@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace Clicky.Windows.Overlay;
 
@@ -34,6 +36,23 @@ internal static class CaptureExclusion
     {
         if (!SetDisplayAffinity(windowHandle, WdaExcludeFromCapture))
             LogCouldNotExclude(windowName);
+    }
+
+    /// <summary>
+    /// Hides every WPF context menu and tooltip of the app, the first tour included: each is a window of its own, so the
+    /// meeting window's devices or speakers would otherwise show in a screen share. Call once, at start-up. A submenu opens
+    /// in a popup of its own that this doesn't reach, so Pointling's menus have none.
+    /// </summary>
+    internal static void ExcludeMenusAndTooltips()
+    {
+        EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.OpenedEvent, new RoutedEventHandler(ExcludeOpenedPopup), handledEventsToo: true);
+        EventManager.RegisterClassHandler(typeof(ToolTip), ToolTip.OpenedEvent, new RoutedEventHandler(ExcludeOpenedPopup), handledEventsToo: true);
+    }
+
+    private static void ExcludeOpenedPopup(object sender, RoutedEventArgs e)
+    {
+        if (PresentationSource.FromVisual((Visual)sender) is HwndSource popup)
+            Exclude(popup.Handle, "menu or tooltip");
     }
 
     /// <summary>

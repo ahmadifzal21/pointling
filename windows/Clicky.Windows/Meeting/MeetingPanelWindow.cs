@@ -528,7 +528,8 @@ internal sealed class MeetingPanelWindow : Window
         string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
         // Doubled: a single underscore in a folder's name would be taken as an access key.
         folderButton.Content = "Folder: " + Shorten(name.Length > 0 ? name : folder, 24).Replace("_", "__");
-        // No path here: a tooltip is a window of its own, so it would show in a screen share. The status line has the path.
+        // No path here: a tooltip is a window of its own, hidden from screen shares only where Windows allows it
+        // (CaptureExclusion.ExcludeMenusAndTooltips). The status line has the path.
         folderButton.ToolTip = "This meeting reads its documents from this folder and saves its notes there. Click to pick another folder.";
     }
 
@@ -654,23 +655,23 @@ internal sealed class MeetingPanelWindow : Window
     /// <summary>The menu the last click on a speaker label opened.</summary>
     internal ContextMenu? SpeakerMenu { get; private set; }
 
-    /// <summary>"Same person as…" with the other speakers heard so far, and "Someone else". The choices are read when it opens.</summary>
+    /// <summary>
+    /// "Same person as …" for each other speaker heard so far, then "Someone else", read when it opens. One flat list: a
+    /// submenu is a popup window that isn't kept out of screen shares (<see cref="CaptureExclusion.ExcludeMenusAndTooltips"/>).
+    /// </summary>
     private static ContextMenu SpeakerCorrectionMenu(MeetingLine line, MeetingSpeakerCorrections corrections)
     {
-        MenuItem samePerson = new() { Header = "Same person as…" };
-        AutomationProperties.SetName(samePerson, "Same person as");
+        ContextMenu menu = new();
         foreach ((int speaker, string label) in corrections.OtherSpeakers(line.Id))
         {
-            MenuItem choice = new() { Header = label };
-            AutomationProperties.SetName(choice, $"Same person as {label}");
+            MenuItem choice = new() { Header = $"Same person as {label.Replace("_", "__")}" }; // Not an access key.
             choice.Click += (_, _) => corrections.SameSpeakerAs(line.Id, speaker);
-            samePerson.Items.Add(choice);
+            menu.Items.Add(choice);
         }
-        samePerson.IsEnabled = samePerson.Items.Count > 0;
         MenuItem someoneElse = new() { Header = "Someone else" };
-        AutomationProperties.SetName(someoneElse, "Someone else");
         someoneElse.Click += (_, _) => corrections.SomeoneElse(line.Id);
-        return new ContextMenu { Items = { samePerson, someoneElse } };
+        menu.Items.Add(someoneElse);
+        return menu;
     }
 
     /// <summary>A new or changed suggestion. A passed one (nothing worth answering) is taken away; the newest shows first.</summary>

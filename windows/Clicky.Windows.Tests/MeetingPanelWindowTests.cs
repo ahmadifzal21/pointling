@@ -431,17 +431,15 @@ public sealed class MeetingPanelWindowTests
             links[0].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
             ContextMenu menu = rig.Panel.SpeakerMenu!;
             Assert.True(menu.IsOpen);
-            MenuItem samePerson = (MenuItem)menu.Items[0];
-            MenuItem someoneElse = (MenuItem)menu.Items[1];
-            Assert.True(samePerson.IsEnabled);
-            Assert.Equal(["Same person as Priya", "Same person as Speaker 1"], samePerson.Items.Cast<MenuItem>().Select(item => AutomationProperties.GetName(item)));
-            Assert.Equal("Someone else", AutomationProperties.GetName(someoneElse));
-            ((MenuItem)samePerson.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            someoneElse.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            MenuItem[] items = [.. menu.Items.Cast<MenuItem>()];
+            Assert.Equal(["Same person as Priya", "Same person as Speaker 1", "Someone else"], items.Select(item => (string)item.Header));
+            Assert.All(items, item => Assert.False(item.HasItems)); // A submenu's popup would show in a screen share.
+            items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            items[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             menu.IsOpen = false;
 
             links[1].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent)); // Nobody else heard yet: nothing to be the same as.
-            Assert.False(((MenuItem)rig.Panel.SpeakerMenu!.Items[0]).IsEnabled);
+            Assert.Equal(["Someone else"], rig.Panel.SpeakerMenu!.Items.Cast<MenuItem>().Select(item => (string)item.Header));
             rig.Panel.SpeakerMenu.IsOpen = false;
             Assert.Equal(["same 5 2", "else 5"], rig.Calls);
 
@@ -680,7 +678,7 @@ otes.md");
             Click(rig.Button("Use this folder"));
             Assert.False(rig.Panel.IsFolderBrowserOpen);
             Assert.Equal("Folder: acme__co", folderButton.Content);
-            Assert.DoesNotContain(root, (string)folderButton.ToolTip); // A tooltip shows in screen shares.
+            Assert.DoesNotContain(root, (string)folderButton.ToolTip); // A tooltip shows in screen shares where Windows can't hide it.
             Assert.Equal([$"folder {client}"], rig.Calls);
 
             ClickAndList(rig.Panel, folderButton); // Opens where it was told to, the picked folder or not.

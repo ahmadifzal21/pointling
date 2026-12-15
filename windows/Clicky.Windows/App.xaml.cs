@@ -96,6 +96,7 @@ public partial class App : Application
         string pushToTalkWhisperModel = clickyConfigurationStore.CurrentConfiguration.Voice.WhisperModel;
         _ = Task.Run([ExcludeFromCodeCoverage] () => RemovedModelCleanup.RunOnce(ModelFileDownload.ModelsFolderPath, pushToTalkWhisperModel));
 
+        CaptureExclusion.ExcludeMenusAndTooltips(); // Before any window: none of their menus or tooltips shows in a screen share.
         CompanionPanelWindow companionPanelWindow = new(clickyConfigurationStore);
         System.Diagnostics.Stopwatch gestureClock = System.Diagnostics.Stopwatch.StartNew();
         ClickyAppParts parts = new(Dispatcher)

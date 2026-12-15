@@ -405,7 +405,8 @@ API endpoint you set up (and, for a service like OpenRouter, the model's company
 **What stays visible only to you.** Pointling's cursor, drawings, cards and panel are left out of screenshots and screen
 sharing, except during the very first tour after installing: while it's open they show when you share your whole screen,
 so someone helping you can follow. Once it ends (finished, skipped or closed) they're hidden for good, also in Show me
-around. The meeting notes window never shows, and Pointling's own screenshots never include its windows.
+around. The meeting notes window never shows, and neither do Pointling's right-click menus and tooltips, the first tour
+included. Pointling's own screenshots never include its windows.
 Text read from under your highlight is never written to the log, and password boxes are never read.
 
 **Logs.** `%LOCALAPPDATA%\Clicky\logs` (one file per day; files more than 7 days old are deleted) holds timings and status
