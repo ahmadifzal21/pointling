@@ -61,7 +61,7 @@ internal static class MeetingCallDevice
     }
 
     [ExcludeFromCodeCoverage(Justification = "Looks up a real process by id.")]
-    private static string ProcessName(uint processId)
+    internal static string ProcessName(uint processId)
     {
         try
         {
