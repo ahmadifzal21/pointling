@@ -282,7 +282,8 @@ public partial class App : Application
         Func<string, Window> openMeetingServiceKey = [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester);
         Guide.GuideSetupActions.FollowMeetingServiceChoices(guide.Signals, openMeetingServiceKey, currentConfiguration);
         Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,
-            openSettings);
+            openSettings, [ExcludeFromCodeCoverage] async () => CompanionScreenQuestion.LabelScreenshots(
+                await CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, CancellationToken.None)));
         parts.MeetingController = meetingController;
         parts.ToggleMeeting = meetingController.Toggle;
         parts.ApplyMeetingShortcutSetting(clickyConfigurationStore.CurrentConfiguration);

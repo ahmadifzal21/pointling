@@ -292,6 +292,9 @@ public sealed class ClaudeCodeCliBackendSettings
     /// <summary>A kept session idle this many minutes is replaced by a fresh one on the next question (1 to 240).</summary>
     public double SessionIdleMinutes { get; set; } = 10;
 
+    /// <summary>A kept session past this many input tokens starts afresh; null means the backend's 60k. Meeting sessions carry a big document set.</summary>
+    internal int? SessionInputTokenLimit { get; init; }
+
     public const double MinimumSessionIdleMinutes = 1;
     public const double MaximumSessionIdleMinutes = 240;
 

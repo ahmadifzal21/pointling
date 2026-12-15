@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
@@ -19,11 +20,12 @@ namespace Clicky.Windows.Meeting;
 /// <param name="ListDevices">The microphones and outputs the Devices menu offers, microphones first, chosen ones marked.</param>
 /// <param name="ChooseDevice">A device picked in the Devices menu.</param>
 /// <param name="CorrectSpeakers">What the other side's speaker labels offer when clicked; without it they are plain text.</param>
+/// <param name="ChooseFolder">The folder picked for this meeting: its documents are read, and the notes are saved there.</param>
 internal sealed record MeetingPanelActions(Action AnswerNow, Action SearchWeb, Action<bool> SetAutoAnswer, Action Stop,
     Func<string, bool> CopyText, Action<string> OpenFile, Action<int>? SetPeopleCount = null, Action<bool>? SetMicTranscribed = null,
     Func<IReadOnlyList<MeetingTranscriberChoice>>? TranscriberChoices = null, Action<MeetingTranscriberChoice>? ChooseTranscriber = null,
     MeetingSpeakerCorrections? CorrectSpeakers = null, Func<IReadOnlyList<MeetingDeviceOption>>? ListDevices = null,
-    Action<MeetingDeviceOption>? ChooseDevice = null);
+    Action<MeetingDeviceOption>? ChooseDevice = null, Action<string>? ChooseFolder = null, Action<bool>? SetScreenIncluded = null);
 
 /// <summary>The speaker corrections for a shown line, by its <see cref="MeetingLine.Id"/>.</summary>
 /// <param name="OtherSpeakers">The "Same person as…" choices: the other speakers heard so far (number and shown label), most recent first.</param>
@@ -107,9 +109,21 @@ internal sealed class MeetingPanelWindow : Window
     private bool saveFailed;
     private readonly ToggleButton micToggle;
     private bool micMutedInCall;
+    private readonly ToggleButton screenToggle;
+    private bool isSharing;
+    /// <summary>The user flipped "My screen" this meeting: sharing no longer moves it, so a choice isn't undone by the next reading.</summary>
+    private bool screenChosenByUser;
+    private bool screenFollowingCall;
     private readonly Button answerButton;
     private readonly Button searchButton;
     private readonly Button devicesButton;
+    private readonly Button folderButton;
+    private readonly StackPanel folderBrowser = new() { Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly TextBlock folderPathText = new() { Foreground = TextBrush, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel folderList = new();
+    private readonly Button useFolderButton;
+    /// <summary>The folder the list shows; null at the top, where the drives and the usual folders are listed.</summary>
+    private string? browsedFolder;
     private readonly TextBlock heardOnText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
     private IntPtr handle;
     private bool isHotkeyRegistered;
@@ -178,6 +192,15 @@ internal sealed class MeetingPanelWindow : Window
         micToggle.Checked += (_, _) => { actions.SetMicTranscribed?.Invoke(true); ShowMicState(); };
         micToggle.Unchecked += (_, _) => { actions.SetMicTranscribed?.Invoke(false); ShowMicState(); };
         ShowMicState();
+        screenToggle = new ToggleButton
+        {
+            IsChecked = false, Padding = new Thickness(10, 4, 10, 4), Foreground = Brushes.White, Background = Ink, BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand,
+            ToolTip = "On: each answer also sees a screenshot of your screens, so it can explain what you're showing. Turns on by itself while you share your screen in the call, if Read names is on in Settings, until you flip it yourself."
+        };
+        screenToggle.Checked += (_, _) => ScreenSwitched(true);
+        screenToggle.Unchecked += (_, _) => ScreenSwitched(false);
+        ShowScreenState();
         Button fewerPeople = PanelButton("−", () => ChangePeopleCount(peopleCount <= 2 ? 0 : peopleCount - 1));
         Button morePeople = PanelButton("+", () => ChangePeopleCount(peopleCount == 0 ? 2 : Math.Min(peopleCount + 1, MaximumPeopleCount)));
         AutomationProperties.SetName(fewerPeople, "Fewer people on the call");
@@ -194,8 +217,21 @@ internal sealed class MeetingPanelWindow : Window
         StackPanel devices = new() { Orientation = Orientation.Horizontal };
         devices.Children.Add(devicesButton);
         devices.Children.Add(heardOnText);
+        folderButton = PanelButton("Folder", ToggleFolderBrowser);
+        folderButton.ToolTip = "The folder this meeting reads its documents from (md, docx, html, pdf, pptx, txt). The notes are saved there too.";
+        AutomationProperties.SetName(folderButton, "Choose this meeting's documents folder");
+        useFolderButton = PanelButton("Use this folder", UseBrowsedFolder);
+        useFolderButton.Margin = new Thickness(0, 0, 8, 0);
+        folderBrowser.Children.Add(folderPathText);
+        // In the panel itself, not a Windows dialog: the panel is left out of screen shares, a dialog would show in them.
+        folderBrowser.Children.Add(new ScrollViewer { MaxHeight = 170, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 4, 0, 6), Content = folderList });
+        folderBrowser.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Children = { useFolderButton, PanelButton("Cancel", () => folderBrowser.Visibility = Visibility.Collapsed) }
+        });
         WrapPanel controls = new() { Margin = new Thickness(0, 10, 0, 0) };
-        foreach (UIElement control in new UIElement[] { answerButton, searchButton, autoToggle, micToggle, consentButton, people, devices })
+        foreach (UIElement control in new UIElement[] { answerButton, searchButton, autoToggle, micToggle, screenToggle, consentButton, people, devices, folderButton })
         {
             if (control is FrameworkElement element) element.Margin = new Thickness(0, 0, 8, 6);
             controls.Children.Add(control);
@@ -206,6 +242,7 @@ internal sealed class MeetingPanelWindow : Window
         content.Children.Add(closeQuestionRow);
         content.Children.Add(SourceButton()); // Its own row: beside the title, a long source line squeezed Stop & save to nothing.
         content.Children.Add(controls);
+        content.Children.Add(folderBrowser);
         content.Children.Add(suggestionList);
         content.Children.Add(new TextBlock { Text = "Transcript", Foreground = QuietText, FontSize = 11, Margin = new Thickness(0, 10, 0, 2) });
         content.Children.Add(transcriptList);
@@ -297,6 +334,32 @@ internal sealed class MeetingPanelWindow : Window
         ShowMicState();
     }
 
+    /// <summary>
+    /// The user started or stopped sharing their screen in the call: "My screen" turns to <paramref name="includeScreen"/>
+    /// (on while sharing when screenshots are allowed), unless the user has flipped it this meeting; their choice stays.
+    /// </summary>
+    public void SetSharing(bool sharing, bool includeScreen)
+    {
+        isSharing = sharing;
+        if (!screenChosenByUser)
+        {
+            screenFollowingCall = true;
+            screenToggle.IsChecked = includeScreen;
+            screenFollowingCall = false;
+        }
+        ShowScreenState();
+    }
+
+    private void ScreenSwitched(bool isOn)
+    {
+        screenChosenByUser |= !screenFollowingCall;
+        actions.SetScreenIncluded?.Invoke(isOn);
+        ShowScreenState();
+    }
+
+    private void ShowScreenState() =>
+        screenToggle.Content = screenToggle.IsChecked != true ? "My screen: off" : isSharing ? "My screen: on (sharing)" : "My screen: on";
+
     private void ShowMicState() =>
         micToggle.Content = micToggle.IsChecked != true ? "My mic: off" : micMutedInCall ? "My mic: muted in the call" : "My mic: on";
 
@@ -341,6 +404,136 @@ internal sealed class MeetingPanelWindow : Window
     }
 
     internal ContextMenu? DeviceMenu => devicesButton.ContextMenu;
+
+    /// <summary>Where the folder list opens: the folder picked last time; null (or a folder that is gone) opens Documents.</summary>
+    public string? BrowseStartFolder { get; set; }
+
+    /// <summary>The most subfolders the list shows; a folder with more says how many are left out.</summary>
+    internal const int MaximumFolderRows = 200;
+
+    /// <summary>The folder list being read (or the last one read), for tests to wait on.</summary>
+    internal Task FolderListing { get; private set; } = Task.CompletedTask;
+
+    private int latestFolderListing;
+
+    private void ToggleFolderBrowser()
+    {
+        if (folderBrowser.Visibility == Visibility.Visible)
+        {
+            folderBrowser.Visibility = Visibility.Collapsed;
+            return;
+        }
+        folderBrowser.Visibility = Visibility.Visible;
+        FolderListing = ShowFolderAsync(null, isStartFolder: true);
+    }
+
+    private void OpenFolder(string? folder) => FolderListing = ShowFolderAsync(folder, isStartFolder: false);
+
+    /// <summary>
+    /// Lists a folder's subfolders as rows to click (the panel never takes the keyboard), with "Up" first. The disk is read off
+    /// the UI thread: a network drive that is gone can take many seconds, and the meeting's transcript and answers must keep
+    /// coming meanwhile. Only the latest click's list is shown.
+    /// </summary>
+    private async Task ShowFolderAsync(string? folder, bool isStartFolder)
+    {
+        int listing = ++latestFolderListing;
+        useFolderButton.IsEnabled = false;
+        folderPathText.Text = "Reading…";
+        string? startFolder = BrowseStartFolder;
+        (string? shownFolder, IReadOnlyList<(string Label, string Path)> choices, int documentCount) = await Task.Run(() =>
+        {
+            string? shown = isStartFolder
+                ? Directory.Exists(startFolder) ? startFolder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+                : folder;
+            return (shown, FolderChoices(shown), shown is null ? 0 : MeetingDocuments.CountReadableFiles(shown));
+        });
+        if (listing != latestFolderListing) return;
+        browsedFolder = shownFolder;
+        useFolderButton.IsEnabled = shownFolder is not null;
+        folderPathText.Text = shownFolder is null ? "This PC" : $"{shownFolder} · {documentCount} document(s) a meeting can read";
+        folderList.Children.Clear();
+        // Above a drive's root is the top, where the drives are listed.
+        if (shownFolder is not null) folderList.Children.Add(FolderRow("↑ Up", "Up one folder", () => OpenFolder(Path.GetDirectoryName(shownFolder))));
+        foreach ((string label, string path) in choices.Take(MaximumFolderRows))
+            folderList.Children.Add(FolderRow("▸ " + label, $"Open the folder {label}", () => OpenFolder(path)));
+        if (choices.Count > MaximumFolderRows)
+            folderList.Children.Add(new TextBlock { Text = $"… and {choices.Count - MaximumFolderRows} more", Foreground = QuietText, FontSize = 12, Margin = new Thickness(4, 2, 4, 2) });
+    }
+
+    private static Button FolderRow(string text, string name, Action onClick)
+    {
+        // Its own chrome: the standard button's hover turns pale blue under the light text.
+        FrameworkElementFactory chrome = new(typeof(Border));
+        chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+        chrome.SetValue(Border.PaddingProperty, new Thickness(4, 2, 4, 2));
+        chrome.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
+        chrome.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+        Trigger hover = new() { Property = IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(BackgroundProperty, HoverWash));
+        // The resting colour comes from a style: a value set on the button would outrank the template's hover setter.
+        Style restingColour = new(typeof(Button));
+        restingColour.Setters.Add(new Setter(BackgroundProperty, Brushes.Transparent));
+        Button row = new()
+        {
+            // A text block, so an underscore in a folder's name isn't taken as an access key.
+            Content = new TextBlock { Text = text, Foreground = TextBrush, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis },
+            Cursor = Cursors.Hand, Style = restingColour, Focusable = false,
+            Template = new ControlTemplate(typeof(Button)) { VisualTree = chrome, Triggers = { hover } }
+        };
+        AutomationProperties.SetName(row, name);
+        // The second press of a double-click would land on the next list's row and open one folder too many.
+        row.PreviewMouseLeftButtonDown += (_, mouseEvent) => mouseEvent.Handled = mouseEvent.ClickCount > 1;
+        row.Click += (_, _) => onClick();
+        return row;
+    }
+
+    /// <summary>
+    /// What the folder list offers inside <paramref name="folder"/>: its subfolders by name (hidden and system ones left out;
+    /// none when it can't be read). At the top (null): Desktop, Documents and Downloads, then the drives.
+    /// </summary>
+    internal static IReadOnlyList<(string Label, string Path)> FolderChoices(string? folder)
+    {
+        if (folder is null)
+        {
+            string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            IEnumerable<string> usualFolders = new[] { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), downloads }.Where(Directory.Exists);
+            return [.. usualFolders.Select(path => (Path.GetFileName(path), path)),
+                .. DriveInfo.GetDrives().Where(drive => drive.IsReady).Select(drive => (drive.Name, drive.Name))];
+        }
+        try
+        {
+            return [.. new DirectoryInfo(folder).GetDirectories()
+                .Where(subfolder => (subfolder.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0)
+                .OrderBy(subfolder => subfolder.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(subfolder => (subfolder.Name, subfolder.FullName))];
+        }
+        catch (Exception) // Gone, or not ours to read: an empty list, with Up still there.
+        {
+            return [];
+        }
+    }
+
+    private void UseBrowsedFolder()
+    {
+        if (browsedFolder is not { } folder) return;
+        folderBrowser.Visibility = Visibility.Collapsed;
+        SetFolder(folder);
+        actions.ChooseFolder?.Invoke(folder);
+    }
+
+    /// <summary>The folder this meeting uses, named on the Folder button with its full path as the tip.</summary>
+    public void SetFolder(string folder)
+    {
+        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+        // Doubled: a single underscore in a folder's name would be taken as an access key.
+        folderButton.Content = "Folder: " + Shorten(name.Length > 0 ? name : folder, 24).Replace("_", "__");
+        // No path here: a tooltip is a window of its own, so it would show in a screen share. The status line has the path.
+        folderButton.ToolTip = "This meeting reads its documents from this folder and saves its notes there. Click to pick another folder.";
+    }
+
+    internal bool IsFolderBrowserOpen => folderBrowser.Visibility == Visibility.Visible;
+    internal string? BrowsedFolder => browsedFolder;
 
     /// <summary>Where the call is heard, beside the Devices button; the tooltip names the device and why headphones help.</summary>
     public void SetCallHeardOn(MeetingCallHeardOn heardOn)
@@ -550,8 +743,8 @@ internal sealed class MeetingPanelWindow : Window
     /// <summary>Stop &amp; save was pressed, here or in the tray: ✕ is off until the save ends, so a failed save is never hidden.</summary>
     public void ShowSaving()
     {
-        stopButton.IsEnabled = answerButton.IsEnabled = searchButton.IsEnabled = closeButton.IsEnabled = false;
-        closeQuestionRow.Visibility = Visibility.Collapsed;
+        stopButton.IsEnabled = answerButton.IsEnabled = searchButton.IsEnabled = closeButton.IsEnabled = folderButton.IsEnabled = false;
+        closeQuestionRow.Visibility = folderBrowser.Visibility = Visibility.Collapsed;
         SetStatus("Saving the transcript and writing the notes…");
     }
 

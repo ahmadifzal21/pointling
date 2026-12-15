@@ -17,8 +17,9 @@ namespace Clicky.Windows.Meeting;
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification =
     "Opens the real microphone and sound output, loads the 670 MB speech model and starts Claude processes; its parts are tested on their own.")]
 /// <param name="openSettings">Opens Settings at a page: the panel's "Add a service key…" goes to the Meetings page.</param>
+/// <param name="captureScreen">The user's screens, labelled, for answers while "My screen" is on; runs on the UI thread.</param>
 internal sealed class MeetingController(ClickyConfigurationStore configurationStore, Func<bool> isClickySpeaking, Dispatcher dispatcher,
-    Action<string?>? openSettings = null)
+    Action<string?>? openSettings = null, Func<Task<IReadOnlyList<LabeledScreenshotImage>>>? captureScreen = null)
 {
     /// <summary>How long a service has for its last words: when the meeting stops, and when the user switches away from it.</summary>
     private static readonly TimeSpan LastWordsTimeout = TimeSpan.FromSeconds(8);
@@ -31,8 +32,21 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     private static readonly TimeSpan ExitNotesTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ExitTimeout = TimeSpan.FromSeconds(10);
 
-    /// <summary>The documents' share of the warm session's prompt: about 30k tokens, under the session's 60k-token limit.</summary>
-    internal const int DocumentCharacterLimit = 120_000;
+    /// <summary>
+    /// The documents' share of the warm session's prompt: about 100k tokens (<see cref="MeetingDocuments.Cost"/> counts a wide
+    /// character as 4), under <see cref="SessionTokenLimit"/> with room for the conversation; a bigger set would have its session
+    /// restart every turn.
+    /// </summary>
+    internal const int DocumentCharacterLimit = 400_000;
+
+    /// <summary>
+    /// The live and search sessions start afresh past this many input tokens (the backend's 60k is too small for the documents).
+    /// Below Claude Code's own compaction on a 200k model (about 165k), which would otherwise run inside a live answer.
+    /// </summary>
+    internal const int SessionTokenLimit = 150_000;
+
+    // shortcut: remembered only until Pointling quits, so the first folder list after a restart opens at Documents; save it in the settings if that annoys.
+    private string? lastPickedFolder;
 
     private MeetingRun? run;
 
@@ -80,6 +94,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             OpenFile: filePath => Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true })?.Dispose(),
             SetPeopleCount: count => SetPeopleCount(meeting, count, setByUser: true),
             SetMicTranscribed: isOn => meeting.MicTranscribedByUser = isOn,
+            SetScreenIncluded: isOn => meeting.ScreenIncluded = isOn,
             TranscriberChoices: () => MeetingTranscriberChoices.For(configurationStore.CurrentConfiguration.Meeting.Transcription,
                 meeting.Route?.Provider ?? MeetingTranscriberChoices.Resolve(configurationStore.CurrentConfiguration.Meeting.Transcription, meeting.Provider),
                 meeting.LocalName),
@@ -91,7 +106,8 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
                 SomeoneElse: lineId => meeting.Session?.SomeoneElse(lineId)),
             ListDevices: () => MeetingAudioDevices.ListOptions(configurationStore.CurrentConfiguration.Meeting),
             // Saved for the next meeting too; the running one follows through the settings change.
-            ChooseDevice: option => configurationStore.UpdateAndSave(configuration => MeetingAudioDevices.Choose(configuration.Meeting, option))));
+            ChooseDevice: option => configurationStore.UpdateAndSave(configuration => MeetingAudioDevices.Choose(configuration.Meeting, option)),
+            ChooseFolder: folder => ChooseFolder(meeting, folder))) { BrowseStartFolder = lastPickedFolder };
         // After a failed save, closing the panel (Close anyway) gives the meeting up; at any other time it keeps running or saving.
         meeting.Panel.Closed += (_, _) => { if (meeting.Stop.LastSaveFailed) Release(meeting); };
         // A clearly new voice past the count: the meeting window is checked now, and the count goes up only if it shows someone joined.
@@ -106,10 +122,11 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     {
         try
         {
-            string meetingsFolder = MeetingsFolder(meeting.Configuration.Meeting);
-            string documentsFolder = Path.Combine(meetingsFolder, "docs");
-            Directory.CreateDirectory(documentsFolder);
-            MeetingDocumentSet documents = MeetingDocuments.Load(documentsFolder, DocumentCharacterLimit);
+            string defaultDocumentsFolder = DocumentsFolder(meeting);
+            Directory.CreateDirectory(defaultDocumentsFolder);
+            MeetingDocumentSet defaultDocuments = MeetingDocuments.Load(defaultDocumentsFolder, DocumentCharacterLimit);
+            // A folder picked on the panel meanwhile is read by its own task, and wins.
+            lock (meeting) if (meeting.ChosenFolder is null) meeting.Documents = defaultDocuments;
 
             MeetingTranscriptionSettings transcription = meeting.Configuration.Meeting.Transcription;
             string provider = meeting.Provider;
@@ -154,7 +171,7 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             ClaudeCodeCliBackendSettings Copy(string? model, bool webTools, bool keepAlive) => new()
             {
                 ExecutablePath = claude.ExecutablePath, Model = model, Effort = claude.Effort, KeepSessionAlive = keepAlive, WebTools = webTools,
-                ResponseTimeoutSeconds = Math.Max(claude.ResponseTimeoutSeconds, 120), SessionIdleMinutes = 240
+                ResponseTimeoutSeconds = Math.Max(claude.ResponseTimeoutSeconds, 120), SessionIdleMinutes = 240, SessionInputTokenLimit = SessionTokenLimit
             };
             ClaudeCodeCliBackendSettings live = Copy(claude.Model, webTools: false, keepAlive: true);
             ClaudeCodeCliBackendSettings search = Copy(claude.Model, webTools: true, keepAlive: true);
@@ -167,6 +184,8 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
 
             ISpeechToTextTranscriber? localEngine = meeting.LocalEngine;
             SpeakerEmbedder embedder = meeting.Embedder;
+            MeetingDocumentSet documents;
+            lock (meeting) documents = meeting.Documents;
             object decodeLock = new(); // One decode at a time: the two channels share the model.
             meeting.TranscribeLocally = localEngine is null ? null
                 : samples => { lock (decodeLock) return localEngine.TranscribeAsync(samples, CancellationToken.None).GetAwaiter().GetResult(); };
@@ -185,7 +204,12 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
                 VoicePrintOf: samples => samples.Length < SpeechClip.SampleRateHertz / 2 ? null : embedder.Embed(samples),
                 // The panel's corrections: the voice check and the names read from the meeting window follow a merge.
                 MergeSpeakers: (merged, kept) => { meeting.Speakers.Merge(merged, kept); meeting.Attendees.MergeSpeakers(merged, kept); },
-                SeparateSpeaker: meeting.Speakers.Separate))
+                SeparateSpeaker: meeting.Speakers.Separate,
+                ScreenForAnswer: captureScreen is null ? null
+                    // Not once Stop & save is pressed (checked again when the UI thread gets to it): answers to the last words
+                    // don't see what's on the screen after the call.
+                    : () => meeting.ScreenIncluded && !meeting.IsStopping
+                        ? dispatcher.InvokeAsync(() => meeting.IsStopping ? NoScreen() : captureScreen()).Task.Unwrap() : NoScreen()))
             {
                 AutoAnswer = meeting.Configuration.Meeting.AutoAnswer
             };
@@ -193,7 +217,12 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
             session.LinesChanged += lines => dispatcher.BeginInvoke(() =>
                 meeting.Panel?.UpdateLines([.. lines.Select(line => line with { Speaker = meeting.Attendees.Display(line.Speaker) })]));
             session.SuggestionChanged += suggestion => dispatcher.BeginInvoke(() => meeting.Panel?.ShowSuggestion(suggestion));
-            meeting.Session = session;
+            lock (meeting)
+            {
+                meeting.Session = session;
+                // A folder picked while the session was being made.
+                if (!ReferenceEquals(meeting.Documents, documents)) session.SetDocuments(meeting.Documents.Text, meeting.Documents.UsedFiles);
+            }
             MeetingTranscriberRoute route;
             lock (meeting) // A pick in the panel while the models loaded is what this route starts with.
             {
@@ -249,19 +278,66 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
                 route.Append(source, start, samples, silenceForService: source != MeetingAudioSource.Microphone && isClickySpeaking());
             };
             await meeting.Capture.StartAsync().ConfigureAwait(false);
-            string documentNote = documents.UsedFiles.Count == 0 ? $"no documents in {documentsFolder}" : $"{documents.UsedFiles.Count} document(s) loaded";
             // A service that already turned the key down said so during start-up; that stays in the status.
             if (meeting.Configuration.Meeting.ReadNames) _ = Task.Run(() => ReadAttendeesAsync(meeting, session));
-            _ = Task.Run(() => FollowMuteAsync(meeting));
-            ShowStatus(meeting, $"Listening ({documentNote}). Paste the consent note in the meeting chat.{missingKeyNote}" +
+            _ = Task.Run(() => FollowCallButtonsAsync(meeting));
+            ShowStatus(meeting, $"Listening ({DocumentNote(meeting)}). Paste the consent note in the meeting chat.{missingKeyNote}" +
                 (meeting.CloudProblem is { } problem ? " " + problem : "") + (meeting.Capture.DeviceProblem is { } deviceProblem ? " " + deviceProblem : ""));
-            Console.WriteLine($"Meeting started: {documents.UsedFiles.Count} document(s), {documents.Text.Length} characters.");
+            Console.WriteLine($"Meeting started: {meeting.Documents.UsedFiles.Count} document(s), {meeting.Documents.Text.Length} characters.");
         }
         catch (Exception exception)
         {
             Console.WriteLine($"Meeting couldn't start: {exception}");
             ShowStatus(meeting, $"Couldn't start: {exception.Message}");
         }
+    }
+
+    private static Task<IReadOnlyList<LabeledScreenshotImage>> NoScreen() => Task.FromResult<IReadOnlyList<LabeledScreenshotImage>>([]);
+
+    /// <summary>Where this meeting's documents are read from: the folder picked on the panel, else "docs" in the meetings folder.</summary>
+    private static string DocumentsFolder(MeetingRun meeting) =>
+        meeting.ChosenFolder ?? Path.Combine(MeetingsFolder(meeting.Configuration.Meeting), "docs");
+
+    private static string DocumentNote(MeetingRun meeting)
+    {
+        MeetingDocumentSet documents = meeting.Documents;
+        string folder = DocumentsFolder(meeting);
+        if (documents.UsedFiles.Count == 0) return $"no documents in {folder}";
+        return $"{documents.UsedFiles.Count} document(s) loaded from {folder}" +
+            (documents.Skipped.Count > 0 ? $", {documents.Skipped.Count} left out or cut short" : "");
+    }
+
+    /// <summary>
+    /// A folder picked on the panel (UI thread), for this meeting only: its documents replace the ones read so far, and the
+    /// notes are saved in it. Read off the UI thread; the latest pick wins.
+    /// </summary>
+    private void ChooseFolder(MeetingRun meeting, string folder)
+    {
+        if (meeting.IsStopping) return;
+        lastPickedFolder = meeting.ChosenFolder = folder;
+        ShowStatus(meeting, $"Reading the documents in {folder}…");
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                MeetingDocumentSet documents = MeetingDocuments.Load(folder, DocumentCharacterLimit);
+                lock (meeting)
+                {
+                    // A later pick won; or the meeting stopped while this folder was read, and nothing may start a Claude session now.
+                    if (meeting.ChosenFolder != folder || meeting.IsStopping) return;
+                    meeting.Documents = documents;
+                    meeting.Session?.SetDocuments(documents.Text, documents.UsedFiles);
+                }
+                Console.WriteLine($"Meeting: folder picked on the panel: {documents.UsedFiles.Count} document(s), {documents.Text.Length} characters.");
+                string note = DocumentNote(meeting);
+                ShowStatus(meeting, $"{char.ToUpperInvariant(note[0])}{note[1..]}. The notes will be saved there too.");
+            }
+            catch (Exception exception)
+            {
+                Console.WriteLine($"Meeting: the picked folder couldn't be read ({exception.GetType().Name}).");
+                ShowStatus(meeting, $"Couldn't read {folder}: {exception.Message}");
+            }
+        });
     }
 
     /// <summary>
@@ -307,15 +383,27 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     }
 
     /// <summary>
-    /// Writes the notes file; null when the meeting never got going. The folder is read from the settings now, so one fixed in
-    /// Settings after a failed save is used for the next try.
+    /// Writes the notes file; null when the meeting never got going. It goes into the folder picked on the panel; when that
+    /// folder can't be written (a read-only share, a drive's root), and when none was picked, into the folder the settings name
+    /// now, so one fixed in Settings after a failed save is used for the next try.
     /// </summary>
     private async Task<string?> SaveNotesAsync(MeetingRun meeting)
     {
         if (meeting.Session is not { } session) return null;
         ShowStatus(meeting, "Saving the transcript and writing the notes…");
-        string notesFilePath = await Task.Run(() => session.FinishAsync(MeetingsFolder(configurationStore.CurrentConfiguration.Meeting),
-            meeting.StartedAt, meeting.Duration, meeting.NotesCancellation.Token)).ConfigureAwait(false);
+        Task<string> SaveInto(string folder) =>
+            Task.Run(() => session.FinishAsync(folder, meeting.StartedAt, meeting.Duration, meeting.NotesCancellation.Token));
+        string notesFilePath;
+        try
+        {
+            notesFilePath = await SaveInto(meeting.ChosenFolder ?? MeetingsFolder(configurationStore.CurrentConfiguration.Meeting)).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (meeting.ChosenFolder is not null)
+        {
+            // The notes are made once: this only writes the same file again, where Settings says.
+            Console.WriteLine($"Meeting: the notes couldn't be saved in the picked folder ({exception.GetType().Name}); saving them in the meetings folder.");
+            notesFilePath = await SaveInto(MeetingsFolder(configurationStore.CurrentConfiguration.Meeting)).ConfigureAwait(false);
+        }
         Console.WriteLine($"Meeting notes saved ({session.Transcript.Snapshot().Count} lines, {meeting.Duration.TotalMinutes:F0} min).");
         return notesFilePath;
     }
@@ -397,22 +485,42 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
     /// Reads the meeting app's mute button every second: while the user is muted there, Clicky leaves their mic out too. When
     /// no mute button can be read (the call window closed, a share toolbar hides it), the last known state stays.
     /// </summary>
-    private async Task FollowMuteAsync(MeetingRun meeting)
+    private async Task FollowCallButtonsAsync(MeetingRun meeting)
     {
         while (!meeting.IsStopping)
         {
             await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
             try
             {
-                if (MeetingWindowFinder.PickMeetingWindow(MeetingWindowFinder.EnumerateTopLevelWindows()) is not { } window) continue;
-                if (MeetingMuteWatch.IsMuted(MeetingMuteWatch.ReadButtonNames(window.Window.Handle)) is not { } muted || muted == meeting.MicMutedInCall) continue;
-                meeting.MicMutedInCall = muted;
-                Console.WriteLine($"Meeting: {(muted ? "muted" : "unmuted")} in {window.Platform}; your mic is {(muted ? "left out" : "transcribed again")}.");
-                await dispatcher.InvokeAsync(() => meeting.Panel?.SetMicMutedInCall(muted));
+                IReadOnlyList<TopLevelWindow> windows = MeetingWindowFinder.EnumerateTopLevelWindows();
+                MeetingWindowCandidate? window = MeetingWindowFinder.PickMeetingWindow(windows);
+                IReadOnlyList<string> buttons = window is null ? [] : MeetingMuteWatch.ReadButtonNames(window.Window.Handle);
+                if (window is not null)
+                {
+                    meeting.CallProcessName = window.Window.ProcessName;
+                    if (MeetingMuteWatch.IsMuted(buttons) is { } muted && muted != meeting.MicMutedInCall)
+                    {
+                        meeting.MicMutedInCall = muted;
+                        Console.WriteLine($"Meeting: {(muted ? "muted" : "unmuted")} in {window.Platform}; your mic is {(muted ? "left out" : "transcribed again")}.");
+                        await dispatcher.InvokeAsync(() => meeting.Panel?.SetMicMutedInCall(muted));
+                    }
+                }
+                if (meeting.CallProcessName is not { } callProcess) continue;
+                // shortcut: a browser tab shared from another tab reads as not sharing (the Meet tab, with its button, is behind);
+                // "My screen" then goes off and the user turns it on, which sticks. Read the tab strip if that annoys.
+                bool sharing = MeetingMuteWatch.IsSharing([.. buttons, .. MeetingMuteWatch.SharingBars(windows, callProcess, window?.Window.Handle ?? IntPtr.Zero)
+                    .SelectMany(bar => MeetingMuteWatch.ReadButtonNames(bar.Handle))]);
+                if (sharing == meeting.SharingInCall) continue;
+                meeting.SharingInCall = sharing;
+                // Only with the meeting window's screenshots allowed (Read names): sharing then also shows answers every screen.
+                // The panel turns "My screen" (and ScreenIncluded) to this unless the user has flipped it.
+                bool includeScreen = sharing && meeting.Configuration.Meeting.ReadNames;
+                Console.WriteLine($"Meeting: {(sharing ? "sharing the screen" : "stopped sharing")}.");
+                await dispatcher.InvokeAsync(() => meeting.Panel?.SetSharing(sharing, includeScreen));
             }
             catch (Exception exception)
             {
-                Console.WriteLine($"Meeting: couldn't read the mute button ({exception.GetType().Name}).");
+                Console.WriteLine($"Meeting: couldn't read the call's buttons ({exception.GetType().Name}).");
             }
         }
     }
@@ -591,6 +699,10 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         public MeetingEchoCanceller EchoCanceller { get; } = new();
         public ICompanionChatBackend[] Backends { get; set; } = [];
         public MeetingSession? Session { get; set; }
+        /// <summary>The folder picked on the panel for this meeting; null until one is picked.</summary>
+        public volatile string? ChosenFolder;
+        /// <summary>The documents the answers use; replaced (under a lock on the run) when a folder is picked.</summary>
+        public MeetingDocumentSet Documents { get; set; } = new("", [], []);
         public Dictionary<MeetingAudioSource, MeetingChannelSegmenter> Segmenters { get; } = [];
         /// <summary>What hears the meeting and where each piece goes; null until the models have loaded (lock the run to set it).</summary>
         public MeetingTranscriberRoute? Route { get; set; }
@@ -602,6 +714,11 @@ internal sealed class MeetingController(ClickyConfigurationStore configurationSt
         public volatile bool PeopleCountSetByUser;
         public volatile bool MicTranscribedByUser = true;
         public volatile bool MicMutedInCall;
+        /// <summary>Answers see the screen: the panel's "My screen", which follows <see cref="SharingInCall"/> until the user flips it.</summary>
+        public volatile bool ScreenIncluded;
+        public volatile bool SharingInCall;
+        /// <summary>The call app's process, remembered: while sharing, Teams may minimize the call window, leaving only its sharing bar.</summary>
+        public volatile string? CallProcessName;
         public volatile string? CloudProblem;
         public MeetingAudioCapture? Capture { get; set; }
         /// <summary>Hands a device picked mid-meeting (panel or Settings) to the capture.</summary>

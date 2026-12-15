@@ -65,7 +65,8 @@ public sealed class MeetingSessionTests : IDisposable
         public Rig(string documents = "", Func<CompanionChatRequest, string>? liveReply = null, Func<CompanionChatRequest, string>? notesReply = null,
             bool isWatched = true, Func<IReadOnlyDictionary<int, int>>? regroupSpeakers = null, Func<IReadOnlyDictionary<int, string>>? speakerNames = null,
             Func<IReadOnlyList<int>>? uncertainFinalSpeakers = null, Func<float[], double, int>? enrollSpeaker = null,
-            Action<int, int>? mergeSpeakers = null, Func<float[]?, double, int, int>? separateSpeaker = null, bool printsVoices = true)
+            Action<int, int>? mergeSpeakers = null, Func<float[]?, double, int, int>? separateSpeaker = null, bool printsVoices = true,
+            Func<Task<IReadOnlyList<LabeledScreenshotImage>>>? screenForAnswer = null)
         {
             Live = new ScriptedBackend(liveReply ?? (_ => "Yes, by Friday.\n- The draft is ready"));
             Notes = new ScriptedBackend(notesReply ?? (_ => NotesJson));
@@ -81,7 +82,7 @@ public sealed class MeetingSessionTests : IDisposable
                 IsClickySpeaking: () => IsClickySpeaking, RegroupSpeakers: regroupSpeakers, SpeakerNames: speakerNames,
                 UncertainFinalSpeakers: uncertainFinalSpeakers, EnrollSpeaker: enrollSpeaker,
                 VoicePrintOf: printsVoices ? samples => Unprintable.Contains(samples[0]) ? null : samples : null,
-                MergeSpeakers: mergeSpeakers, SeparateSpeaker: separateSpeaker));
+                MergeSpeakers: mergeSpeakers, SeparateSpeaker: separateSpeaker, ScreenForAnswer: screenForAnswer));
             if (!isWatched) return;
             Session.LinesChanged += lines => { lock (Lines) Changed.AddRange(lines); };
             Session.SuggestionChanged += suggestion =>
@@ -253,6 +254,43 @@ public sealed class MeetingSessionTests : IDisposable
         Assert.Single(rig.Live.Requests[1].ConversationHistory);
     }
 
+    [Fact]
+    public async Task WithMyScreenOn_ALiveAnswerCarriesTheScreenshot_AndAFailedCaptureAnswersWithoutIt()
+    {
+        LabeledScreenshotImage shot = new([1, 2, 3], "screen 1 of 1");
+        int captures = 0;
+        Rig rig = new(screenForAnswer: () => ++captures == 1
+            ? Task.FromResult<IReadOnlyList<LabeledScreenshotImage>>([shot])
+            : throw new InvalidOperationException("no display"));
+        rig.Say(MeetingChannel.Them, "What's on this slide?");
+        await WaitForAsync(() => rig.Finished().Length == 1);
+        rig.Say(MeetingChannel.Them, "And what does it cost?", atSeconds: 10);
+        await WaitForAsync(() => rig.Finished().Length == 2);
+
+        Assert.Equal([shot], rig.Live.Requests[0].LabeledScreenshotImages);
+        Assert.Contains("Attached: a screenshot", rig.Live.Requests[0].UserPrompt);
+        Assert.Empty(rig.Live.Requests[1].LabeledScreenshotImages);
+        Assert.DoesNotContain("Attached: a screenshot", rig.Live.Requests[1].UserPrompt);
+    }
+
+    [Fact]
+    public async Task ALongMeeting_ReplaysOnlyTheLastFewAnswers_ButKeepsCountingThemAll()
+    {
+        Rig rig = new();
+        int questions = MeetingSession.ReplayedExchanges + 2;
+        for (int index = 0; index < questions; index++)
+        {
+            rig.Say(MeetingChannel.Them, $"What is item {index}?", atSeconds: 10 * index);
+            await WaitForAsync(() => rig.Finished().Length == index + 1);
+        }
+
+        CompanionChatRequest last = rig.Live.Requests[^1];
+        Assert.Equal(questions - 1, last.HistoryVersion);
+        Assert.Equal(MeetingSession.ReplayedExchanges, last.ConversationHistory.Count);
+        Assert.Equal(rig.Live.Requests[^2].UserPrompt, last.ConversationHistory[^1].UserTranscript);
+        Assert.Equal(rig.Live.Requests[1].UserPrompt, last.ConversationHistory[0].UserTranscript); // The first answer is no longer replayed.
+    }
+
     [Theory]
     [InlineData("PASS", true)]
     [InlineData(" pass. ", true)]
@@ -342,6 +380,77 @@ public sealed class MeetingSessionTests : IDisposable
         Assert.Equal(MeetingSuggestionKind.Web, web.Kind);
         Assert.Equal("It shipped in March (example.com).", web.Text);
         Assert.Equal(0, Assert.Single(rig.Search.Requests).HistoryVersion);
+    }
+
+    [Fact]
+    public async Task AnAnswerTheDocumentsDontHave_SearchesTheWebByItself_ForTheSameQuestion()
+    {
+        Rig rig = new(liveReply: _ => "Not in the docs.\n- Offer to follow up by email");
+        rig.Say(MeetingChannel.Them, "When did version 2 ship?", speaker: 2);
+        await WaitForAsync(() => rig.Finished().Length == 2);
+
+        MeetingSuggestion[] finished = rig.Finished();
+        Assert.Equal([MeetingSuggestionKind.Automatic, MeetingSuggestionKind.Web], finished.Select(suggestion => suggestion.Kind));
+        Assert.Equal("It shipped in March (example.com).", finished[1].Text);
+        Assert.Same(finished[0].Question, finished[1].Question);
+        Assert.Contains("When did version 2 ship?", Assert.Single(rig.Search.Requests).UserPrompt);
+    }
+
+    [Fact]
+    public async Task WebSearches_RunOneAtATime_SoASecondDoesntEndTheFirstInTheSearchSession()
+    {
+        Rig rig = new();
+        rig.Search.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Session.AutoAnswer = false;
+        rig.Say(MeetingChannel.Them, "When did version 2 ship?");
+        await WaitForAsync(() => rig.LineCount == 1);
+
+        Task<MeetingSuggestion?> first = rig.Session.SearchWebAsync();
+        Task<MeetingSuggestion?> second = rig.Session.SearchWebAsync();
+        await WaitForAsync(() => rig.Search.RequestCount == 1);
+        await Task.Delay(50);
+        Assert.Equal(1, rig.Search.RequestCount); // The second waits for the first.
+        rig.Search.Gate.SetResult();
+        await Task.WhenAll(first, second);
+
+        Assert.Equal(2, rig.Search.RequestCount);
+        Assert.Equal([0L, 1L], rig.Search.Requests.Select(request => request.HistoryVersion ?? -1));
+        Assert.All([first.Result, second.Result], search => Assert.Equal(MeetingSuggestionState.Done, search!.State));
+    }
+
+    [Fact]
+    public async Task SetDocuments_WhileAnAnswerStreams_LeavesItsSessionAlone_AndTheNextQuestionUsesTheNewDocuments()
+    {
+        Rig rig = new("=== brief.pdf ===\nLaunch is on Friday.");
+        rig.Live.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Say(MeetingChannel.Them, "Can you confirm the launch date?");
+        await WaitForAsync(() => rig.Live.RequestCount == 1);
+
+        rig.Session.SetDocuments("=== pricing.html ===\nTeam plan: 12 per seat", ["pricing.html"]);
+        Assert.Single(rig.Live.Prestarted); // Only the start's: a new session now would end the answer streaming.
+        rig.Live.Gate.SetResult();
+        await WaitForAsync(() => rig.Finished().Length == 1);
+        rig.Say(MeetingChannel.Them, "What does the team plan cost?", atSeconds: 10);
+        await WaitForAsync(() => rig.Finished().Length == 2);
+
+        Assert.Equal(MeetingSuggestionState.Done, rig.Finished()[0].State);
+        Assert.Contains("Team plan: 12 per seat", rig.Live.Requests[1].SystemPrompt);
+    }
+
+    [Fact]
+    public async Task SetDocuments_ChangesWhatLaterAnswersAndTheNotesUse()
+    {
+        Rig rig = new("=== brief.pdf ===\nLaunch is on Friday.");
+        rig.Session.SetDocuments("=== pricing.html ===\nTeam plan: 12 per seat", ["pricing.html"]);
+        rig.Say(MeetingChannel.Them, "What does the team plan cost?");
+        await WaitForAsync(() => rig.Finished().Length == 1);
+        await rig.Session.FinishAsync(folder, new DateTime(2026, 12, 3, 9, 30, 0), TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        Assert.Contains("Team plan: 12 per seat", rig.Session.LiveSystemPrompt);
+        Assert.DoesNotContain("Launch is on Friday.", rig.Session.LiveSystemPrompt);
+        Assert.Equal(rig.Session.LiveSystemPrompt, rig.Live.Prestarted[^1]); // The new documents are read before the next question.
+        Assert.Equal(rig.Session.LiveSystemPrompt, Assert.Single(rig.Live.Requests).SystemPrompt);
+        Assert.Contains("Documents added for this meeting: pricing.html", Assert.Single(rig.Notes.Requests).UserPrompt);
     }
 
     [Fact]
