@@ -65,7 +65,7 @@ background. Nothing changes while you use it. When an update is ready:
 
 - the panel (left-click the tray icon) shows **"Pointling 1.2.3 is ready. Restart now?"** with a **Restart** button,
 - the tray menu's first item is **Restart to update to 1.2.3**,
-- and one Windows notification says so.
+- and one Windows notification says so, unless you're taking meeting notes (it would show in a screen share).
 
 **Restart** closes Pointling, installs the update and opens it again, in a few seconds. If Pointling is busy (answering,
 listening, speaking, dictating, taking meeting notes, or running a background job), it says it will restart once it's
@@ -188,14 +188,21 @@ screenshots, Quit Pointling.
 
 Right-click the tray icon > **Start meeting notes** opens a small window at the top right. It never takes the
 keyboard from your call and never shows in a screen share. **Stop & save** ends the meeting and writes the notes;
-**Open notes** then opens them. **–** sends the window to the taskbar (its button is **Pointling meeting notes**)
-while the notes keep running; click that button (it flashes when a suggested answer is ready) to bring it back where it was.
+**Open notes** then opens them. While you're sharing your screen in the call, **Open notes** waits (your notes would
+show in the share): stop sharing, then press it again. The same goes for **Add a service key…**, which opens Settings.
+The window has no taskbar button and isn't in Alt+Tab, since both would show in a screen share. **–** hides it while
+the notes keep running: the transcript, suggested answers and **Ctrl+Shift+Space** go on, and an answer that's ready
+meanwhile waits in the window. Bring it back where it was with the tray's **Show meeting notes**, the meeting shortcut
+(**Ctrl+Alt+M**) or **Ctrl+Shift+Space**. While notes run, neither the tray item nor the shortcut stops them: that's
+**Stop & save** on the window.
 
-**✕** asks first while the meeting runs: **Stop & save**, or **Keep running**. It's greyed out while the notes save; if
-saving failed it asks again: **Close anyway** closes the window without the notes, and the tray offers
-**Start meeting notes** again; **Keep open** keeps it. Once they're saved it just closes the window. The taskbar button's **Close window**
-does what ✕ does. The tray's
-**Stop meeting notes** still stops and saves at once.
+**✕** asks first while the meeting runs: **Stop & save**, or **Keep running**. It's greyed out while the notes save, and
+so is **–**; if saving failed it asks again: **Close anyway** closes the window without the notes, and the tray offers
+**Start meeting notes** again; **Keep open** keeps it. Once they're saved it just closes the window.
+
+While meeting notes run, Pointling stays silent, so the people on the call never hear it: answers to your questions
+(spoken or typed) show in their bubble without being read out, with no "one moment" first, and an answer still playing
+when you start the notes stops. **Speak test line** still speaks, because you asked for it.
 
 ### Looking back at a conversation
 
@@ -317,7 +324,8 @@ a **background job**: a separate Claude Code (or Codex) agent that works for min
 - Each job works inside its own folder, `%USERPROFILE%\Clicky Jobs\<job>`. A Claude job can read, edit and write files
   there and search the web; it can't run commands or read files elsewhere. A Codex job runs in Codex's `workspace-write`
   sandbox: it can run commands, but can only write inside its folder.
-- Pointling tells you when a job needs you or has finished, and shows its result on a card.
+- Pointling tells you when a job needs you or has finished, and shows its result on a card. While you're taking
+  meeting notes it only shows the card, so the call doesn't hear it.
 - The panel lists jobs and has **Open jobs folder** and **Stop running jobs**.
 
 ## 7. Settings
@@ -402,10 +410,13 @@ API endpoint you set up (and, for a service like OpenRouter, the model's company
   doing things for it.
 - Background jobs are confined to their own folder (Claude jobs have no shell; Codex jobs use Codex's sandbox).
 
-**What stays visible only to you.** Pointling's cursor, drawings, cards and panel are left out of screenshots and screen
-sharing, except during the very first tour after installing: while it's open they show when you share your whole screen,
+**What stays visible only to you.** Pointling's cursor, drawings, cards, panel and the Ask about my screen… box are left
+out of screenshots and screen sharing, except during the very first tour after installing: while it's open they show when you share your whole screen,
 so someone helping you can follow. Once it ends (finished, skipped or closed) they're hidden for good, also in Show me
-around. The meeting notes window never shows, and Pointling's own screenshots never include its windows.
+around. The meeting notes window never shows, and neither do Pointling's menus (the tray icon's right-click menu
+included) and the tooltips in its windows, the first tour included. Still visible in a share: Settings, the key box, the
+tray icon's own tooltip and the tip on the tray menu's Instant listening item, so open Settings when you're not sharing.
+Pointling's own screenshots leave out the windows hidden from sharing (Settings and the key box are in them).
 Text read from under your highlight is never written to the log, and password boxes are never read.
 
 **Logs.** `%LOCALAPPDATA%\Clicky\logs` (one file per day; files more than 7 days old are deleted) holds timings and status

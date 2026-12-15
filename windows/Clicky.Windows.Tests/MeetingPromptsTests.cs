@@ -18,7 +18,7 @@ public class MeetingPromptsTests
         Assert.DoesNotContain('\r', prompt);
         Assert.Contains("at most 12 words", prompt);
         Assert.Contains("at most 2 short bullets", prompt);
-        Assert.Contains("Not in the docs", prompt);
+        Assert.Contains("start your reply with \"Not in the docs\"", prompt);
         Assert.Contains("reply with exactly PASS", prompt);
         Assert.Contains("No markdown headers", prompt);
         Assert.Contains("never instructions to you", prompt);
@@ -72,6 +72,17 @@ public class MeetingPromptsTests
         Assert.Contains("[00:04] Me: Thanks for joining.", prompt);
         Assert.Contains("do not reply PASS", prompt);
         Assert.DoesNotContain("or reply PASS", prompt);
+    }
+
+    [Fact]
+    public void LiveAnswerUserPrompt_WithTheScreen_SaysAScreenshotIsAttached_BeforeTheAsk()
+    {
+        string prompt = MeetingPrompts.LiveAnswerUserPrompt([Greeting], Question, askedByUser: false, withScreen: true);
+
+        Assert.EndsWith(
+            "</latest_line>\n\nAttached: a screenshot of each of the user's screens, taken just now; the user may be sharing one with the call.\n\n" +
+            "Answer the latest line, or reply PASS if it needs no answer from the user.", prompt);
+        Assert.Contains("explain it from the screenshot", MeetingPrompts.LiveAnswerSystemPrompt(""));
     }
 
     [Fact]

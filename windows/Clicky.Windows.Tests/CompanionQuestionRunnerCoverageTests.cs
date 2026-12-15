@@ -1115,6 +1115,31 @@ public sealed class CompanionQuestionRunnerCoverageTests : IDisposable
     });
 
     [Fact]
+    public void AnAnswerEndedByMeetingNotes_LeavesPointlingIdle_ButAHeldTalkKeyKeepsListening() => StaTestThread.Run(() =>
+    {
+        TaskCompletionSource asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using RunnerHarness harness = new(async (_, cancellationToken, _) =>
+        {
+            asked.SetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return "never";
+        });
+
+        Task<string> answer = harness.Runner.AnswerAsync("where is it", turnId: harness.Runner.TurnEventLog.StartTurn("release"));
+        StaTestThread.WaitFor(asked.Task);
+        Assert.Equal(CompanionVoiceState.Processing, harness.StateMachine.CurrentState);
+        harness.Runner.EndCurrentAnswer();
+        StaTestThread.WaitFor(answer);
+        StaTestThread.DrainDispatcher();
+
+        Assert.Equal("", answer.Result);
+        Assert.Equal(CompanionVoiceState.Idle, harness.StateMachine.CurrentState); // Not stuck thinking: typed questions work again.
+        harness.StateMachine.Apply(CompanionInteractionTrigger.ShortcutPressed);
+        harness.Runner.EndCurrentAnswer();
+        Assert.Equal(CompanionVoiceState.Listening, harness.StateMachine.CurrentState);
+    });
+
+    [Fact]
     public void CreateRouter_ReadsTheConfigOnEachQuestion() => StaTestThread.Run(() =>
     {
         using ClickyConfigurationStore configurationStore = ClickyConfigurationStore.LoadOrCreate(
@@ -1194,6 +1219,28 @@ public sealed class CompanionQuestionRunnerCoverageTests : IDisposable
         harness.AskByVoice("where is it");
 
         Assert.DoesNotContain(harness.Runner.TurnEventLog.ReadAfter(0), turnEvent => turnEvent.Kind == CompanionTurnEventKind.FillerQueued);
+    });
+
+    [Fact]
+    public void DuringMeetingNotes_AVoiceAnswerAndAFailure_AreShownButNeverSaid_NorIsAWaitingPhrase() => StaTestThread.Run(() =>
+    {
+        bool fails = false;
+        using RunnerHarness harness = new((_, _, _) => fails ? throw new InvalidOperationException("backend down") : Task.FromResult("over there."));
+        harness.Runner.GetWaitingPhraseDelay = () => TimeSpan.Zero;
+        harness.Runner.ShouldSpeak = () => false; // Meeting notes run: the call would hear Pointling.
+
+        Assert.Equal("over there.", harness.AskByVoice("where is it"));
+        fails = true;
+        Assert.Equal("Pointling couldn't answer: backend down", harness.AskByVoice("and now"));
+
+        Assert.Empty(harness.Speaker!.SpokenTexts);
+        Assert.DoesNotContain(harness.Runner.TurnEventLog.ReadAfter(0), turnEvent => turnEvent.Kind == CompanionTurnEventKind.FillerQueued);
+        Assert.Equal(CompanionVoiceState.Idle, harness.StateMachine.CurrentState);
+
+        harness.Runner.ShouldSpeak = () => true; // Saved: the same question is said again.
+        fails = false;
+        harness.AskByVoice("where is it");
+        Assert.Contains("over there.", harness.Speaker.SpokenTexts);
     });
 
     /// <summary>A voice turn whose waiting phrase falls due only once its first line has started playing.</summary>

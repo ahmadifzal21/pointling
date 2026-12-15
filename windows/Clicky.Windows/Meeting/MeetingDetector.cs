@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using Clicky.Windows.Configuration;
 using Microsoft.Win32;
+using NAudio.CoreAudioApi;
 
 namespace Clicky.Windows.Meeting;
 
@@ -83,9 +84,17 @@ internal sealed class MeetingDetector(Func<IReadOnlyList<string>> microphoneUser
     /// <summary>Whether a privacy-store entry has the microphone open now: started and not yet stopped.</summary>
     internal static bool IsInUse(object? lastUsedStart, object? lastUsedStop) => lastUsedStart is long start && start > 0 && lastUsedStop is long and 0;
 
+    /// <summary>
+    /// The apps with the microphone open now: the privacy store's entries, then the process of every live capture stream. On
+    /// 15 Dec 2026 this PC's store had listed nothing since 29 Sep while Teams held a live stream in a call, so the streams are
+    /// what notice a call where Windows no longer keeps the store.
+    /// </summary>
+    [ExcludeFromCodeCoverage(Justification = "Reads the real registry and audio sessions; the decision is IsInUse and CallApp, tested with fixed values.")]
+    public static IReadOnlyList<string> ReadMicrophoneUsers() => [.. ReadPrivacyStore(), .. ReadCaptureStreams()];
+
     /// <summary>The privacy store's entries that have the microphone open now (packaged apps, then desktop apps by path).</summary>
-    [ExcludeFromCodeCoverage(Justification = "Reads the real registry; the decision is IsInUse and CallApp, tested with fixed values.")]
-    public static IReadOnlyList<string> ReadMicrophoneUsers()
+    [ExcludeFromCodeCoverage(Justification = "Reads the real registry.")]
+    private static List<string> ReadPrivacyStore()
     {
         const string Store = @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
         List<string> users = [];
@@ -108,6 +117,35 @@ internal sealed class MeetingDetector(Func<IReadOnlyList<string>> microphoneUser
         catch (Exception exception) when (exception is System.Security.SecurityException or UnauthorizedAccessException or IOException)
         {
             // An unreadable store means no call is noticed, never a crash.
+        }
+        return users;
+    }
+
+    /// <summary>The process names of the microphone streams running now, on every active capture device.</summary>
+    [ExcludeFromCodeCoverage(Justification = "Reads the real Windows audio sessions.")]
+    private static List<string> ReadCaptureStreams()
+    {
+        List<string> users = [];
+        try
+        {
+            using MMDeviceEnumerator enumerator = new();
+            foreach (MMDevice device in enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
+            {
+                using (device)
+                {
+                    SessionCollection sessions = device.AudioSessionManager.Sessions;
+                    for (int index = 0; index < sessions.Count; index++)
+                    {
+                        using AudioSessionControl session = sessions[index];
+                        if (session.State == NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateActive)
+                            users.Add(MeetingCallDevice.ProcessName(session.GetProcessID));
+                    }
+                }
+            }
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // No audio service, or a device that went away meanwhile: no call is noticed, never a crash.
         }
         return users;
     }

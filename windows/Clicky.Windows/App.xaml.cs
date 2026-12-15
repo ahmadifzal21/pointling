@@ -96,6 +96,7 @@ public partial class App : Application
         string pushToTalkWhisperModel = clickyConfigurationStore.CurrentConfiguration.Voice.WhisperModel;
         _ = Task.Run([ExcludeFromCodeCoverage] () => RemovedModelCleanup.RunOnce(ModelFileDownload.ModelsFolderPath, pushToTalkWhisperModel));
 
+        CaptureExclusion.ExcludeMenusAndTooltips(); // Before any window: none of their menus or tooltips shows in a screen share.
         CompanionPanelWindow companionPanelWindow = new(clickyConfigurationStore);
         System.Diagnostics.Stopwatch gestureClock = System.Diagnostics.Stopwatch.StartNew();
         ClickyAppParts parts = new(Dispatcher)
@@ -282,9 +283,14 @@ public partial class App : Application
         Func<string, Window> openMeetingServiceKey = [ExcludeFromCodeCoverage] (provider) => Settings.ApiKeyDialog.Open(clickyConfigurationStore, provider, apiKeyTester);
         Guide.GuideSetupActions.FollowMeetingServiceChoices(guide.Signals, openMeetingServiceKey, currentConfiguration);
         Meeting.MeetingController meetingController = new(clickyConfigurationStore, [ExcludeFromCodeCoverage] () => textToSpeechSpeaker.IsSpeaking, Dispatcher,
-            openSettings);
+            openSettings, [ExcludeFromCodeCoverage] async () => CompanionScreenQuestion.LabelScreenshots(
+                await CompanionScreenCaptureUtility.CaptureAllScreensAsJpegAsync(displayMonitorCatalog.Monitors, CancellationToken.None)));
         parts.MeetingController = meetingController;
-        parts.ToggleMeeting = meetingController.Toggle;
+        parts.ShowOrStartMeeting = meetingController.ShowOrStart;
+        // While meeting notes run the call would hear Pointling: answers only show, job news only shows on its card, and an
+        // answer playing when the notes start is cut off. "Speak test line" stays audible: it's the user's own click.
+        typedScreenQuestionRunner.ShouldSpeak = parts.ShouldSpeak = [ExcludeFromCodeCoverage] () => !meetingController.IsRunning;
+        meetingController.RunningChanged += [ExcludeFromCodeCoverage] (isRunning) => { if (isRunning) parts.EndCurrentTurn(); };
         parts.ApplyMeetingShortcutSetting(clickyConfigurationStore.CurrentConfiguration);
         Meeting.MeetingDetector meetingDetector = new(Meeting.MeetingDetector.ReadMicrophoneUsers, Meeting.MeetingWindowFinder.EnumerateTopLevelWindows,
             [ExcludeFromCodeCoverage] () => clickyConfigurationStore.CurrentConfiguration.Meeting,
@@ -292,7 +298,7 @@ public partial class App : Application
         meetingDetector.MeetingNoticed += [ExcludeFromCodeCoverage] (app) =>
         {
             (string title, string body, (string Label, Action Run)[] choices) = Meeting.MeetingDetector.Offer(app,
-                [ExcludeFromCodeCoverage] () => { if (!meetingController.IsRunning) meetingController.Toggle(); },
+                meetingController.ShowOrStart,
                 [ExcludeFromCodeCoverage] () => clickyConfigurationStore.UpdateAndSave([ExcludeFromCodeCoverage] (configuration) => configuration.Meeting.IgnoredApps.Add(app)));
             ResultCardWindow.ShowQuestion(title, body, choices);
         };
@@ -312,7 +318,7 @@ public partial class App : Application
             testPointingRequested: pointingTestTour.Run, speakTestLineRequested: parts.SpeakTestLine,
             saveDebugScreenshotsRequested: parts.SaveDebugScreenshots, quitRequested: Shutdown,
             showConversationRequested: peek.ShowFromTray, clearConversationHistoryRequested: parts.ClearConversationHistory,
-            meetingRequested: meetingController.Toggle,
+            meetingRequested: meetingController.ShowOrStart,
             settingsRequested: openSettings,
             meetingServiceKeyRequested: [ExcludeFromCodeCoverage] (provider) => openMeetingServiceKey(provider),
             guideRequested: guide.ShowMeAround, restartToUpdateRequested: restartToUpdate);
@@ -326,7 +332,8 @@ public partial class App : Application
             companionPanelWindow.ShowUpdateReady(version);
             readyMenu.ShowUpdateReady(version);
             (string title, string text) = Updates.ClickyUpdater.DescribeNotification(version);
-            readyTrayIcon.ShowNotification(title, text);
+            // Skipped while meeting notes run: a Windows notification shows in a screen share. The panel and tray still say it.
+            if (!meetingController.IsRunning) readyTrayIcon.ShowNotification(title, text);
         };
         trayIconManager.TrayIconLeftClicked += companionPanelWindow.TogglePanel;
         trayIconManager.TrayIconLeftClicked += guide.PublishTrayClick;
@@ -458,7 +465,13 @@ internal sealed class ClickyAppParts
         }
     }
 
-    /// <summary>A finished background job is shown on a card, and said aloud when Clicky isn't talking.</summary>
+    /// <summary>Whether Pointling may speak by itself: off while meeting notes run, so the call never hears it (the app sets it).</summary>
+    public Func<bool> ShouldSpeak { get; set; } = () => true;
+
+    /// <summary>
+    /// A finished background job is shown on a card, and said aloud when Clicky isn't talking and may speak, and the notepad
+    /// isn't listening (it would type the line into the note).
+    /// </summary>
     public void AnnounceFinishedJob(Clicky.Windows.Agents.AgentJob job)
     {
         string headline = job.Status switch
@@ -468,7 +481,8 @@ internal sealed class ClickyAppParts
             _ => $"{job.Title} didn't work out."
         };
         ShowResultCard(headline, $"{job.LastMessage}\n\n**Folder:** {job.Folder}");
-        if (InteractionStateMachine!.CurrentState == CompanionVoiceState.Idle) _ = TextToSpeechSpeaker!.SpeakAsync(headline, CancellationToken.None);
+        if (ShouldSpeak() && DictationNotepadSession?.IsListening != true && InteractionStateMachine!.CurrentState == CompanionVoiceState.Idle)
+            _ = TextToSpeechSpeaker!.SpeakAsync(headline, CancellationToken.None);
     }
 
     /// <summary>
@@ -535,6 +549,16 @@ internal sealed class ClickyAppParts
     }
 
     /// <summary>ctrl+alt+space or ctrl+alt+m begins as a ctrl+alt press, which started a push-to-talk recording: drop it quietly.</summary>
+    /// <summary>
+    /// Meeting notes or the dictation notepad take over: a voice question still being transcribed is dropped, and the answer
+    /// in progress ends with Pointling idle.
+    /// </summary>
+    public void EndCurrentTurn()
+    {
+        PushToTalkDictation!.DropReleasedQuestion();
+        TypedScreenQuestionRunner!.EndCurrentAnswer();
+    }
+
     private async Task DropPushToTalkPressAsync()
     {
         pushToTalkGestureRecognizer.Cancel();
@@ -543,21 +567,21 @@ internal sealed class ClickyAppParts
         await PushToTalkDictation!.DiscardRecording();
     }
 
-    /// <summary>Starts meeting notes, or stops and saves the running ones (the app sets it to MeetingController.Toggle).</summary>
-    public Action ToggleMeeting { get; set; } = () => { };
+    /// <summary>Starts meeting notes, or shows the running ones' window; never stops them (the app sets it to MeetingController.ShowOrStart).</summary>
+    public Action ShowOrStartMeeting { get; set; } = () => { };
 
-    /// <summary>The meeting notes shortcut: starts meeting notes, or stops and saves them, from any app.</summary>
+    /// <summary>The meeting notes shortcut: starts meeting notes, or brings their hidden window back, from any app.</summary>
     public void HandleMeetingShortcutTransition(PushToTalkShortcutTransition shortcutTransition)
     {
-        if (shortcutTransition == PushToTalkShortcutTransition.Pressed) dispatcher.BeginInvoke(ToggleMeetingFromShortcut);
+        if (shortcutTransition == PushToTalkShortcutTransition.Pressed) dispatcher.BeginInvoke(ShowOrStartMeetingFromShortcut);
     }
 
-    private async void ToggleMeetingFromShortcut()
+    private async void ShowOrStartMeetingFromShortcut()
     {
         try
         {
             await DropPushToTalkPressAsync();
-            ToggleMeeting();
+            ShowOrStartMeeting();
         }
         catch (Exception exception)
         {
@@ -592,7 +616,7 @@ internal sealed class ClickyAppParts
                 return;
             }
             await DropPushToTalkPressAsync();
-            TypedScreenQuestionRunner!.InterruptCurrentAnswer(); // Clicky stops talking, so the note can't pick up its voice.
+            EndCurrentTurn(); // Clicky stops talking, so the note can't pick up its voice.
             await DictationNotepadSession.StartAsync();
         }
         catch (Exception exception)

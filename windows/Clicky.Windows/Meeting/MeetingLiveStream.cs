@@ -118,6 +118,23 @@ internal sealed class MeetingLiveStream
     internal static readonly TimeSpan DefaultKeepAliveAfter = TimeSpan.FromSeconds(4);
 
     /// <summary>
+    /// Audio that stops this long, rather than turning to silence, is followed by up to <see cref="ClosingSilenceFrames"/> of
+    /// silence, sent as the quiet goes on (that much at once, then a frame every 100 ms), so a short pause stays as short and
+    /// the stream never runs ahead of the call. The sound card sends nothing at all once a call's audio stops playing, and the
+    /// services only finish a line after hearing about 1.5 s of quiet: without it the last line of a question came 30 to 45 s
+    /// late (one keep-alive frame every 4 s).
+    /// </summary>
+    internal static readonly TimeSpan DefaultClosingSilenceAfter = TimeSpan.FromSeconds(0.5);
+
+    /// <summary>2 s of silence: more than ElevenLabs' 1.5 s end-of-speech wait.</summary>
+    internal const int ClosingSilenceFrames = 20;
+
+    private static readonly TimeSpan FrameLength = TimeSpan.FromSeconds(FrameSamples / (double)SpeechClip.SampleRateHertz);
+
+    /// <summary>No closing silence is owed: none since the last audio, or all of it sent.</summary>
+    private const int NoSilenceOwed = -1;
+
+    /// <summary>
     /// A connection that lasted this long was working, so after it drops the retries start again at 1 s. One that drops sooner
     /// (a service that accepts and then fails at once) keeps backing off, rather than reconnecting every second.
     /// </summary>
@@ -132,6 +149,7 @@ internal sealed class MeetingLiveStream
     private readonly Func<IMeetingSocket> createSocket;
     private readonly Func<TimeSpan, CancellationToken, Task> delay;
     private readonly TimeSpan keepAliveAfter;
+    private readonly TimeSpan closingSilenceAfter;
     private readonly TimeSpan healthyConnection;
     private readonly CancellationTokenSource stopping = new();
     private Channel<(TimeSpan Start, float[] Samples)> audio = NewAudioChannel();
@@ -143,9 +161,10 @@ internal sealed class MeetingLiveStream
 
     public MeetingLiveStream(MeetingStreamProtocol protocol, Uri uri, IReadOnlyList<KeyValuePair<string, string>> headers,
         Func<IMeetingSocket> createSocket, Func<TimeSpan, CancellationToken, Task>? delay = null, TimeSpan? keepAliveAfter = null,
-        TimeSpan? healthyConnection = null)
+        TimeSpan? healthyConnection = null, TimeSpan? closingSilenceAfter = null)
     {
         this.keepAliveAfter = keepAliveAfter ?? DefaultKeepAliveAfter;
+        this.closingSilenceAfter = closingSilenceAfter ?? DefaultClosingSilenceAfter;
         this.healthyConnection = healthyConnection ?? DefaultHealthyConnection;
         this.protocol = protocol;
         this.uri = uri;
@@ -264,10 +283,11 @@ internal sealed class MeetingLiveStream
             List<float> frame = new(FrameSamples);
             double streamSeconds = 0;
             TimeSpan? expectedNext = null;
+            int silenceSent = NoSilenceOwed;
             while (true)
             {
                 using CancellationTokenSource idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                idle.CancelAfter(keepAliveAfter);
+                idle.CancelAfter(silenceSent == NoSilenceOwed ? keepAliveAfter : silenceSent == 0 ? closingSilenceAfter : FrameLength);
                 bool hasAudio;
                 try
                 {
@@ -276,8 +296,18 @@ internal sealed class MeetingLiveStream
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
                     streamSeconds += await SendFrameAsync(socket, frame, cancellationToken).ConfigureAwait(false);
-                    if (protocol.KeepAliveMessage is { } keepAlive) await socket.SendAsync(keepAlive, cancellationToken).ConfigureAwait(false);
+                    if (silenceSent != NoSilenceOwed)
+                    {
+                        // As much as the quiet has lasted: the whole wait the first time, then one frame per frame's time.
+                        int frames = silenceSent == 0 ? Math.Clamp((int)(closingSilenceAfter / FrameLength), 1, ClosingSilenceFrames) : 1;
+                        for (int index = 0; index < frames; index++)
+                            streamSeconds += await SendFrameAsync(socket, [.. new float[FrameSamples]], cancellationToken).ConfigureAwait(false);
+                        silenceSent += frames;
+                        if (silenceSent >= ClosingSilenceFrames) silenceSent = NoSilenceOwed;
+                    }
+                    else if (protocol.KeepAliveMessage is { } keepAlive) await socket.SendAsync(keepAlive, cancellationToken).ConfigureAwait(false);
                     else streamSeconds += await SendFrameAsync(socket, [.. new float[FrameSamples]], cancellationToken).ConfigureAwait(false);
+                    expectedNext = null; // Silence went in between: the next audio anchors the clock afresh.
                     continue;
                 }
                 if (!hasAudio) break;
@@ -289,6 +319,7 @@ internal sealed class MeetingLiveStream
                         clock.Anchor(streamSeconds, buffer.Start);
                     }
                     expectedNext = buffer.Start + TimeSpan.FromSeconds(buffer.Samples.Length / (double)SpeechClip.SampleRateHertz);
+                    silenceSent = 0;
                     foreach (float sample in buffer.Samples)
                     {
                         frame.Add(sample);

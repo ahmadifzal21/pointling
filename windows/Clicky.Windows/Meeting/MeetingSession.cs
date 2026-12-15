@@ -5,7 +5,7 @@ using Clicky.Windows.Voice;
 
 namespace Clicky.Windows.Meeting;
 
-/// <summary>Where a suggested answer came from: a question Clicky spotted, the answer-now hotkey, or the web-search button.</summary>
+/// <summary>Where a suggested answer came from: a question Clicky spotted, the answer-now hotkey, or a web search (the button, or by itself when the documents fell short).</summary>
 internal enum MeetingSuggestionKind { Automatic, Asked, Web }
 
 /// <summary>Thinking until the first words arrive, then Streaming; Passed means the model saw nothing worth answering.</summary>
@@ -54,7 +54,8 @@ internal sealed record MeetingSessionParts(
     Func<float[], double, int>? EnrollSpeaker = null,
     Func<float[], float[]?>? VoicePrintOf = null,
     Action<int, int>? MergeSpeakers = null,
-    Func<float[]?, double, int, int>? SeparateSpeaker = null);
+    Func<float[]?, double, int, int>? SeparateSpeaker = null,
+    Func<Task<IReadOnlyList<LabeledScreenshotImage>>>? ScreenForAnswer = null);
 
 /// <summary>
 /// One meeting: audio pieces from the two channels become transcript lines ("Me" for the microphone, "Speaker N" for the
@@ -65,6 +66,12 @@ internal sealed class MeetingSession
 {
     /// <summary>How much of the conversation goes with each question: enough for the thread, small enough to stay fast.</summary>
     internal static readonly TimeSpan RecentWindow = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// A fresh session (the old one hit its token limit) is given this many past answers, not all of them: each one carries its
+    /// own three minutes of transcript, and replaying a long meeting's worth would fill the new session at once.
+    /// </summary>
+    internal const int ReplayedExchanges = 10;
 
     private readonly MeetingSessionParts parts;
     /// <summary>
@@ -99,13 +106,16 @@ internal sealed class MeetingSession
     private bool isTidied;
     private readonly Task decoding;
     private readonly SemaphoreSlim answering = new(1, 1);
+    /// <summary>One web search at a time: a second request to the search session would end the one it is running.</summary>
+    private readonly SemaphoreSlim searching = new(1, 1);
     private readonly List<ConversationExchange> liveExchanges = [];
     private readonly List<ConversationExchange> searchExchanges = [];
     private MeetingLine? pendingAutomaticQuestion;
     private int nextSuggestionId;
 
     public MeetingTranscript Transcript { get; } = new();
-    public string LiveSystemPrompt { get; }
+    public string LiveSystemPrompt { get; private set; }
+    private IReadOnlyList<string> documentNames;
 
     /// <summary>Asked questions are answered on their own; Clicky's own spotting can be switched off from the panel.</summary>
     public bool AutoAnswer { get; set; } = true;
@@ -122,9 +132,31 @@ internal sealed class MeetingSession
     public MeetingSession(MeetingSessionParts parts)
     {
         this.parts = parts;
+        documentNames = parts.DocumentNames;
         LiveSystemPrompt = MeetingPrompts.LiveAnswerSystemPrompt(parts.DocumentsText);
         parts.LiveBackend.Prestart(LiveSystemPrompt, []); // The documents are read once now, not on the first question.
         decoding = Task.Run(DecodePiecesAsync);
+    }
+
+    /// <summary>
+    /// The user picked another folder mid-meeting: later answers use its documents. The backends start a new session when the
+    /// system prompt changes, and the answers so far go with each request, so the thread is kept.
+    /// </summary>
+    public void SetDocuments(string documentsText, IReadOnlyList<string> names)
+    {
+        documentNames = names;
+        LiveSystemPrompt = MeetingPrompts.LiveAnswerSystemPrompt(documentsText);
+        // Read the new documents ahead only while no answer runs: a new session would end the one streaming. Otherwise the
+        // next question starts it.
+        if (!answering.Wait(0)) return;
+        try
+        {
+            parts.LiveBackend.Prestart(LiveSystemPrompt, []);
+        }
+        finally
+        {
+            answering.Release();
+        }
     }
 
     /// <summary>A piece cut at a pause on either channel (any thread).</summary>
@@ -324,7 +356,7 @@ internal sealed class MeetingSession
         MeetingLine? question = lines.LastOrDefault(line => line.Speaker != "Me") ?? lines.LastOrDefault();
         if (question is null) return null;
         // The web search runs in its own session, so it doesn't wait behind a live answer.
-        if (kind == MeetingSuggestionKind.Web) return await AnswerLockedAsync(question, kind).ConfigureAwait(false);
+        if (kind == MeetingSuggestionKind.Web) return await SearchAsync(question).ConfigureAwait(false);
         await answering.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -336,18 +368,48 @@ internal sealed class MeetingSession
         }
     }
 
+    /// <summary>A web search, after the one running (if any) has finished.</summary>
+    private async Task<MeetingSuggestion> SearchAsync(MeetingLine question)
+    {
+        await searching.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await AnswerLockedAsync(question, MeetingSuggestionKind.Web).ConfigureAwait(false);
+        }
+        finally
+        {
+            searching.Release();
+        }
+    }
+
+    /// <summary>The user's screens for a live answer while "My screen" is on (none while it's off); a failed capture just leaves them out.</summary>
+    private async Task<IReadOnlyList<LabeledScreenshotImage>> ScreenForAnswerAsync()
+    {
+        if (parts.ScreenForAnswer is not { } capture) return [];
+        try
+        {
+            return await capture().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            Console.WriteLine($"Meeting: the screen couldn't be captured for an answer ({exception.GetType().Name}); answering without it.");
+            return [];
+        }
+    }
+
     private async Task<MeetingSuggestion> AnswerLockedAsync(MeetingLine question, MeetingSuggestionKind kind)
     {
         MeetingSuggestion suggestion = new(Interlocked.Increment(ref nextSuggestionId), kind, question);
         SuggestionChanged?.Invoke(suggestion);
         bool isWeb = kind == MeetingSuggestionKind.Web;
         List<ConversationExchange> exchanges = isWeb ? searchExchanges : liveExchanges;
+        IReadOnlyList<LabeledScreenshotImage> screen = isWeb ? [] : await ScreenForAnswerAsync().ConfigureAwait(false);
         IReadOnlyList<MeetingLine> recent = Transcript.Recent(RecentWindow);
         string userPrompt = isWeb ? MeetingPrompts.WebAnswerUserPrompt(recent, question)
-            : MeetingPrompts.LiveAnswerUserPrompt(recent, question, askedByUser: kind == MeetingSuggestionKind.Asked);
+            : MeetingPrompts.LiveAnswerUserPrompt(recent, question, askedByUser: kind == MeetingSuggestionKind.Asked, withScreen: screen.Count > 0);
         CompanionChatRequest request;
         lock (exchanges)
-            request = new CompanionChatRequest(LiveSystemPrompt, [], [.. exchanges], userPrompt) { HistoryVersion = exchanges.Count };
+            request = new CompanionChatRequest(LiveSystemPrompt, screen, [.. exchanges.TakeLast(ReplayedExchanges)], userPrompt) { HistoryVersion = exchanges.Count };
         try
         {
             ICompanionChatBackend backend = isWeb ? parts.SearchBackend : parts.LiveBackend;
@@ -376,6 +438,9 @@ internal sealed class MeetingSession
             }
         }
         SuggestionChanged?.Invoke(suggestion);
+        // The documents didn't have it: the web is searched without being asked, in its own session, so live answers go on.
+        if (!isWeb && suggestion.State == MeetingSuggestionState.Done && suggestion.Text.Contains(MeetingPrompts.NotInDocsMarker, StringComparison.OrdinalIgnoreCase))
+            _ = SearchAsync(question);
         return suggestion;
     }
 
@@ -414,7 +479,7 @@ internal sealed class MeetingSession
             try
             {
                 CompanionChatRequest request = new(MeetingPrompts.NotesSystemPrompt, [], [],
-                    MeetingPrompts.NotesUserPrompt(lines, parts.DocumentNames.Count > 0 ? string.Join(", ", parts.DocumentNames) : null));
+                    MeetingPrompts.NotesUserPrompt(lines, documentNames.Count > 0 ? string.Join(", ", documentNames) : null));
                 notesJson = await parts.NotesBackend.GetResponseTextAsync(request, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception)

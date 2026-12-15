@@ -292,6 +292,9 @@ public sealed class ClaudeCodeCliBackendSettings
     /// <summary>A kept session idle this many minutes is replaced by a fresh one on the next question (1 to 240).</summary>
     public double SessionIdleMinutes { get; set; } = 10;
 
+    /// <summary>A kept session past this many input tokens starts afresh; null means the backend's 60k. Meeting sessions carry a big document set.</summary>
+    internal int? SessionInputTokenLimit { get; init; }
+
     public const double MinimumSessionIdleMinutes = 1;
     public const double MaximumSessionIdleMinutes = 240;
 
@@ -333,8 +336,8 @@ public sealed class AgentSettings
 public sealed class MeetingSettings
 {
     /// <summary>
-    /// Starts meeting notes from anywhere; pressed again, stops and saves them. It needs a non-modifier key, which Pointling
-    /// swallows (Word's ctrl+alt+m comment shortcut gives way to it); "" turns it off. One equal to the dictation shortcut is off.
+    /// Starts meeting notes from anywhere; pressed again while they run, shows their window (never stops them). It needs a
+    /// non-modifier key, which Pointling swallows (Word's ctrl+alt+m comment shortcut gives way to it); "" turns it off. One equal to the dictation shortcut is off.
     /// </summary>
     public string Shortcut { get; set; } = "ctrl+alt+m";
 

@@ -267,6 +267,40 @@ public sealed class AppShellClickyAppPartsCoverageTests
     });
 
     [Fact]
+    public void AFinishedJob_DuringMeetingNotes_IsShownButNotSaid() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        RecordingSpeaker speaker = new();
+        rig.Parts.TextToSpeechSpeaker = speaker;
+        rig.Parts.InteractionStateMachine = new CompanionInteractionStateMachine(_ => { });
+        rig.Parts.ShouldSpeak = () => false; // Meeting notes run: the call would hear it.
+
+        rig.Parts.AnnounceFinishedJob(new AgentJob("job-1", "Report", "task", @"C:\jobs\Report") { Status = AgentJobStatus.Done, LastMessage = "All set." });
+
+        Assert.Equal("Report is done.", Assert.Single(rig.ResultCards).Headline);
+        Assert.Empty(speaker.Spoken);
+    });
+
+    [Fact]
+    public void AFinishedJob_WhileTheNotepadListens_IsShownButNotSaid() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        rig.WirePushToTalk();
+        rig.WireNotepad("Note.");
+        RecordingSpeaker speaker = new();
+        rig.Parts.TextToSpeechSpeaker = speaker;
+        AgentJob job = new("job-1", "Report", "task", @"C:\jobs\Report") { Status = AgentJobStatus.Done, LastMessage = "All set." };
+
+        rig.Parts.AnnounceFinishedJob(job); // The notepad is closed: said.
+        rig.Parts.StartDictationIfNotListening();
+        PumpUntil(() => rig.Parts.DictationNotepadSession!.IsListening);
+        rig.Parts.AnnounceFinishedJob(job); // The note would get the line.
+
+        Assert.Equal(2, rig.ResultCards.Count);
+        Assert.Equal(["Report is done."], speaker.Spoken);
+    });
+
+    [Fact]
     public void AFinishedJob_IsNotSpoken_WhileAPressWaitsForTheMicrophonesFirstSound() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();
@@ -553,13 +587,13 @@ public sealed class AppShellClickyAppPartsCoverageTests
     });
 
     [Fact]
-    public void TheMeetingShortcut_DropsThePushToTalkPress_AndTogglesTheMeeting() => StaTestThread.Run(() =>
+    public void TheMeetingShortcut_DropsThePushToTalkPress_AndShowsOrStartsTheMeeting() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();
         rig.WirePushToTalk();
-        rig.Parts.ToggleMeeting(); // Nothing wired yet: nothing happens.
+        rig.Parts.ShowOrStartMeeting(); // Nothing wired yet: nothing happens.
         int toggles = 0;
-        rig.Parts.ToggleMeeting = () => { if (++toggles == 2) throw new InvalidOperationException("meeting bug"); };
+        rig.Parts.ShowOrStartMeeting = () => { if (++toggles == 2) throw new InvalidOperationException("meeting bug"); };
 
         // ctrl+alt+m starts as a ctrl+alt press.
         rig.Transition(PushToTalkShortcutTransition.Pressed, atSeconds: 0);

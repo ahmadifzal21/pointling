@@ -88,6 +88,144 @@ public sealed class MeetingDocumentsTests : IDisposable
     }
 
     [Fact]
+    public void Load_ReadsHtmlAsText_WithoutTagsScriptsStylesOrComments()
+    {
+        File.WriteAllText(PathOf("page.html"), """
+            <html><head><title>Pricing</title><style>p { color: red; }</style>
+            <script>var hidden = "<p>not text</p>";</script></head>
+            <body><!-- a note
+            for editors --><h1>Team&nbsp;plan</h1><p>12 &amp; up <b>per   seat</b></p><ul><li>SSO</li><li>Audit log</li></ul></body></html>
+            """);
+        File.WriteAllText(PathOf("old.HTM"), "<p>Legacy tier</p>");
+
+        MeetingDocumentSet documents = MeetingDocuments.Load(folder, 10_000);
+
+        Assert.Equal("=== old.HTM ===\nLegacy tier\n\n=== page.html ===\nPricing\nTeam plan\n12 & up per seat\nSSO\nAudit log", documents.Text);
+    }
+
+    [Fact]
+    public void Load_ReadsPointlingsOwnNotesLast_NewestFirst_SoTheyCantPushTheRealDocumentsOutOfTheBudget()
+    {
+        File.WriteAllText(PathOf("2026-12-01 0900 meeting.md"), new string('o', 60));
+        File.WriteAllText(PathOf("2026-12-08 0900 meeting.md"), "last week's notes");
+        File.WriteAllText(PathOf("2026-12-08 0900 meeting (2).md"), "same minute, saved second");
+        File.WriteAllText(PathOf("brief.md"), "Price list");
+        File.WriteAllText(PathOf("2026 plan.md"), "Roadmap"); // Starts with a year, but isn't a notes file.
+
+        MeetingDocumentSet documents = MeetingDocuments.Load(folder, 217); // The oldest notes get 3 characters.
+
+        Assert.Equal(["2026 plan.md", "brief.md", "2026-12-08 0900 meeting (2).md", "2026-12-08 0900 meeting.md", "2026-12-01 0900 meeting.md"],
+            documents.UsedFiles);
+        Assert.StartsWith("=== 2026 plan.md ===\nRoadmap\n\n=== brief.md ===\nPrice list", documents.Text);
+        Assert.Contains("last week's notes", documents.Text);
+        Assert.Equal(new MeetingDocumentSkip("2026-12-01 0900 meeting.md", "over the character budget, trimmed to 3 of 60 characters"),
+            Assert.Single(documents.Skipped)); // The oldest notes are the ones cut.
+    }
+
+    [Fact]
+    public void Load_CountsAWideCharacterAsFour_SinceItIsAboutAToken()
+    {
+        File.WriteAllText(PathOf("a-plan.md"), "日本語の計画"); // 6 wide characters cost 24.
+        File.WriteAllText(PathOf("b-more.md"), "続き");
+
+        MeetingDocumentSet documents = MeetingDocuments.Load(folder, 18 + 12); // "=== a-plan.md ===\n" is 18.
+
+        Assert.Equal("=== a-plan.md ===\n日本語", documents.Text);
+        Assert.Equal(
+            [
+                new MeetingDocumentSkip("a-plan.md", "over the character budget, trimmed to 3 of 6 characters"),
+                new MeetingDocumentSkip("b-more.md", "over the character budget, not included"),
+            ],
+            documents.Skipped);
+        Assert.Equal(3 + 2 * 2 + 4 * 3, MeetingDocuments.Cost("abcΩЖ日本語")); // Greek and Cyrillic about 2 a token, CJK about 1.
+    }
+
+    [Fact]
+    public void Load_TrimsByWhatEachCharacterCosts_SoWideTextAtTheStartCantOverrunTheBudget_AndNeverSplitsAnEmoji()
+    {
+        File.WriteAllText(PathOf("a-mixed.md"), "日本" + new string('e', 40)); // Wide first: a share by length would keep 10, costing 16.
+        Directory.CreateDirectory(PathOf("chat"));
+        File.WriteAllText(PathOf("chat/b-chat.md"), "ab😀cd"); // The emoji is a surrogate pair, 4 for each half.
+
+        MeetingDocumentSet mixed = MeetingDocuments.Load(folder, 19 + 12); // "=== a-mixed.md ===\n" is 19.
+        MeetingDocumentSet chat = MeetingDocuments.Load(PathOf("chat"), 18 + 6); // "ab" and the emoji's first half fit, not its second.
+
+        Assert.Equal("=== a-mixed.md ===\n日本eeee", mixed.Text);
+        Assert.Equal(new MeetingDocumentSkip("a-mixed.md", "over the character budget, trimmed to 6 of 42 characters"), Assert.Single(mixed.Skipped));
+        Assert.Equal("=== b-chat.md ===\nab", chat.Text);
+        Assert.Equal(new MeetingDocumentSkip("b-chat.md", "over the character budget, trimmed to 2 of 6 characters"), Assert.Single(chat.Skipped));
+    }
+
+    [Fact]
+    public void Load_LeavesOutAFileWhoseFirstCharacterDoesntFit_ButASmallerOneAfterItStillGoesIn()
+    {
+        File.WriteAllText(PathOf("a-plan.md"), "日本語"); // 18 + 12 = 30 spent.
+        File.WriteAllText(PathOf("b-more.md"), "続き"); // 2 + 18 leaves 3, less than one wide character's 4.
+        File.WriteAllText(PathOf("c-last.txt"), "x"); // 2 + 19 leaves 2 for its 1.
+
+        MeetingDocumentSet documents = MeetingDocuments.Load(folder, 53);
+
+        Assert.Equal("=== a-plan.md ===\n日本語\n\n=== c-last.txt ===\nx", documents.Text);
+        Assert.Equal(new MeetingDocumentSkip("b-more.md", "over the character budget, not included"), Assert.Single(documents.Skipped));
+    }
+
+    [Fact]
+    public void Load_ReadsOneCopyOfADocumentSavedInSeveralFormats_PreferringMarkdown_ButFallsBackWhenThatCopyHasNoText()
+    {
+        File.WriteAllText(PathOf("report.html"), "<p>Report from html</p>");
+        File.WriteAllText(PathOf("Report.md"), "Report from markdown");
+        File.WriteAllText(PathOf("report.txt"), "Report from text");
+        File.WriteAllText(PathOf("guide.md"), "  ");
+        File.WriteAllText(PathOf("guide.htm"), "<p>Guide from htm</p>");
+
+        MeetingDocumentSet documents = MeetingDocuments.Load(folder, 10_000);
+
+        Assert.Equal(["guide.htm", "Report.md"], documents.UsedFiles);
+        Assert.Equal("=== guide.htm ===\nGuide from htm\n\n=== Report.md ===\nReport from markdown", documents.Text);
+        Assert.Equal(
+            [
+                new MeetingDocumentSkip("guide.md", "no text (empty, or only images)"),
+                new MeetingDocumentSkip("report.txt", "same name as Report.md, which was read instead"),
+                new MeetingDocumentSkip("report.html", "same name as Report.md, which was read instead"),
+            ],
+            documents.Skipped);
+    }
+
+    [Theory]
+    [InlineData("<meta charset=\"windows-1252\">")]
+    [InlineData("<meta http-equiv=Content-Type content='text/html; charset=windows-1252'>")]
+    [InlineData("")] // Not valid UTF-8 and no charset named: windows-1252, what Windows editors save.
+    [InlineData("<meta charset=\"no-such-charset\">")] // A charset Windows doesn't know: windows-1252 as well.
+    public void ReadHtmlText_NotValidUtf8_UsesTheCharsetThePageNames_ElseWindows1252(string meta)
+    {
+        byte[] bytes = [.. System.Text.Encoding.ASCII.GetBytes($"<html><head>{meta}</head><p>Team plan: "), 0xA3, 0x31, 0x32, 0x20, 0x96, 0x20, .. "yearly</p>"u8];
+
+        Assert.EndsWith("<p>Team plan: \u00A312 \u2013 yearly</p>", MeetingDocuments.ReadHtmlText(bytes));
+    }
+
+    [Fact]
+    public void ReadHtmlText_ReadsUtf8_WithOrWithoutAByteOrderMark_AndUtf16ByItsMark()
+    {
+        const string page = "<p>Team plan: \u00A312 \u2013 \u20AC14</p>";
+
+        Assert.Equal(page, MeetingDocuments.ReadHtmlText(System.Text.Encoding.UTF8.GetBytes(page)));
+        Assert.Equal(page, MeetingDocuments.ReadHtmlText([.. System.Text.Encoding.UTF8.Preamble, .. System.Text.Encoding.UTF8.GetBytes(page)]));
+        Assert.Equal(page, MeetingDocuments.ReadHtmlText([.. System.Text.Encoding.Unicode.Preamble, .. System.Text.Encoding.Unicode.GetBytes(page)]));
+        Assert.Equal(page, MeetingDocuments.ReadHtmlText([.. System.Text.Encoding.BigEndianUnicode.Preamble, .. System.Text.Encoding.BigEndianUnicode.GetBytes(page)]));
+    }
+
+    [Fact]
+    public void CountReadableFiles_CountsWhatAMeetingCanRead_AndIsZeroForAFolderThatIsGone()
+    {
+        File.WriteAllText(PathOf("brief.md"), "text");
+        File.WriteAllText(PathOf("page.html"), "<p>text</p>");
+        File.WriteAllBytes(PathOf("photo.png"), [1]);
+
+        Assert.Equal(2, MeetingDocuments.CountReadableFiles(folder));
+        Assert.Equal(0, MeetingDocuments.CountReadableFiles(PathOf("not-there")));
+    }
+
+    [Fact]
     public void Load_ReadsPdfPagesWithPageTags_SkippingBlankPages()
     {
         WritePdf(PathOf("deck.pdf"), ["Quarterly revenue", null, "Churn fell"]);

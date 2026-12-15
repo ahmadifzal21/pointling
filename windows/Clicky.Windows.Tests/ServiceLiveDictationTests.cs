@@ -86,7 +86,7 @@ public sealed class ServiceLiveDictationTests
         live.Append(LoudSecond); // Said before the service has connected.
         Assert.Equal(0, socket.SentCount());
         socket.ConnectGate.SetResult();
-        await Until(() => socket.SentCount() == 10); // One second in 100 ms frames.
+        await Until(() => socket.SentCount() >= 10); // One second in 100 ms frames (closing silence may follow).
         Assert.Equal("api.elevenlabs.io", socket.Uri!.Host);
         Assert.Contains(socket.Headers!, header => header is { Key: "xi-api-key", Value: "key-1" });
 
@@ -124,8 +124,10 @@ public sealed class ServiceLiveDictationTests
         (DictationSpeechToText dictation, ScriptedSocket socket, List<string> problems, List<float[]> heardLocally) = Rig("elevenlabs");
         using ILiveTranscription live = dictation.BeginLiveTranscription()!;
         socket.ConnectGate.SetResult();
-        live.Append(LoudSecond);
-        await Until(() => socket.SentCount() == 10);
+        live.Append(LoudSecond[..8000]);
+        await Until(() => socket.SentCount() >= 5);
+        live.Append(LoudSecond[8000..]); // While connected: sent straight on.
+        await Until(() => socket.SentCount() >= 10);
 
         socket.Incoming.Writer.TryWrite("""{"message_type":"quota_exceeded","error":"out of credit"}""");
         await Until(() => problems.Count == 1);

@@ -371,6 +371,39 @@ public class PushToTalkDictationTests
     });
 
     [Fact]
+    public void AQuestionStillBeingTranscribed_IsDroppedWhenTheNotepadOrMeetingNotesTakeOver_ButAHeldOneIsNot() => StaTestThread.Run(() =>
+    {
+        TaskCompletionSource<string> slowTranscription = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Queue<Task<string>> transcriptions = new([slowTranscription.Task, Task.FromResult("second question")]);
+        List<string> answeredTranscripts = [];
+        using DictationHarness harness = new(_ => transcriptions.Dequeue(),
+            answerTranscriptAsync: (transcript, _, _) => { answeredTranscripts.Add(transcript); return Task.CompletedTask; });
+
+        harness.Press();
+        harness.CreatedWaveIns[0].Feed(VoiceTestAudio.Tone(1, 0.3f));
+        StaTestThread.DrainDispatcher();
+        Task release = harness.Release();
+        StaTestThread.DrainDispatcher();
+        Assert.Equal(CompanionVoiceState.Processing, harness.StateMachine.CurrentState); // Released: the words are on their way.
+        harness.PushToTalkDictation.DropReleasedQuestion();
+        slowTranscription.SetResult("first question");
+        StaTestThread.WaitFor(release);
+        StaTestThread.DrainDispatcher();
+
+        Assert.Empty(answeredTranscripts); // Never said into the note, nor answered under the meeting.
+        Assert.Equal(CompanionVoiceState.Idle, harness.StateMachine.CurrentState);
+        Assert.Equal(1, harness.ReleasesWithoutQuestion); // Its prestarted answer is thrown away.
+
+        harness.Press();
+        harness.PushToTalkDictation.DropReleasedQuestion(); // Still held: the question is the user's to finish.
+        harness.CreatedWaveIns[1].Feed(VoiceTestAudio.Tone(1, 0.3f));
+        StaTestThread.DrainDispatcher();
+        StaTestThread.WaitFor(harness.Release());
+        StaTestThread.DrainDispatcher();
+        Assert.Equal(["second question"], answeredTranscripts);
+    });
+
+    [Fact]
     public void NewPressWhileTheDeviceIsStillClosing_LeavesTheNewRecordingAlone() => StaTestThread.Run(() =>
     {
         bool wasTranscribed = false;

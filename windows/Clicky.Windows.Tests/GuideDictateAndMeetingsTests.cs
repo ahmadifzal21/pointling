@@ -73,19 +73,23 @@ public sealed class GuideDictateAndMeetingsTests
     private static MeetingPanelWindow ShowPanel(List<string> copied)
     {
         MeetingPanelWindow panel = new(new MeetingPanelActions(() => { }, () => { }, _ => { }, () => { }, text => { copied.Add(text); return true; }, _ => { },
-            TranscriberChoices: () => [], ChooseTranscriber: _ => { }), _ => true, _ => { }, (_, _) => { }) { Opacity = 0 };
+            TranscriberChoices: () => [], ChooseTranscriber: _ => { }), _ => true, _ => { }) { Opacity = 0 };
         panel.Show();
         return panel;
     }
 
-    [Fact] public void StopAndSave_InAMinimizedPanel_IsNotFound() => StaTestThread.Run(() =>
+    [Fact] public void StopAndSave_InAHiddenOrMinimizedPanel_IsNotFound() => StaTestThread.Run(() =>
     {
         MeetingPanelWindow panel = ShowPanel([]);
         GuideMeetingPanel.Watch(panel);
         GuideTargetResolver resolver = new(() => [panel], () => [Everywhere]);
         GuideTarget stop = GuideTarget.Element(GuideMeetingPanel.StopId);
         Assert.NotNull(resolver.Resolve(stop));
-        Descendants<Button>(panel).Single(button => AutomationProperties.GetName(button) == "Minimize meeting notes").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Descendants<Button>(panel).Single(button => AutomationProperties.GetName(button) == "Hide meeting notes").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.Null(resolver.Resolve(stop));
+        panel.ShowAgain();
+        Assert.NotNull(resolver.Resolve(stop));
+        panel.WindowState = WindowState.Minimized; // Win+D or Win+M.
         Assert.Null(resolver.Resolve(stop));
         panel.Close();
     });

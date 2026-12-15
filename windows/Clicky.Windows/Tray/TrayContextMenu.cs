@@ -35,8 +35,8 @@ internal sealed class TrayContextMenu : IDisposable
         "LICENSE, NOTICE and CREDITS.md are in Pointling's install folder.",
     ];
 
-    /// <summary>The meeting item starts a meeting, or stops the running one.</summary>
-    public void SetMeetingRunning(bool isRunning) => meetingMenuItem.Text = isRunning ? "Stop meeting notes" : StartMeetingText;
+    /// <summary>The meeting item starts a meeting, or brings the running one's window back (stopping is the window's Stop &amp; save).</summary>
+    public void SetMeetingRunning(bool isRunning) => meetingMenuItem.Text = isRunning ? "Show meeting notes" : StartMeetingText;
 
     internal string? MeetingMenuText => meetingMenuItem.Text;
 
@@ -134,6 +134,11 @@ internal sealed class TrayContextMenu : IDisposable
             Console.WriteLine("shutdown: tray");
             quitRequested();
         });
+
+        // The menu and each submenu are their own popup windows: hidden from screen shares, like Pointling's other windows.
+        foreach (System.Windows.Forms.ToolStripDropDown dropDown in
+                 (System.Windows.Forms.ToolStripDropDown[])[ContextMenuStrip, .. ContextMenuStrip.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().Where(item => item.HasDropDownItems).Select(item => item.DropDown)])
+            dropDown.Opened += (_, _) => Overlay.CaptureExclusion.Exclude(dropDown.Handle, "tray menu");
 
         clickyConfigurationStore.ConfigurationChanged += RefreshCheckMarks;
         RefreshCheckMarks(clickyConfigurationStore.CurrentConfiguration);

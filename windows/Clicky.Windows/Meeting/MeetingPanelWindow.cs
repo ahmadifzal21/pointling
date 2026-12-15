@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
@@ -19,11 +20,12 @@ namespace Clicky.Windows.Meeting;
 /// <param name="ListDevices">The microphones and outputs the Devices menu offers, microphones first, chosen ones marked.</param>
 /// <param name="ChooseDevice">A device picked in the Devices menu.</param>
 /// <param name="CorrectSpeakers">What the other side's speaker labels offer when clicked; without it they are plain text.</param>
+/// <param name="ChooseFolder">The folder picked for this meeting: its documents are read, and the notes are saved there.</param>
 internal sealed record MeetingPanelActions(Action AnswerNow, Action SearchWeb, Action<bool> SetAutoAnswer, Action Stop,
     Func<string, bool> CopyText, Action<string> OpenFile, Action<int>? SetPeopleCount = null, Action<bool>? SetMicTranscribed = null,
     Func<IReadOnlyList<MeetingTranscriberChoice>>? TranscriberChoices = null, Action<MeetingTranscriberChoice>? ChooseTranscriber = null,
     MeetingSpeakerCorrections? CorrectSpeakers = null, Func<IReadOnlyList<MeetingDeviceOption>>? ListDevices = null,
-    Action<MeetingDeviceOption>? ChooseDevice = null);
+    Action<MeetingDeviceOption>? ChooseDevice = null, Action<string>? ChooseFolder = null, Action<bool>? SetScreenIncluded = null);
 
 /// <summary>The speaker corrections for a shown line, by its <see cref="MeetingLine.Id"/>.</summary>
 /// <param name="OtherSpeakers">The "Same person as…" choices: the other speakers heard so far (number and shown label), most recent first.</param>
@@ -79,7 +81,6 @@ internal sealed class MeetingPanelWindow : Window
     private readonly MeetingPanelActions actions;
     private readonly Func<IntPtr, bool> registerHotkey;
     private readonly Action<IntPtr> unregisterHotkey;
-    private readonly Action<IntPtr, bool> setTaskbarButtonFlashing;
     private readonly List<MeetingSuggestion> suggestions = [];
     private readonly List<MeetingLine> lines = [];
     private readonly StackPanel suggestionList = new();
@@ -99,6 +100,7 @@ internal sealed class MeetingPanelWindow : Window
     private readonly TextBlock sourceText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button stopButton;
     private readonly Button closeButton;
+    private readonly Button hideButton;
     private readonly WrapPanel closeQuestionRow = new() { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
     private readonly TextBlock closeQuestionText = new() { Foreground = TextBrush, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6) };
     private readonly Button closeConfirmButton;
@@ -107,30 +109,41 @@ internal sealed class MeetingPanelWindow : Window
     private bool saveFailed;
     private readonly ToggleButton micToggle;
     private bool micMutedInCall;
+    private readonly ToggleButton screenToggle;
+    private bool isSharing;
+    /// <summary>The user flipped "My screen" this meeting: sharing no longer moves it, so a choice isn't undone by the next reading.</summary>
+    private bool screenChosenByUser;
+    private bool screenFollowingCall;
     private readonly Button answerButton;
     private readonly Button searchButton;
     private readonly Button devicesButton;
+    private readonly Button folderButton;
+    private readonly StackPanel folderBrowser = new() { Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly TextBlock folderPathText = new() { Foreground = TextBrush, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel folderList = new();
+    private readonly Button useFolderButton;
+    /// <summary>The folder the list shows; null at the top, where the drives and the usual folders are listed.</summary>
+    private string? browsedFolder;
     private readonly TextBlock heardOnText = new() { Foreground = QuietText, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
     private IntPtr handle;
     private bool isHotkeyRegistered;
 
-    public MeetingPanelWindow(MeetingPanelActions actions) : this(actions, RegisterAnswerHotkey, UnregisterAnswerHotkey, SetTaskbarButtonFlashing)
+    public MeetingPanelWindow(MeetingPanelActions actions) : this(actions, RegisterAnswerHotkey, UnregisterAnswerHotkey)
     {
     }
 
-    /// <summary>Takes the hotkey and taskbar-flash calls so tests don't claim ctrl+shift+space or flash a real button.</summary>
-    internal MeetingPanelWindow(MeetingPanelActions actions, Func<IntPtr, bool> registerHotkey, Action<IntPtr> unregisterHotkey, Action<IntPtr, bool> setTaskbarButtonFlashing)
+    /// <summary>Takes the hotkey calls so tests don't claim ctrl+shift+space.</summary>
+    internal MeetingPanelWindow(MeetingPanelActions actions, Func<IntPtr, bool> registerHotkey, Action<IntPtr> unregisterHotkey)
     {
         this.actions = actions;
         this.registerHotkey = registerHotkey;
         this.unregisterHotkey = unregisterHotkey;
-        this.setTaskbarButtonFlashing = setTaskbarButtonFlashing;
         Title = "Pointling meeting notes";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
-        ShowInTaskbar = true; // Its taskbar button is how the window comes back after –.
+        ShowInTaskbar = false; // A taskbar button and its preview would show in a screen share; – hides it, the tray brings it back.
         ShowActivated = false;
         Topmost = true;
         SizeToContent = SizeToContent.Height;
@@ -145,9 +158,10 @@ internal sealed class MeetingPanelWindow : Window
         closeButton = HeaderGlyphButton("\uE8BB", "Close meeting notes", RecordingRed, CloseOrAsk);
         DockPanel.SetDock(closeButton, Dock.Right);
         header.Children.Add(closeButton);
-        Button minimizeButton = HeaderGlyphButton("\uE921", "Minimize meeting notes", TextBrush, () => WindowState = WindowState.Minimized);
-        DockPanel.SetDock(minimizeButton, Dock.Right);
-        header.Children.Add(minimizeButton);
+        hideButton = HeaderGlyphButton("\uE921", "Hide meeting notes", TextBrush, Hide);
+        hideButton.ToolTip = "Hide meeting notes: the tray's Show meeting notes or the meeting shortcut brings them back";
+        DockPanel.SetDock(hideButton, Dock.Right);
+        header.Children.Add(hideButton);
         DockPanel.SetDock(stopButton, Dock.Right);
         header.Children.Add(stopButton);
         header.MouseLeftButtonDown += (_, _) => DragMove();
@@ -178,6 +192,15 @@ internal sealed class MeetingPanelWindow : Window
         micToggle.Checked += (_, _) => { actions.SetMicTranscribed?.Invoke(true); ShowMicState(); };
         micToggle.Unchecked += (_, _) => { actions.SetMicTranscribed?.Invoke(false); ShowMicState(); };
         ShowMicState();
+        screenToggle = new ToggleButton
+        {
+            IsChecked = false, Padding = new Thickness(10, 4, 10, 4), Foreground = Brushes.White, Background = Ink, BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand,
+            ToolTip = "On: each answer also sees a screenshot of your screens, so it can explain what you're showing. Turns on by itself while you share your screen in the call, if Read names is on in Settings, until you flip it yourself."
+        };
+        screenToggle.Checked += (_, _) => ScreenSwitched(true);
+        screenToggle.Unchecked += (_, _) => ScreenSwitched(false);
+        ShowScreenState();
         Button fewerPeople = PanelButton("−", () => ChangePeopleCount(peopleCount <= 2 ? 0 : peopleCount - 1));
         Button morePeople = PanelButton("+", () => ChangePeopleCount(peopleCount == 0 ? 2 : Math.Min(peopleCount + 1, MaximumPeopleCount)));
         AutomationProperties.SetName(fewerPeople, "Fewer people on the call");
@@ -194,8 +217,21 @@ internal sealed class MeetingPanelWindow : Window
         StackPanel devices = new() { Orientation = Orientation.Horizontal };
         devices.Children.Add(devicesButton);
         devices.Children.Add(heardOnText);
+        folderButton = PanelButton("Folder", ToggleFolderBrowser);
+        folderButton.ToolTip = "The folder this meeting reads its documents from (md, docx, html, pdf, pptx, txt). The notes are saved there too.";
+        AutomationProperties.SetName(folderButton, "Choose this meeting's documents folder");
+        useFolderButton = PanelButton("Use this folder", UseBrowsedFolder);
+        useFolderButton.Margin = new Thickness(0, 0, 8, 0);
+        folderBrowser.Children.Add(folderPathText);
+        // In the panel itself, not a Windows dialog: the panel is left out of screen shares, a dialog would show in them.
+        folderBrowser.Children.Add(new ScrollViewer { MaxHeight = 170, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 4, 0, 6), Content = folderList });
+        folderBrowser.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Children = { useFolderButton, PanelButton("Cancel", () => folderBrowser.Visibility = Visibility.Collapsed) }
+        });
         WrapPanel controls = new() { Margin = new Thickness(0, 10, 0, 0) };
-        foreach (UIElement control in new UIElement[] { answerButton, searchButton, autoToggle, micToggle, consentButton, people, devices })
+        foreach (UIElement control in new UIElement[] { answerButton, searchButton, autoToggle, micToggle, screenToggle, consentButton, people, devices, folderButton })
         {
             if (control is FrameworkElement element) element.Margin = new Thickness(0, 0, 8, 6);
             controls.Children.Add(control);
@@ -206,6 +242,7 @@ internal sealed class MeetingPanelWindow : Window
         content.Children.Add(closeQuestionRow);
         content.Children.Add(SourceButton()); // Its own row: beside the title, a long source line squeezed Stop & save to nothing.
         content.Children.Add(controls);
+        content.Children.Add(folderBrowser);
         content.Children.Add(suggestionList);
         content.Children.Add(new TextBlock { Text = "Transcript", Foreground = QuietText, FontSize = 11, Margin = new Thickness(0, 10, 0, 2) });
         content.Children.Add(transcriptList);
@@ -297,6 +334,32 @@ internal sealed class MeetingPanelWindow : Window
         ShowMicState();
     }
 
+    /// <summary>
+    /// The user started or stopped sharing their screen in the call: "My screen" turns to <paramref name="includeScreen"/>
+    /// (on while sharing when screenshots are allowed), unless the user has flipped it this meeting; their choice stays.
+    /// </summary>
+    public void SetSharing(bool sharing, bool includeScreen)
+    {
+        isSharing = sharing;
+        if (!screenChosenByUser)
+        {
+            screenFollowingCall = true;
+            screenToggle.IsChecked = includeScreen;
+            screenFollowingCall = false;
+        }
+        ShowScreenState();
+    }
+
+    private void ScreenSwitched(bool isOn)
+    {
+        screenChosenByUser |= !screenFollowingCall;
+        actions.SetScreenIncluded?.Invoke(isOn);
+        ShowScreenState();
+    }
+
+    private void ShowScreenState() =>
+        screenToggle.Content = screenToggle.IsChecked != true ? "My screen: off" : isSharing ? "My screen: on (sharing)" : "My screen: on";
+
     private void ShowMicState() =>
         micToggle.Content = micToggle.IsChecked != true ? "My mic: off" : micMutedInCall ? "My mic: muted in the call" : "My mic: on";
 
@@ -341,6 +404,137 @@ internal sealed class MeetingPanelWindow : Window
     }
 
     internal ContextMenu? DeviceMenu => devicesButton.ContextMenu;
+
+    /// <summary>Where the folder list opens: the folder picked last time; null (or a folder that is gone) opens Documents.</summary>
+    public string? BrowseStartFolder { get; set; }
+
+    /// <summary>The most subfolders the list shows; a folder with more says how many are left out.</summary>
+    internal const int MaximumFolderRows = 200;
+
+    /// <summary>The folder list being read (or the last one read), for tests to wait on.</summary>
+    internal Task FolderListing { get; private set; } = Task.CompletedTask;
+
+    private int latestFolderListing;
+
+    private void ToggleFolderBrowser()
+    {
+        if (folderBrowser.Visibility == Visibility.Visible)
+        {
+            folderBrowser.Visibility = Visibility.Collapsed;
+            return;
+        }
+        folderBrowser.Visibility = Visibility.Visible;
+        FolderListing = ShowFolderAsync(null, isStartFolder: true);
+    }
+
+    private void OpenFolder(string? folder) => FolderListing = ShowFolderAsync(folder, isStartFolder: false);
+
+    /// <summary>
+    /// Lists a folder's subfolders as rows to click (the panel never takes the keyboard), with "Up" first. The disk is read off
+    /// the UI thread: a network drive that is gone can take many seconds, and the meeting's transcript and answers must keep
+    /// coming meanwhile. Only the latest click's list is shown.
+    /// </summary>
+    private async Task ShowFolderAsync(string? folder, bool isStartFolder)
+    {
+        int listing = ++latestFolderListing;
+        useFolderButton.IsEnabled = false;
+        folderPathText.Text = "Reading…";
+        string? startFolder = BrowseStartFolder;
+        (string? shownFolder, IReadOnlyList<(string Label, string Path)> choices, int documentCount) = await Task.Run(() =>
+        {
+            string? shown = isStartFolder
+                ? Directory.Exists(startFolder) ? startFolder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+                : folder;
+            return (shown, FolderChoices(shown), shown is null ? 0 : MeetingDocuments.CountReadableFiles(shown));
+        });
+        if (listing != latestFolderListing) return;
+        browsedFolder = shownFolder;
+        useFolderButton.IsEnabled = shownFolder is not null;
+        folderPathText.Text = shownFolder is null ? "This PC" : $"{shownFolder} · {documentCount} document(s) a meeting can read";
+        folderList.Children.Clear();
+        // Above a drive's root is the top, where the drives are listed.
+        if (shownFolder is not null) folderList.Children.Add(FolderRow("↑ Up", "Up one folder", () => OpenFolder(Path.GetDirectoryName(shownFolder))));
+        foreach ((string label, string path) in choices.Take(MaximumFolderRows))
+            folderList.Children.Add(FolderRow("▸ " + label, $"Open the folder {label}", () => OpenFolder(path)));
+        if (choices.Count > MaximumFolderRows)
+            folderList.Children.Add(new TextBlock { Text = $"… and {choices.Count - MaximumFolderRows} more", Foreground = QuietText, FontSize = 12, Margin = new Thickness(4, 2, 4, 2) });
+    }
+
+    private static Button FolderRow(string text, string name, Action onClick)
+    {
+        // Its own chrome: the standard button's hover turns pale blue under the light text.
+        FrameworkElementFactory chrome = new(typeof(Border));
+        chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+        chrome.SetValue(Border.PaddingProperty, new Thickness(4, 2, 4, 2));
+        chrome.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
+        chrome.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+        Trigger hover = new() { Property = IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(BackgroundProperty, HoverWash));
+        // The resting colour comes from a style: a value set on the button would outrank the template's hover setter.
+        Style restingColour = new(typeof(Button));
+        restingColour.Setters.Add(new Setter(BackgroundProperty, Brushes.Transparent));
+        Button row = new()
+        {
+            // A text block, so an underscore in a folder's name isn't taken as an access key.
+            Content = new TextBlock { Text = text, Foreground = TextBrush, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis },
+            Cursor = Cursors.Hand, Style = restingColour, Focusable = false,
+            Template = new ControlTemplate(typeof(Button)) { VisualTree = chrome, Triggers = { hover } }
+        };
+        AutomationProperties.SetName(row, name);
+        // The second press of a double-click would land on the next list's row and open one folder too many.
+        row.PreviewMouseLeftButtonDown += (_, mouseEvent) => mouseEvent.Handled = mouseEvent.ClickCount > 1;
+        row.Click += (_, _) => onClick();
+        return row;
+    }
+
+    /// <summary>
+    /// What the folder list offers inside <paramref name="folder"/>: its subfolders by name (hidden and system ones left out;
+    /// none when it can't be read). At the top (null): Desktop, Documents and Downloads, then the drives.
+    /// </summary>
+    internal static IReadOnlyList<(string Label, string Path)> FolderChoices(string? folder)
+    {
+        if (folder is null)
+        {
+            string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            IEnumerable<string> usualFolders = new[] { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), downloads }.Where(Directory.Exists);
+            return [.. usualFolders.Select(path => (Path.GetFileName(path), path)),
+                .. DriveInfo.GetDrives().Where(drive => drive.IsReady).Select(drive => (drive.Name, drive.Name))];
+        }
+        try
+        {
+            return [.. new DirectoryInfo(folder).GetDirectories()
+                .Where(subfolder => (subfolder.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0)
+                .OrderBy(subfolder => subfolder.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(subfolder => (subfolder.Name, subfolder.FullName))];
+        }
+        catch (Exception) // Gone, or not ours to read: an empty list, with Up still there.
+        {
+            return [];
+        }
+    }
+
+    private void UseBrowsedFolder()
+    {
+        if (browsedFolder is not { } folder) return;
+        folderBrowser.Visibility = Visibility.Collapsed;
+        SetFolder(folder);
+        actions.ChooseFolder?.Invoke(folder);
+    }
+
+    /// <summary>The folder this meeting uses, named on the Folder button with its full path as the tip.</summary>
+    public void SetFolder(string folder)
+    {
+        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+        // Doubled: a single underscore in a folder's name would be taken as an access key.
+        folderButton.Content = "Folder: " + Shorten(name.Length > 0 ? name : folder, 24).Replace("_", "__");
+        // No path here: a tooltip is a window of its own, hidden from screen shares only where Windows allows it
+        // (CaptureExclusion.ExcludeMenusAndTooltips). The status line has the path.
+        folderButton.ToolTip = "This meeting reads its documents from this folder and saves its notes there. Click to pick another folder.";
+    }
+
+    internal bool IsFolderBrowserOpen => folderBrowser.Visibility == Visibility.Visible;
+    internal string? BrowsedFolder => browsedFolder;
 
     /// <summary>Where the call is heard, beside the Devices button; the tooltip names the device and why headphones help.</summary>
     public void SetCallHeardOn(MeetingCallHeardOn heardOn)
@@ -391,7 +585,13 @@ internal sealed class MeetingPanelWindow : Window
         {
             MenuItem item = new() { Header = choice.Label, IsChecked = choice.IsCurrent };
             AutomationProperties.SetName(item, choice.Label);
-            item.Click += (_, _) => actions.ChooseTranscriber?.Invoke(choice);
+            item.Click += (_, _) =>
+            {
+                // "Add a service key…" opens Settings, a window that would show in the share.
+                if (choice.Provider is null && isSharing)
+                    SetStatus("Settings would show in your screen share: stop sharing, then pick Add a service key… again.");
+                else actions.ChooseTranscriber?.Invoke(choice);
+            };
             TranscriberMenu.Items.Add(item);
         }
         TranscriberMenu.IsOpen = true;
@@ -461,23 +661,23 @@ internal sealed class MeetingPanelWindow : Window
     /// <summary>The menu the last click on a speaker label opened.</summary>
     internal ContextMenu? SpeakerMenu { get; private set; }
 
-    /// <summary>"Same person as…" with the other speakers heard so far, and "Someone else". The choices are read when it opens.</summary>
+    /// <summary>
+    /// "Same person as …" for each other speaker heard so far, then "Someone else", read when it opens. One flat list: a
+    /// submenu is a popup window that isn't kept out of screen shares (<see cref="CaptureExclusion.ExcludeMenusAndTooltips"/>).
+    /// </summary>
     private static ContextMenu SpeakerCorrectionMenu(MeetingLine line, MeetingSpeakerCorrections corrections)
     {
-        MenuItem samePerson = new() { Header = "Same person as…" };
-        AutomationProperties.SetName(samePerson, "Same person as");
+        ContextMenu menu = new();
         foreach ((int speaker, string label) in corrections.OtherSpeakers(line.Id))
         {
-            MenuItem choice = new() { Header = label };
-            AutomationProperties.SetName(choice, $"Same person as {label}");
+            MenuItem choice = new() { Header = $"Same person as {label.Replace("_", "__")}" }; // Not an access key.
             choice.Click += (_, _) => corrections.SameSpeakerAs(line.Id, speaker);
-            samePerson.Items.Add(choice);
+            menu.Items.Add(choice);
         }
-        samePerson.IsEnabled = samePerson.Items.Count > 0;
         MenuItem someoneElse = new() { Header = "Someone else" };
-        AutomationProperties.SetName(someoneElse, "Someone else");
         someoneElse.Click += (_, _) => corrections.SomeoneElse(line.Id);
-        return new ContextMenu { Items = { samePerson, someoneElse } };
+        menu.Items.Add(someoneElse);
+        return menu;
     }
 
     /// <summary>A new or changed suggestion. A passed one (nothing worth answering) is taken away; the newest shows first.</summary>
@@ -487,8 +687,6 @@ internal sealed class MeetingPanelWindow : Window
         if (suggestion.State != MeetingSuggestionState.Passed) suggestions.Insert(0, suggestion);
         if (suggestions.Count > ShownSuggestionCount) suggestions.RemoveRange(ShownSuggestionCount, suggestions.Count - ShownSuggestionCount);
         RenderSuggestions();
-        // Only a Done answer: Thinking and Streaming can still end as Passed.
-        if (suggestion.State == MeetingSuggestionState.Done && WindowState == WindowState.Minimized) setTaskbarButtonFlashing(handle, true);
     }
 
     private void RenderSuggestions()
@@ -534,11 +732,19 @@ internal sealed class MeetingPanelWindow : Window
 
     private string? savedNotesPath;
 
-    /// <summary>Stops the meeting; once its notes are saved the same button opens them and closes the panel.</summary>
+    /// <summary>
+    /// Stops the meeting; once its notes are saved the same button opens them and closes the panel, but not while the user
+    /// shares their screen: the editor would show in the share.
+    /// </summary>
     private void StopOrOpenNotes()
     {
         if (savedNotesPath is { } notesFilePath)
         {
+            if (isSharing)
+            {
+                SetStatus($"Notes saved: {notesFilePath}. Stop sharing your screen, then press Open notes.");
+                return;
+            }
             actions.OpenFile(notesFilePath);
             Close();
             return;
@@ -547,12 +753,14 @@ internal sealed class MeetingPanelWindow : Window
         actions.Stop();
     }
 
-    /// <summary>Stop &amp; save was pressed, here or in the tray: ✕ is off until the save ends, so a failed save is never hidden.</summary>
+    /// <summary>Stop &amp; save was pressed: ✕ is off until the save ends, so a failed save is never hidden.</summary>
     public void ShowSaving()
     {
-        stopButton.IsEnabled = answerButton.IsEnabled = searchButton.IsEnabled = closeButton.IsEnabled = false;
-        closeQuestionRow.Visibility = Visibility.Collapsed;
+        // Hide stays off from here on, so saving, Open notes or a failed save is never out of sight.
+        stopButton.IsEnabled = answerButton.IsEnabled = searchButton.IsEnabled = closeButton.IsEnabled = folderButton.IsEnabled = hideButton.IsEnabled = false;
+        closeQuestionRow.Visibility = folderBrowser.Visibility = Visibility.Collapsed;
         SetStatus("Saving the transcript and writing the notes…");
+        ShowAgain();
     }
 
     /// <summary>
@@ -570,8 +778,20 @@ internal sealed class MeetingPanelWindow : Window
             ? ("Your notes aren't saved. Close anyway?", "Close anyway", "Keep open")
             : ("Stop and save your notes?", "Stop & save", "Keep running");
         closeQuestionRow.Visibility = Visibility.Visible;
-        // The taskbar's Close window can come while minimized: bring the question where it can be seen.
+        ShowAgain(); // Alt+F4 can come while it's minimized: bring the question where it can be seen.
+    }
+
+    private bool isClosed;
+
+    /// <summary>
+    /// Back where it was, without taking focus: after Hide, and after Win+D or Win+M minimized it (with no taskbar button, it
+    /// would have no other way back). Closed (from outside while saving), it stays closed.
+    /// </summary>
+    public void ShowAgain()
+    {
+        if (isClosed) return;
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Show();
     }
 
     /// <summary>What ✕'s row asks while it shows, else null.</summary>
@@ -584,6 +804,7 @@ internal sealed class MeetingPanelWindow : Window
         SetStatus($"Notes saved: {notesFilePath}");
         stopButton.Content = "Open notes";
         stopButton.IsEnabled = closeButton.IsEnabled = true;
+        ShowAgain(); // Win+D during saving minimized it: Open notes has to be found.
     }
 
     /// <summary>Saving failed (a full disk, a locked folder): Stop can be tried again, and saves the same notes.</summary>
@@ -592,30 +813,26 @@ internal sealed class MeetingPanelWindow : Window
         saveFailed = true;
         SetStatus($"Couldn't save the notes: {message.TrimEnd('.')}. Press Stop & save to try again.");
         stopButton.IsEnabled = closeButton.IsEnabled = true;
+        ShowAgain();
     }
 
     protected override void OnSourceInitialized(EventArgs eventArgs)
     {
         base.OnSourceInitialized(eventArgs);
         handle = new WindowInteropHelper(this).Handle;
-        // A WS_EX_NOACTIVATE window gets a taskbar button only with WS_EX_APPWINDOW.
-        SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_APPWINDOW);
+        // A tool window: no taskbar button and no Alt+Tab entry, which would show in a screen share.
+        SetWindowLong(handle, GWL_EXSTYLE, GetWindowLong(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
         Overlay.CaptureExclusion.Exclude(handle, "meeting panel");
         HwndSource.FromHwnd(handle).AddHook(OnWindowMessage); // A shown WPF window always has its source.
         isHotkeyRegistered = registerHotkey(handle);
         if (!isHotkeyRegistered) SetStatus("Ctrl+Shift+Space is taken by another app: use the Answer now button.");
     }
 
-    protected override void OnStateChanged(EventArgs eventArgs)
-    {
-        base.OnStateChanged(eventArgs);
-        if (WindowState != WindowState.Minimized) setTaskbarButtonFlashing(handle, false);
-    }
-
     protected override void OnClosed(EventArgs eventArgs)
     {
         if (isHotkeyRegistered) unregisterHotkey(handle);
         isHotkeyRegistered = false;
+        isClosed = true;
         base.OnClosed(eventArgs);
     }
 
@@ -625,6 +842,7 @@ internal sealed class MeetingPanelWindow : Window
         if (message == WmSysCommand && (wParam.ToInt32() & 0xFFF0) == ScClose) { handled = true; if (closeButton.IsEnabled) CloseOrAsk(); return IntPtr.Zero; }
         if (message != WmHotkey || wParam.ToInt32() != HotkeyId) return IntPtr.Zero;
         handled = true;
+        ShowAgain(); // Ctrl+Shift+Space while hidden: the answer shows where it's read.
         actions.AnswerNow();
         return IntPtr.Zero;
     }
@@ -635,35 +853,12 @@ internal sealed class MeetingPanelWindow : Window
     [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Releases the real hotkey; tests pass a fake.")]
     private static void UnregisterAnswerHotkey(IntPtr windowHandle) => UnregisterHotKey(windowHandle, HotkeyId);
 
-    // Stop explicitly on restore: FLASHW_TIMERNOFG waits for the foreground, and this window never gets it.
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Flashes the real taskbar button; tests pass a fake.")]
-    private static void SetTaskbarButtonFlashing(IntPtr windowHandle, bool isFlashing)
-    {
-        FlashWindowInfo info = new() { Size = (uint)Marshal.SizeOf<FlashWindowInfo>(), WindowHandle = windowHandle, Flags = isFlashing ? FlashTray | FlashTimer : FlashStop, Count = 0 };
-        FlashWindowEx(ref info);
-    }
-
-    private const uint FlashStop = 0;
-    private const uint FlashTray = 0x2;
-    private const uint FlashTimer = 0x4;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct FlashWindowInfo
-    {
-        public uint Size;
-        public IntPtr WindowHandle;
-        public uint Flags;
-        public uint Count;
-        public uint TimeoutMilliseconds;
-    }
-
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_NOACTIVATE = 0x08000000;
-    private const int WS_EX_APPWINDOW = 0x00040000;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
 
     [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowLong(IntPtr windowHandle, int index);
     [DllImport("user32.dll", SetLastError = true)] private static extern int SetWindowLong(IntPtr windowHandle, int index, int newLong);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr windowHandle, int id, uint modifiers, uint virtualKey);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr windowHandle, int id);
-    [DllImport("user32.dll")] private static extern bool FlashWindowEx(ref FlashWindowInfo info);
 }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading.Channels;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Meeting;
@@ -86,7 +87,7 @@ public sealed class MeetingLiveStreamTests
         public MeetingLiveStream Stream { get; }
 
         public Rig(MeetingStreamProtocol? protocol = null, TimeSpan? keepAliveAfter = null, Func<TimeSpan, CancellationToken, Task>? delay = null,
-            TimeSpan? healthyConnection = null, params ScriptedSocket[] script)
+            TimeSpan? healthyConnection = null, TimeSpan? closingSilenceAfter = null, params ScriptedSocket[] script)
         {
             foreach (ScriptedSocket socket in script) sockets.Enqueue(socket);
             Stream = new MeetingLiveStream(protocol ?? new FakeProtocol(), new Uri("wss://example.test/listen"), [new("Authorization", "key")],
@@ -101,7 +102,7 @@ public sealed class MeetingLiveStreamTests
                     lock (Delays) Delays.Add(duration);
                     return Task.CompletedTask;
                 }),
-                keepAliveAfter ?? TimeSpan.FromMinutes(5), healthyConnection ?? TimeSpan.Zero);
+                keepAliveAfter ?? TimeSpan.FromMinutes(5), healthyConnection ?? TimeSpan.Zero, closingSilenceAfter ?? TimeSpan.FromMinutes(5));
             Stream.LineFinished += (start, end, text, serviceSpeaker) =>
             {
                 lock (Lines)
@@ -170,17 +171,65 @@ public sealed class MeetingLiveStreamTests
     {
         ScriptedSocket socket = new();
         socket.ConnectGate.SetResult();
-        Rig rig = new(new FakeProtocol(hasKeepAlive), TimeSpan.FromMilliseconds(300), script: socket);
+        Rig rig = new(new FakeProtocol(hasKeepAlive), TimeSpan.FromMilliseconds(300), closingSilenceAfter: TimeSpan.FromMilliseconds(50), script: socket);
         rig.Stream.Start();
         await WaitForAsync(() => rig.Count(rig.Connections) == 1);
         rig.Stream.Append(TimeSpan.Zero, Samples(400));
-        await WaitForAsync(() => socket.SentSoFar().Length >= 2);
+        int closed = 1 + MeetingLiveStream.ClosingSilenceFrames;
+        await WaitForAsync(() => socket.SentSoFar().Length >= closed + 1);
         await rig.Stream.FinishAsync(TimeSpan.FromSeconds(5));
 
         MeetingSocketMessage[] sent = socket.SentSoFar();
         Assert.Equal(800, sent[0].Binary!.Length);
-        if (hasKeepAlive) Assert.Equal("ka", sent[1].Text);
-        else Assert.Equal(new byte[3200], sent[1].Binary);
+        Assert.All(sent[1..closed], message => Assert.Equal(new byte[3200], message.Binary)); // The closing silence, once.
+        if (hasKeepAlive) Assert.Equal("ka", sent[closed].Text);
+        else Assert.Equal(new byte[3200], sent[closed].Binary);
+    }
+
+    [Fact]
+    public async Task AudioThatStops_IsFollowedByTwoSecondsOfSilence_SentNoFasterThanTheQuietLasts_ThenNothingMore()
+    {
+        ScriptedSocket socket = new();
+        socket.ConnectGate.SetResult();
+        Rig rig = new(closingSilenceAfter: TimeSpan.FromMilliseconds(50), script: socket);
+        rig.Stream.Start();
+        await WaitForAsync(() => rig.Count(rig.Connections) == 1);
+        rig.Stream.Append(TimeSpan.FromSeconds(10), Samples(1600));
+        Stopwatch watch = Stopwatch.StartNew();
+        await WaitForAsync(() => socket.SentSoFar().Length == 1 + MeetingLiveStream.ClosingSilenceFrames);
+        TimeSpan took = watch.Elapsed;
+        await Task.Delay(300);
+        await rig.Stream.FinishAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(took >= TimeSpan.FromSeconds(1.5), $"20 frames of silence went out in {took.TotalSeconds:F2} s"); // 19 of them one per 100 ms.
+        MeetingSocketMessage[] sent = socket.SentSoFar();
+        Assert.All(sent[1..^1], message => Assert.Equal(new byte[3200], message.Binary));
+        Assert.Equal(2 + MeetingLiveStream.ClosingSilenceFrames, sent.Length); // Then quiet: the keep-alive is minutes away.
+        Assert.Equal("fin", sent[^1].Text);
+    }
+
+    [Fact]
+    public async Task TalkThatResumes_StopsTheClosingSilence_SoAShortPauseStaysShort_AndTheClockStaysRight()
+    {
+        ScriptedSocket socket = new();
+        socket.ConnectGate.SetResult();
+        Rig rig = new(closingSilenceAfter: TimeSpan.FromMilliseconds(50), script: socket);
+        rig.Stream.Start();
+        await WaitForAsync(() => rig.Count(rig.Connections) == 1);
+        rig.Stream.Append(TimeSpan.FromSeconds(10), Samples(1600));
+        await WaitForAsync(() => socket.SentSoFar().Length >= 1 + 3);
+        rig.Stream.Append(TimeSpan.FromSeconds(10.1), Samples(1600)); // Straight on in meeting time, a little later in the stream.
+        static bool IsAudio(MeetingSocketMessage message) => message.Binary is { } bytes && bytes.Any(value => value != 0);
+        await WaitForAsync(() => socket.SentSoFar().Count(IsAudio) == 2);
+        int resumedAt = Array.FindIndex(socket.SentSoFar(), 1, IsAudio);
+        double resumedSeconds = resumedAt * 0.1;
+        socket.Incoming.Writer.TryWrite("seg:0.05:0.1:before");
+        socket.Incoming.Writer.TryWrite(FormattableString.Invariant($"seg:{resumedSeconds + 0.05}:{resumedSeconds + 0.1}:after"));
+        await WaitForAsync(() => rig.Count(rig.Lines) == 2);
+        await rig.Stream.FinishAsync(TimeSpan.FromSeconds(5));
+
+        Assert.InRange(resumedAt - 1, 3, MeetingLiveStream.ClosingSilenceFrames - 1); // Silence frames before the talk came back.
+        Assert.Equal(["10.050 before", "10.150 after"], rig.Lines.Select(line => $"{line.Start.TotalSeconds:F3} {line.Text}"));
     }
 
     [Fact]

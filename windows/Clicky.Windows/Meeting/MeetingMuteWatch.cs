@@ -24,6 +24,26 @@ internal static partial class MeetingMuteWatch
         return offersToMute ? false : null;
     }
 
+    /// <summary>
+    /// True when a button offers to stop sharing the screen: Teams and Chrome's sharing bar say "Stop sharing", Zoom "Stop
+    /// Share", Meet "Stop presenting".
+    /// </summary>
+    public static bool IsSharing(IEnumerable<string> buttonNames) => buttonNames.Any(name => OffersToStopSharing().IsMatch(name));
+
+    /// <summary>
+    /// The meeting app's other small windows, where its sharing toolbar is (Teams, Zoom and Chrome put it in a window of its
+    /// own, and Teams may minimize the call window while sharing). Bigger windows are left out: reading every button of every
+    /// browser window each second would be slow.
+    /// </summary>
+    public static IEnumerable<TopLevelWindow> SharingBars(IEnumerable<TopLevelWindow> windows, string processName, IntPtr callWindow) =>
+        windows.Where(window => window.ProcessName.Equals(processName, StringComparison.OrdinalIgnoreCase) && window.Handle != callWindow
+            && window.IsVisible && !window.IsMinimized && window.Height <= SharingBarMaximumHeight);
+
+    internal const int SharingBarMaximumHeight = 400;
+
+    [GeneratedRegex(@"^\s*stop (shar(e|ing)|present(ing|ation)?)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex OffersToStopSharing();
+
     [GeneratedRegex(@"^\s*(unmute|turn on (the )?mic(rophone)?)\b", RegexOptions.IgnoreCase)]
     private static partial Regex OffersToUnmute();
 

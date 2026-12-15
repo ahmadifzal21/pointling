@@ -466,7 +466,7 @@ internal static class SettingsCatalog
             "meeting.outputDevice");
 
         const string Notes = "Notes and answers";
-        Text(MeetingsPage, Notes, "Meeting notes shortcut", "Starts meeting notes from any app; pressed again, stops and saves them. Empty turns it off.",
+        Text(MeetingsPage, Notes, "Meeting notes shortcut", "Starts meeting notes from any app; pressed again while they run, shows their window (Stop & save on it stops them). Empty turns it off.",
             "meeting.shortcut", configuration => configuration.Meeting.Shortcut, (configuration, value) => configuration.Meeting.Shortcut = value,
             SettingKind.Shortcut, ValidateDictationShortcut);
         Toggle(MeetingsPage, Notes, "Offer notes when a call starts", "When Teams, Zoom, Slack, Discord, Webex, WhatsApp or a Meet call in " +
@@ -477,9 +477,9 @@ internal static class SettingsCatalog
             (configuration, value) => configuration.Meeting.IgnoredApps = [.. value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)]);
         Toggle(MeetingsPage, Notes, "Suggest answers", "Suggest an answer by itself when someone on the call finishes a question.", "meeting.autoAnswer",
             configuration => configuration.Meeting.AutoAnswer, (configuration, value) => configuration.Meeting.AutoAnswer = value);
-        Toggle(MeetingsPage, Notes, "Read names from the meeting window", "Screenshots of the meeting app's window only, read by Claude a few " +
-            "times a call, so the notes use people's names and know how many are on the call. Nothing else on your screen is read, and " +
-            "no screenshot is kept.", "meeting.readNames", configuration => configuration.Meeting.ReadNames,
+        Toggle(MeetingsPage, Notes, "Read names from the meeting window", "Screenshots of the meeting app's window, read by Claude a few " +
+            "times a call, so the notes use people's names and know how many are on the call. With this on, the meeting panel's " +
+            "\"My screen\" also turns on while you share your screen, and answers then see every screen. No screenshot is kept.", "meeting.readNames", configuration => configuration.Meeting.ReadNames,
             (configuration, value) => configuration.Meeting.ReadNames = value);
         Text(MeetingsPage, Notes, "Notes model", "The Claude model that writes the summary and action items after the call.", "meeting.notesModel",
             configuration => configuration.Meeting.NotesModel, (configuration, value) => configuration.Meeting.NotesModel = value);

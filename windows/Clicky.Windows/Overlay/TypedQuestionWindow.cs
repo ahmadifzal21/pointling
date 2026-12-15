@@ -175,6 +175,13 @@ internal sealed class TypedQuestionWindow : Window
         };
     }
 
+    // Out of screen shares like Pointling's other windows: a question typed during a call stays the user's.
+    protected override void OnSourceInitialized(EventArgs eventArgs)
+    {
+        base.OnSourceInitialized(eventArgs);
+        CaptureExclusion.Register(this, "question box");
+    }
+
     /// <summary>Shift+Enter sends and Esc cancels; anything else (plain Enter too) is left to the focused control.</summary>
     internal bool HandleKey(Key key, ModifierKeys modifiers)
     {

@@ -35,6 +35,9 @@ internal sealed class PushToTalkDictation
     /// <summary>Bumped on every press, so a slow transcription from an earlier press can't overwrite a newer state.</summary>
     private int dictationGeneration;
 
+    /// <summary>The released press whose question is not to be answered (<see cref="DropReleasedQuestion"/>); 0: none.</summary>
+    private int droppedGeneration;
+
     /// <summary>The current recording's live transcription (fed from the microphone thread), or null for Whisper-style.</summary>
     private volatile ILiveTranscription? liveTranscription;
 
@@ -91,6 +94,15 @@ internal sealed class PushToTalkDictation
 
     /// <summary>Stops recording and drops it without a word (a quick tap, which is never a question).</summary>
     public Task DiscardRecording() => StopRecordingAndTranscribeAsync(isDiscarded: true);
+
+    /// <summary>
+    /// Meeting notes or the dictation notepad take over: a question already released but still being transcribed is never
+    /// answered (it would be said into the note, or answered under the meeting). A talk key still held keeps its question.
+    /// </summary>
+    public void DropReleasedQuestion()
+    {
+        if (!microphoneRecorder.IsRecording) droppedGeneration = dictationGeneration;
+    }
 
     /// <summary>
     /// The state is Listening from the press, but the overlay and panel show it only once the first samples arrive: a closed
@@ -204,6 +216,11 @@ internal sealed class PushToTalkDictation
             }
 
             if (thisDictationGeneration != dictationGeneration) return;
+            if (thisDictationGeneration == droppedGeneration)
+            {
+                FinishWithNote(null);
+                return;
+            }
             if (transcript.Length > 0 && answerTranscriptAsync is not null)
             {
                 showVoiceNote(voiceNote);

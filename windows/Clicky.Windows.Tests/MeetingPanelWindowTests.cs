@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Clicky.Windows.Guide;
@@ -21,12 +22,12 @@ public sealed class MeetingPanelWindowTests
         public bool CopySucceeds { get; set; } = true;
         public List<IntPtr> Registered { get; } = [];
         public List<IntPtr> Unregistered { get; } = [];
-        public List<(IntPtr Handle, bool IsFlashing)> Flashes { get; } = [];
         public MeetingPanelWindow Panel { get; }
 
         public List<MeetingTranscriberChoice> Choices { get; } = [new("Local (Whisper base.en)", "local"), new("Deepgram", "deepgram", IsCurrent: true)];
 
-        public Rig(bool hotkeyFree = true, bool micIsWired = true, bool pickIsWired = true, bool correctsSpeakers = false)
+        public Rig(bool hotkeyFree = true, bool micIsWired = true, bool pickIsWired = true, bool correctsSpeakers = false, bool folderIsWired = true,
+            bool screenIsWired = true)
         {
             Panel = new MeetingPanelWindow(new MeetingPanelActions(
                 AnswerNow: () => Calls.Add("answer"),
@@ -42,10 +43,11 @@ public sealed class MeetingPanelWindowTests
                 CorrectSpeakers: correctsSpeakers ? new MeetingSpeakerCorrections(
                     OtherSpeakers: lineId => lineId == 5 ? [(2, "Priya"), (1, "Speaker 1")] : [],
                     SameSpeakerAs: (lineId, speaker) => Calls.Add($"same {lineId} {speaker}"),
-                    SomeoneElse: lineId => Calls.Add($"else {lineId}")) : null),
+                    SomeoneElse: lineId => Calls.Add($"else {lineId}")) : null,
+                ChooseFolder: folderIsWired ? folder => Calls.Add($"folder {folder}") : null,
+                SetScreenIncluded: screenIsWired ? isOn => Calls.Add($"screen {isOn}") : null),
                 registerHotkey: handle => { Registered.Add(handle); return hotkeyFree; },
-                unregisterHotkey: handle => Unregistered.Add(handle),
-                setTaskbarButtonFlashing: (handle, isFlashing) => Flashes.Add((handle, isFlashing))) { Opacity = 0 };
+                unregisterHotkey: handle => Unregistered.Add(handle)) { Opacity = 0 };
             Panel.Show();
         }
 
@@ -188,9 +190,39 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
+    public void MyScreen_FollowsSharing_UntilTheUserFlipsIt_ThenTheirChoiceStays() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            ToggleButton screen() => Descendants<ToggleButton>(rig.Panel).Single(toggle => ((string)toggle.Content).StartsWith("My screen"));
+            Assert.Equal("My screen: off", screen().Content);
+            rig.Panel.SetSharing(true, includeScreen: false); // Screenshots not allowed: sharing leaves it off.
+            Assert.Equal("My screen: off", screen().Content);
+            rig.Panel.SetSharing(true, includeScreen: true);
+            Assert.Equal("My screen: on (sharing)", screen().Content);
+            rig.Panel.SetSharing(false, includeScreen: false);
+            Assert.Equal("My screen: off", screen().Content);
+            rig.Panel.SetSharing(true, includeScreen: true);
+            screen().IsChecked = false; // Sharing a slide the answers needn't see.
+            rig.Panel.SetSharing(false, includeScreen: false);
+            rig.Panel.SetSharing(true, includeScreen: true); // A reading that came and went doesn't undo the user's off...
+            Assert.Equal("My screen: off", screen().Content);
+            screen().IsChecked = true;
+            rig.Panel.SetSharing(false, includeScreen: false); // ...nor their on.
+            Assert.Equal("My screen: on", screen().Content);
+            Assert.Equal(["screen True", "screen False", "screen True", "screen False", "screen True"], rig.Calls);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
     public void MyMic_WithNothingWiredToIt_StillShowsItsState() => StaTestThread.Run(() =>
     {
-        Rig rig = new(micIsWired: false);
+        Rig rig = new(micIsWired: false, screenIsWired: false);
         try
         {
             ToggleButton mic = Descendants<ToggleButton>(rig.Panel).Single(toggle => ((string)toggle.Content).StartsWith("My mic"));
@@ -198,6 +230,10 @@ public sealed class MeetingPanelWindowTests
             Assert.Equal("My mic: off", mic.Content);
             mic.IsChecked = true;
             Assert.Equal("My mic: on", mic.Content);
+            ToggleButton screen = Descendants<ToggleButton>(rig.Panel).Single(toggle => ((string)toggle.Content).StartsWith("My screen"));
+            screen.IsChecked = true;
+            screen.IsChecked = false;
+            Assert.Equal("My screen: off", screen.Content);
             Assert.Empty(rig.Calls);
         }
         finally
@@ -393,17 +429,15 @@ public sealed class MeetingPanelWindowTests
             links[0].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
             ContextMenu menu = rig.Panel.SpeakerMenu!;
             Assert.True(menu.IsOpen);
-            MenuItem samePerson = (MenuItem)menu.Items[0];
-            MenuItem someoneElse = (MenuItem)menu.Items[1];
-            Assert.True(samePerson.IsEnabled);
-            Assert.Equal(["Same person as Priya", "Same person as Speaker 1"], samePerson.Items.Cast<MenuItem>().Select(item => AutomationProperties.GetName(item)));
-            Assert.Equal("Someone else", AutomationProperties.GetName(someoneElse));
-            ((MenuItem)samePerson.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            someoneElse.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            MenuItem[] items = [.. menu.Items.Cast<MenuItem>()];
+            Assert.Equal(["Same person as Priya", "Same person as Speaker 1", "Someone else"], items.Select(item => (string)item.Header));
+            Assert.All(items, item => Assert.False(item.HasItems)); // A submenu's popup would show in a screen share.
+            items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            items[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             menu.IsOpen = false;
 
             links[1].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent)); // Nobody else heard yet: nothing to be the same as.
-            Assert.False(((MenuItem)rig.Panel.SpeakerMenu!.Items[0]).IsEnabled);
+            Assert.Equal(["Someone else"], rig.Panel.SpeakerMenu!.Items.Cast<MenuItem>().Select(item => (string)item.Header));
             rig.Panel.SpeakerMenu.IsOpen = false;
             Assert.Equal(["same 5 2", "else 5"], rig.Calls);
 
@@ -444,46 +478,116 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
-    public void Minimize_SendsTheWindowToItsTaskbarButton_WithoutTakingFocus_AndItComesBackWhereItWas() => StaTestThread.Run(() =>
+    public void OpenNotes_WhileSharingTheScreen_OpensNothing_UntilSharingStops() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        Button stop = rig.Button("Stop & save");
+        Click(stop);
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md");
+        rig.Panel.SetSharing(true, includeScreen: false);
+
+        Click(stop); // The editor would show in the share.
+        Assert.Empty(rig.Opened);
+        Assert.True(rig.Panel.IsVisible);
+        Assert.Equal(@"Notes saved: D:\meetings\notes.md. Stop sharing your screen, then press Open notes.", rig.Panel.Status);
+
+        rig.Panel.SetSharing(false, includeScreen: false);
+        Click(stop);
+        Assert.Equal([@"D:\meetings\notes.md"], rig.Opened);
+        Assert.False(rig.Panel.IsVisible);
+    });
+
+    [Fact]
+    public void AddAServiceKey_WhileSharingTheScreen_OpensNoSettings_ButASwitchStillWorks() => StaTestThread.Run(() =>
+    {
+        Rig rig = new();
+        try
+        {
+            rig.Choices.Add(new("Add a service key…", null));
+            rig.Panel.SetSharing(true, includeScreen: false);
+            MenuItem[] Items() => [.. rig.Panel.TranscriberMenu!.Items.Cast<MenuItem>()];
+
+            Click(rig.SourceButton);
+            Items()[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); // Settings would show in the share.
+            Assert.Empty(rig.Calls);
+            Assert.Equal("Settings would show in your screen share: stop sharing, then pick Add a service key… again.", rig.Panel.Status);
+            Items()[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); // Another service shows nothing: it still switches.
+            Assert.Equal(["transcriber local"], rig.Calls);
+            CloseMenu(rig.Panel.TranscriberMenu);
+
+            rig.Panel.SetSharing(false, includeScreen: false);
+            Click(rig.SourceButton);
+            Items()[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(["transcriber local", "transcriber "], rig.Calls);
+            CloseMenu(rig.Panel.TranscriberMenu);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void Hide_LeavesNoTaskbarButton_AndShowAgainBringsItBackWhereItWas_WithoutTakingFocus() => StaTestThread.Run(() =>
     {
         Rig rig = new();
         IntPtr handle = new WindowInteropHelper(rig.Panel).Handle;
-        Assert.True(rig.Panel.ShowInTaskbar);
+        Assert.False(rig.Panel.ShowInTaskbar);
         Assert.Equal("Pointling meeting notes", rig.Panel.Title);
-        Assert.Equal(0x08000000 | 0x00040000, GetWindowLong(handle, -20) & (0x08000000 | 0x00040000 | 0x80)); // NOACTIVATE+APPWINDOW, no TOOLWINDOW
-        Button minimize = rig.Named("Minimize meeting notes");
-        Assert.Equal("\uE921", minimize.Content);
-        Assert.Equal("Minimize meeting notes", minimize.ToolTip);
-        Assert.Equal(Color.FromRgb(0xEC, 0xEE, 0xED), HoverForeground(minimize));
+        // NOACTIVATE+TOOLWINDOW, no APPWINDOW: no taskbar button or preview, no Alt+Tab entry, all of which show in a screen share.
+        Assert.Equal(0x08000000 | 0x80, GetWindowLong(handle, -20) & (0x08000000 | 0x00040000 | 0x80));
+        Button hide = rig.Named("Hide meeting notes");
+        Assert.Equal("\uE921", hide.Content);
+        Assert.Equal("Hide meeting notes: the tray's Show meeting notes or the meeting shortcut brings them back", hide.ToolTip);
+        Assert.Equal(Color.FromRgb(0xEC, 0xEE, 0xED), HoverForeground(hide));
         (double left, double top) = (rig.Panel.Left, rig.Panel.Top);
         IntPtr activeBefore = GetActiveWindow();
-        Click(minimize);
-        Assert.True(IsIconic(handle));
-        Assert.Equal(WindowState.Minimized, rig.Panel.WindowState);
+
+        Click(hide);
+        Assert.False(rig.Panel.IsVisible);
+        rig.Panel.ShowSuggestion(new(1, MeetingSuggestionKind.Automatic, Line("Speaker 1", "What's the budget?")) { Text = "About 40k.", State = MeetingSuggestionState.Done });
+        Assert.False(rig.Panel.IsVisible); // An answer waits in the window.
+        Assert.Empty(rig.Calls); // The notes keep running.
+        rig.Panel.ShowAgain();
+        Assert.True(rig.Panel.IsVisible);
+        Assert.Equal((left, top), (rig.Panel.Left, rig.Panel.Top));
         Assert.Equal(activeBefore, GetActiveWindow());
         Assert.NotEqual(handle, GetForegroundWindow());
-        Assert.Empty(rig.Calls); // The notes keep running.
-        ShowWindow(handle, 4); // SW_SHOWNOACTIVATE: the taskbar's restore, without activation.
-        Assert.Equal(WindowState.Normal, rig.Panel.WindowState);
+
+        ShowWindow(handle, 7); // SW_SHOWMINNOACTIVE, as Win+D or Win+M: with no taskbar button, ShowAgain is the way back.
+        Assert.True(IsIconic(handle));
+        rig.Panel.ShowAgain();
+        Assert.False(IsIconic(handle));
         Assert.Equal((left, top), (rig.Panel.Left, rig.Panel.Top));
+        Assert.Equal(activeBefore, GetActiveWindow());
+        Assert.NotEqual(handle, GetForegroundWindow());
+
+        Click(hide);
+        bool handled = false;
+        rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0312, new IntPtr(MeetingPanelWindow.HotkeyId), IntPtr.Zero, ref handled); // Ctrl+Shift+Space.
+        Assert.True(rig.Panel.IsVisible); // The answer it asks for shows where it's read.
+        Assert.Equal(["answer"], rig.Calls);
         rig.Panel.Close();
     });
 
     [Fact]
-    public void AnAnswerReadyWhileMinimized_FlashesTheTaskbarButton_UntilTheWindowIsBack() => StaTestThread.Run(() =>
+    public void ASaveEnding_BringsBackAWindowMinimizedMeanwhile_AndAClosedOneStaysClosed() => StaTestThread.Run(() =>
     {
         Rig rig = new();
         IntPtr handle = new WindowInteropHelper(rig.Panel).Handle;
-        MeetingSuggestion ready = new(1, MeetingSuggestionKind.Automatic, Line("Speaker 1", "What's the budget?")) { Text = "About 40k.", State = MeetingSuggestionState.Done };
-        rig.Panel.ShowSuggestion(ready); // On screen: nothing to flash.
-        Click(rig.Named("Minimize meeting notes"));
-        rig.Panel.ShowSuggestion(new(2, MeetingSuggestionKind.Automatic, Line("Speaker 1", "Anything else?"))); // Thinking: may still pass.
-        Assert.Empty(rig.Flashes);
-        rig.Panel.ShowSuggestion(ready);
-        Assert.Equal([(handle, true)], rig.Flashes);
-        ShowWindow(handle, 4);
-        Assert.Equal([(handle, true), (handle, false)], rig.Flashes);
-        rig.Panel.Close();
+        rig.Panel.ShowSaving();
+        ShowWindow(handle, 7); // Win+D while the notes save: with no taskbar button, the window can't be found otherwise.
+        rig.Panel.ShowSaveFailed("disk full");
+        Assert.False(IsIconic(handle));
+
+        ShowWindow(handle, 7);
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md");
+        Assert.False(IsIconic(handle));
+        Assert.NotEqual(handle, GetForegroundWindow());
+
+        rig.Panel.Close(); // Closed from outside (an Alt+F4 or WM_CLOSE) before the save ended.
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md");
+        Assert.False(rig.Panel.IsVisible);
     });
 
     [Fact]
@@ -515,11 +619,14 @@ public sealed class MeetingPanelWindowTests
     });
 
     [Fact]
-    public void Close_IsOffWhileSaving_FromTheTrayToo_AndAfterAFailedSaveAsksFirst() => StaTestThread.Run(() =>
+    public void Close_IsOffWhileSaving_EvenStartedWhileHidden_AndAfterAFailedSaveAsksFirst() => StaTestThread.Run(() =>
     {
         Rig rig = new();
         Button close = rig.Named("Close meeting notes");
-        rig.Panel.ShowSaving(); // The tray's Stop meeting notes.
+        Click(rig.Named("Hide meeting notes"));
+        rig.Panel.ShowSaving(); // Stopped while hidden (MeetingController.Toggle, as the test harnesses do): saving is never out of sight.
+        Assert.True(rig.Panel.IsVisible);
+        Assert.False(rig.Named("Hide meeting notes").IsEnabled);
         Assert.False(close.IsEnabled);
         Assert.False(rig.Button("Stop & save").IsEnabled);
         rig.Panel.ShowSaveFailed("disk full");
@@ -541,7 +648,7 @@ public sealed class MeetingPanelWindowTests
         rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled); // WM_SYSCOMMAND, SC_CLOSE
         Assert.True(handled);
         Assert.Equal("Stop and save your notes?", rig.Panel.CloseQuestion);
-        rig.Panel.WindowState = WindowState.Minimized; // Close window from the taskbar while minimized shows the question.
+        rig.Panel.WindowState = WindowState.Minimized; // Alt+F4 while minimized (Win+D) shows the question.
         rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled);
         Assert.Equal(WindowState.Normal, rig.Panel.WindowState);
         Assert.Equal("Stop and save your notes?", rig.Panel.CloseQuestion);
@@ -552,8 +659,7 @@ public sealed class MeetingPanelWindowTests
         rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled);
         Assert.True(handled);
         Assert.Null(rig.Panel.CloseQuestion); // Off while saving, like ✕.
-        rig.Panel.ShowSaved(@"D:\meetings
-otes.md");
+        rig.Panel.ShowSaved(@"D:\meetings\notes.md");
         rig.Panel.OnWindowMessage(IntPtr.Zero, 0x0112, new IntPtr(0xF060), IntPtr.Zero, ref handled);
         Assert.False(rig.Panel.IsVisible);
     });
@@ -565,7 +671,7 @@ otes.md");
         rig.Panel.SetSource("OpenAI-compatible, piece by piece"); // The widest line MeetingTranscriberChoices.SourceLabel makes.
         rig.Panel.SetElapsed(TimeSpan.FromSeconds(5025)); // 1:23:45
         Button stop = rig.Button("Stop & save");
-        Button minimize = rig.Named("Minimize meeting notes");
+        Button hide = rig.Named("Hide meeting notes");
         Button close = rig.Named("Close meeting notes");
         void AssertWhole(Button button)
         {
@@ -576,11 +682,11 @@ otes.md");
             Assert.Equal(button.DesiredSize.Width, room, 0.5);
         }
         AssertWhole(stop);
-        AssertWhole(minimize);
+        AssertWhole(hide);
         AssertWhole(close);
         rig.Panel.ShowSaved(@"D:\meetings\notes.md"); // Open notes takes Stop & save's place.
         AssertWhole(stop);
-        AssertWhole(minimize);
+        AssertWhole(hide);
         AssertWhole(close);
         rig.Panel.Close();
     });
@@ -603,6 +709,145 @@ otes.md");
         Assert.Equal(2, panel.PeopleCount);
         panel.Close();
     });
+
+    /// <summary>Clicks, then waits for the folder list the click asked for (it is read off the UI thread).</summary>
+    private static void ClickAndList(MeetingPanelWindow panel, ButtonBase button)
+    {
+        Click(button);
+        StaTestThread.WaitFor(panel.FolderListing);
+    }
+
+    [Fact]
+    public void Folder_ListsSubfoldersInThePanel_UpReachesTheDrives_AndUseThisFolderPicksIt() => StaTestThread.Run(() =>
+    {
+        string root = System.IO.Directory.CreateTempSubdirectory("clicky-meeting-folder-").FullName;
+        Rig rig = new();
+        try
+        {
+            string client = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "acme_co")).FullName;
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "Beta"));
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "hidden")).Attributes |= System.IO.FileAttributes.Hidden;
+            System.IO.File.WriteAllText(System.IO.Path.Combine(client, "brief.md"), "text");
+            Button folderButton = rig.Named("Choose this meeting's documents folder");
+            Assert.Equal("Folder", folderButton.Content);
+            rig.Panel.BrowseStartFolder = root;
+
+            Click(folderButton);
+            Assert.True(rig.Panel.IsFolderBrowserOpen);
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "Reading…"); // Shown while the disk is read.
+            Assert.False(rig.Button("Use this folder").IsEnabled);
+            StaTestThread.WaitFor(rig.Panel.FolderListing);
+            Assert.Equal(root, rig.Panel.BrowsedFolder);
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == $"{root} · 0 document(s) a meeting can read");
+            Assert.Throws<InvalidOperationException>(() => rig.Named("Open the folder hidden"));
+            ClickAndList(rig.Panel, rig.Named("Open the folder Beta"));
+            ClickAndList(rig.Panel, rig.Named("Up one folder"));
+            ClickAndList(rig.Panel, rig.Named("Open the folder acme_co"));
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == $"{client} · 1 document(s) a meeting can read");
+
+            Click(rig.Button("Use this folder"));
+            Assert.False(rig.Panel.IsFolderBrowserOpen);
+            Assert.Equal("Folder: acme__co", folderButton.Content);
+            Assert.DoesNotContain(root, (string)folderButton.ToolTip); // A tooltip shows in screen shares where Windows can't hide it.
+            Assert.Equal([$"folder {client}"], rig.Calls);
+
+            ClickAndList(rig.Panel, folderButton); // Opens where it was told to, the picked folder or not.
+            for (int level = 0; level < 40 && rig.Panel.BrowsedFolder is not null; level++) ClickAndList(rig.Panel, rig.Named("Up one folder"));
+            Assert.Null(rig.Panel.BrowsedFolder); // Above the drive: the drives and the usual folders.
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "This PC");
+            Assert.False(rig.Button("Use this folder").IsEnabled);
+            Click(rig.Button("Use this folder")); // Nothing to pick up here.
+            Assert.True(rig.Panel.IsFolderBrowserOpen);
+            ClickAndList(rig.Panel, rig.Named($"Open the folder {System.IO.Path.GetPathRoot(root)}"));
+            Assert.Equal(System.IO.Path.GetPathRoot(root), rig.Panel.BrowsedFolder);
+            Click(rig.Button("Cancel"));
+            Assert.False(rig.Panel.IsFolderBrowserOpen);
+            Assert.Single(rig.Calls);
+
+            Click(folderButton);
+            Click(folderButton); // The button closes the list too.
+            Assert.False(rig.Panel.IsFolderBrowserOpen);
+            StaTestThread.WaitFor(rig.Panel.FolderListing);
+            ClickAndList(rig.Panel, folderButton);
+            rig.Panel.ShowSaving(); // The notes are being written: no more picking.
+            Assert.False(rig.Panel.IsFolderBrowserOpen);
+            Assert.False(folderButton.IsEnabled);
+        }
+        finally
+        {
+            rig.Panel.Close();
+            System.IO.Directory.Delete(root, recursive: true);
+        }
+    });
+
+    [Fact]
+    public void Folder_OnlyTheLatestClicksListIsShown_ABigFolderSaysWhatIsLeftOut_AndADoubleClicksSecondPressIsIgnored() => StaTestThread.Run(() =>
+    {
+        string root = System.IO.Directory.CreateTempSubdirectory("clicky-meeting-folder-").FullName;
+        Rig rig = new();
+        try
+        {
+            string big = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "big")).FullName;
+            for (int index = 0; index <= MeetingPanelWindow.MaximumFolderRows + 1; index++)
+                System.IO.Directory.CreateDirectory(System.IO.Path.Combine(big, $"sub {index:000}"));
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "small"));
+            rig.Panel.BrowseStartFolder = root;
+            ClickAndList(rig.Panel, rig.Named("Choose this meeting's documents folder"));
+
+            Button openBig = rig.Named("Open the folder big");
+            Click(rig.Named("Open the folder small"));
+            Task smallListing = rig.Panel.FolderListing;
+            Click(openBig); // Clicked before the first list came back: only this one is shown.
+            StaTestThread.WaitFor(smallListing);
+            StaTestThread.WaitFor(rig.Panel.FolderListing);
+            Assert.Equal(big, rig.Panel.BrowsedFolder);
+            Assert.Equal(MeetingPanelWindow.MaximumFolderRows + 1, Descendants<Button>(rig.Panel).Count(button => AutomationProperties.GetName(button).StartsWith("Open the folder sub") || AutomationProperties.GetName(button) == "Up one folder"));
+            Assert.Contains(Descendants<TextBlock>(rig.Panel), text => text.Text == "… and 2 more");
+
+            Button up = rig.Named("Up one folder");
+            MouseButtonEventArgs press = new(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+            up.RaiseEvent(press);
+            Assert.False(press.Handled); // A single press goes through; ClickCount 2 is the one that is stopped.
+        }
+        finally
+        {
+            rig.Panel.Close();
+            System.IO.Directory.Delete(root, recursive: true);
+        }
+    });
+
+    [Fact]
+    public void Folder_WithNoStartFolder_OpensDocuments_AndAPickWithNothingWiredOnlyShowsOnTheButton() => StaTestThread.Run(() =>
+    {
+        Rig rig = new(folderIsWired: false);
+        try
+        {
+            rig.Panel.BrowseStartFolder = @"C:\clicky-no-such-folder";
+            ClickAndList(rig.Panel, rig.Named("Choose this meeting's documents folder"));
+            Assert.Equal(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), rig.Panel.BrowsedFolder);
+
+            Click(rig.Button("Use this folder"));
+            Assert.StartsWith("Folder: ", (string)rig.Named("Choose this meeting's documents folder").Content);
+            Assert.Empty(rig.Calls);
+
+            rig.Panel.SetFolder(@"C:\"); // A drive has no name of its own: its path is shown.
+            Assert.Equal(@"Folder: C:\", rig.Named("Choose this meeting's documents folder").Content);
+        }
+        finally
+        {
+            rig.Panel.Close();
+        }
+    });
+
+    [Fact]
+    public void FolderChoices_AreEmptyForAFolderThatIsGone_AndTheTopListsTheUsualFoldersThenTheDrives()
+    {
+        Assert.Empty(MeetingPanelWindow.FolderChoices(@"C:\clicky-no-such-folder"));
+
+        IReadOnlyList<(string Label, string Path)> top = MeetingPanelWindow.FolderChoices(null);
+        Assert.Contains(top, choice => choice.Path == Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+        Assert.Contains(top, choice => choice.Label == System.IO.Path.GetPathRoot(Environment.SystemDirectory));
+    }
 
     [Theory]
     [InlineData("short", 10, "short")]

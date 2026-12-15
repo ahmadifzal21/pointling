@@ -395,6 +395,8 @@ public sealed class AiBackendCoverageTests
         Assert.Equal(TimeSpan.Zero, session.IdleTime);
         Assert.True(ClaudeCodeCliChatBackend.IsWornOut(session));
         Assert.Equal("60k input tokens, compacting", ClaudeCodeCliChatBackend.DescribeWhy(session, matchKey, 3));
+        Assert.False(ClaudeCodeCliChatBackend.IsWornOut(session, inputTokenLimit: 150_000)); // A meeting session's own, bigger limit.
+        Assert.Equal("conversation moved on (session 3, request 5)", ClaudeCodeCliChatBackend.DescribeWhy(session, matchKey, 5, inputTokenLimit: 150_000));
 
         using CancellationTokenSource cancellation = new();
         Task<string> unansweredTurn = session.RunTurnAsync("{}\n", TimeSpan.FromSeconds(15), cancellation.Token, null);
