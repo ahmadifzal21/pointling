@@ -1,8 +1,8 @@
 <#
-Runs the Windows tests for a release, then runs any that failed once more, alone.
-A test that fails both times fails the release; one that passes on the retry is named in the log as flaky.
+Runs the Windows tests for a release (release.yml) or a pull request (tests.yml), then runs any that failed once more, alone.
+A test that fails both times fails the run; one that passes on the retry is named in the log as flaky.
 Why: the shared CI runner is slow and busy, and each release run tripped a different timing test (5 Dec 2026),
-while the full suite, with coverage, passes on the owner's PC before every merge.
+while the full suite, with coverage, passes on the owner's PC before every merge, test copy and release (the tag carries the proof).
 #>
 param(
     [string]$Filter = 'Category!=RealDesktop',

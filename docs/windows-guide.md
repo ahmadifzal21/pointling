@@ -504,7 +504,8 @@ the rest of the reply. Long sessions are restarted from a short text history to 
 ```powershell
 cd windows
 dotnet build Clicky.Windows.sln
-dotnet test Clicky.Windows.Tests        # about 500 tests: parsing, pacing, drawing, walkthroughs, sessions, tools
+dotnet test Clicky.Windows.Tests        # every test (about 2,700): parsing, pacing, drawing, walkthroughs, sessions, tools
+pwsh -File test-all.ps1                 # full gate: every test, serial, 100% line + branch coverage; stamped per code version
 ```
 
 - **Drawing preview:** set `CLICKY_DRAWING_PREVIEW=C:\path\preview.png` and run the tests to render every mark kind to a
@@ -512,8 +513,10 @@ dotnet test Clicky.Windows.Tests        # about 500 tests: parsing, pacing, draw
 - **Pointing and speed bench:** set `CLICKY_BENCH=1` to run the opt-in bench over `windows/bench/cases`. It asks each
   backend and model to find known controls and reports hits and timings to `windows/bench/results/`. Real cases can be
   captured with `saveTurns`.
-- **Releases:** pushing a version tag (`git tag v1.2.3; git push origin v1.2.3`) runs `.github/workflows/release.yml`:
-  tests, publish, Velopack pack and upload to the releases repo, from which installed copies update themselves.
+- **Releases:** pushing a version tag made by the full test gate
+  (`pwsh -File windows\test-all.ps1 -Tag 1.2.3 && git push origin v1.2.3`) runs `.github/workflows/release.yml`: a check
+  that the tag carries the gate's pass for exactly this code, tests, publish, Velopack pack and upload to the releases
+  repo, from which installed copies update themselves.
   `pwsh -File windows\publish.ps1 -Installer` packs the same Setup locally into `releases\velopack\`.
 - **Architecture notes for coding agents:** [AGENTS.md](../AGENTS.md) and [windows/archive/PORTING-PLAN.md](../windows/archive/PORTING-PLAN.md).
 
