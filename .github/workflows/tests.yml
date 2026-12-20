@@ -1,0 +1,60 @@
+# Pointling tests: on each pull request into main and each push to main, every Windows test that can run without a real
+# desktop, with one retry, as release.yml's test step does. A runner has no real desktop, so coverage isn't measured
+# here: the 100% gate runs on the owner's PC before every merge, test copy and release. See AGENTS.md.
+name: Tests (Windows)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the run still going; each push to main keeps its own result.
+concurrency:
+  group: windows-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: windows/global.json
+
+      # The tag-message, key and rate logic release.yml relies on; a second, no restore needed.
+      - name: Self-test the test gate script
+        run: ./windows/test-all.ps1 -SelfTest
+
+      - name: Restore
+        run: |
+          dotnet restore windows/Clicky.Windows.sln
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet restore failed.' }
+
+      # Two tests load real models the app normally downloads at first run: Whisper base.en and Silero VAD.
+      # Keep the key in step with .github/scripts/download-test-models.ps1 and release.yml.
+      - name: Cache the models the tests load
+        uses: actions/cache@v6
+        with:
+          path: ~\AppData\Local\Clicky\models
+          key: test-models-whisper-base.en-a03779c8-silero-v6.3
+
+      - name: Download the models the tests load
+        run: ./.github/scripts/download-test-models.ps1
+
+      # Category=RealDesktop tests are skipped; a test that fails is run once more, alone (test-with-one-retry.ps1).
+      - name: Test (every test that can run without a real desktop)
+        run: ./.github/scripts/test-with-one-retry.ps1

@@ -6,15 +6,20 @@ Usage, from anywhere:
   pwsh -File windows/publish.ps1 -Giveaway  # self-contained + Microsoft's C++ runtime, imports checked: publish\<sha>-selfcontained\ + zip
   pwsh -File windows/publish.ps1 -Installer # the same folder, packed as release.yml does: releases\velopack\ (PointlingApp-win-Setup.exe + feed)
   pwsh -File windows/publish.ps1 -Installer -Version 1.2.3-test   # the same at that version (default 0.0.1-local)
+  pwsh -File windows/publish.ps1 -SkipTests -Reason "<owner's words>"   # daily copy only, on the owner's word: no tests, recorded in .git\pointling-test-gate
 
+Every mode first runs test-all.ps1, the full test gate (reused for code that already passed); a red gate builds nothing.
 The daily app runs from windows\publish\<sha>\Pointling.exe. A folder, zip or release that already exists is reused.
 -Installer packs with the vpk tool pinned in windows\.config\dotnet-tools.json, like .github/workflows/release.yml (which
 builds the real releases from a v1.2.3 tag). It is for local testing: running that Setup installs Pointling for this Windows
 user, and that copy then updates itself from the public releases repo.
 -Smoke needs Pointling quit (it is single-instance) and moves the mouse to quit each run from the tray.
 #>
-param([switch]$Smoke, [switch]$Giveaway, [switch]$Installer, [string]$Version = '0.0.1-local')
+param([switch]$Smoke, [switch]$Giveaway, [switch]$Installer, [string]$Version = '0.0.1-local', [switch]$SkipTests, [string]$Reason)
 $ErrorActionPreference = 'Stop'
+# A giveaway or an installer goes to other people, so it is always tested.
+if ($SkipTests -and ($Giveaway -or $Installer)) { throw '-SkipTests is for the daily copy only: -Giveaway and -Installer always run the full test gate.' }
+if ($SkipTests -and -not $Reason.Trim()) { throw "-SkipTests needs -Reason `"<the owner's words>`": skipping the tests is the owner's call only." }
 
 $windowsDir = $PSScriptRoot
 $repoDir = Split-Path $windowsDir
@@ -22,6 +27,14 @@ $repoDir = Split-Path $windowsDir
 $dirty = git -C $repoDir status --porcelain -- windows/Clicky.Windows CREDITS.md LICENSE LICENSE-APACHE NOTICE windows/installer
 if ($dirty) { throw "Commit or stash these first; the publish is named after the commit:`n$($dirty -join "`n")" }
 $sha = (git -C $repoDir rev-parse --short HEAD).Trim()
+# Kept in the shared .git folder, never in the publish folder or zip: both are reused, and a zip goes to other people.
+$gateDir = Join-Path (git -C $repoDir rev-parse --path-format=absolute --git-common-dir) 'pointling-test-gate'
+if ($SkipTests) {
+    Write-Warning "Publishing $sha without tests: $Reason"
+} else {
+    & (Join-Path $windowsDir 'test-all.ps1')
+    Remove-Item (Join-Path $gateDir 'skipped-*.txt') -ErrorAction SilentlyContinue
+}
 # Setup installs this folder, so it must run with nothing else installed: no .NET step, no admin prompt.
 $selfContained = $Giveaway -or $Installer
 $suffix = if ($selfContained) { '-selfcontained' } else { '' }
@@ -41,6 +54,10 @@ if (-not (Test-Path $zipPath)) {
     Compress-Archive -Path (Join-Path $publishDir '*') -DestinationPath $zipPath
     $hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $(Split-Path $zipPath -Leaf)" | Set-Content -Encoding ascii "$zipPath.sha256"
+}
+if ($SkipTests) { # Recorded only once the untested copy exists; test-all.ps1 warns about it until a gated publish.
+    New-Item -ItemType Directory -Force $gateDir | Out-Null
+    "$(Get-Date -Format s) $sha $Reason" | Set-Content (Join-Path $gateDir "skipped-$sha.txt")
 }
 Write-Output "Published $publishDir"
 Write-Output "Rollback zip $zipPath"
