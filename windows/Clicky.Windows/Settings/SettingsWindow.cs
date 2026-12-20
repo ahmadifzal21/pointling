@@ -426,7 +426,9 @@ internal sealed class SettingsWindow : Window
         async void CheckServiceIfNew(ClickyConfiguration configuration)
         {
             if (setting.ServiceProvider is not { } provider || CheckService is not { } checkService) return;
-            if (configuration.Meeting.Transcription.GetService(provider) is not { HasKey: true } service) return;
+            // Never null: a key row's provider is one of ServiceCheck.Providers, and the refresh read this service's key just before.
+            MeetingServiceSettings service = configuration.Meeting.Transcription.GetService(provider)!;
+            if (!service.HasKey) return;
             string signature = ServiceCheck.Signature(provider, service);
             if (ServiceCheck.Result(provider, configuration) is not null)
             {

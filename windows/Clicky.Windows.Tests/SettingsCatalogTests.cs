@@ -108,6 +108,9 @@ public sealed class SettingsCatalogTests
         Assert.Contains("$0.29", meetings.Note!(configuration));
         Setting("service.assemblyAi.meetings").Set(configuration, false); // Not AssemblyAI's job to give back.
         Assert.Equal("deepgram", meetings.Get(configuration));
+        Setting("service.deepgram.dictation").Set(configuration, false); // Its own switch gives the job back to this PC.
+        Assert.Equal(("deepgram", "nemotron"), (configuration.Meeting.Transcription.Provider, configuration.Dictation.SpeechModel));
+        Setting("service.deepgram.dictation").Set(configuration, true);
 
         deepgramKey.Set(configuration, "");
         Assert.Equal(("local", "nemotron"), (configuration.Meeting.Transcription.Provider, configuration.Dictation.SpeechModel));

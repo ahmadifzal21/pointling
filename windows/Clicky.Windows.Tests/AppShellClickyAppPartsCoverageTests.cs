@@ -153,6 +153,31 @@ public sealed class AppShellClickyAppPartsCoverageTests
     });
 
     [Fact]
+    public void AVoiceServicePickedInSettings_IsStartedWithItsKeyFromMeetingTranscription() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        List<(string Provider, MeetingServiceSettings Service)> serviceVoicesStarted = [];
+        using WoofSpeaker woofSpeaker = new(new KokoroLocalSpeakerTests.RecordingFallbackSpeaker(),
+            (_, _) => throw new InvalidOperationException("Woof isn't picked."), () => new KokoroLocalSpeakerTests.FakeWavePlayer(), () => "speakers",
+            ["One moment."], (provider, service, _) =>
+            {
+                serviceVoicesStarted.Add((provider, service));
+                throw new InvalidOperationException("No network in tests."); // Caught by the speaker: Kokoro speaks instead.
+            });
+        List<string> statuses = [];
+        woofSpeaker.StatusChanged += statuses.Add;
+        rig.Parts.TextToSpeechSpeaker = woofSpeaker;
+        ClickyConfiguration deepgramSpeaks = new() { Voice = new VoiceSettings { VoiceService = "deepgram" } };
+        deepgramSpeaks.Meeting.Transcription.Deepgram.ApiKey = "dg-key";
+
+        rig.Parts.ApplyVoiceSettings(deepgramSpeaks);
+
+        // Handed the keys before it prepared: without them it would say the key is missing and never start Deepgram's voice.
+        Assert.Equal([("deepgram", deepgramSpeaks.Meeting.Transcription.Deepgram)], serviceVoicesStarted);
+        Assert.DoesNotContain(statuses, status => status.Contains("needs its key"));
+    });
+
+    [Fact]
     public void SpeakTestLine_SpeaksTheIntroduction_OnlyOnceThereIsASpeaker() => StaTestThread.Run(() =>
     {
         using PartsRig rig = new();
@@ -426,6 +451,37 @@ public sealed class AppShellClickyAppPartsCoverageTests
 
         rig.Parts.StartDictationIfNotListening();
         PumpUntil(() => rig.CreatedCorrectors.Count == 2); // Loaded again when the notepad next opens.
+    });
+
+    [Fact]
+    public void HeldKeyQuestions_ListenWithVoiceSpeechService_AndOnlyAnUnknownDictationModelIsWarnedAbout() => StaTestThread.Run(() =>
+    {
+        using PartsRig rig = new();
+        DictationSpeechToText dictationSpeechToText = new(new RecordingTranscriber());
+        DictationSpeechToText questionSpeechToText = new(new RecordingTranscriber(), use: "question");
+        rig.Parts.DictationSpeechToText = dictationSpeechToText;
+        rig.Parts.QuestionSpeechToText = questionSpeechToText;
+        List<string> dictationProblems = [];
+        List<string> questionProblems = [];
+        dictationSpeechToText.StatusChanged += dictationProblems.Add;
+        questionSpeechToText.StatusChanged += questionProblems.Add;
+        ClickyConfiguration deepgramHearsQuestions = Dictation(shortcut: "ctrl+alt+space", speechModel: "  ");
+        deepgramHearsQuestions.Voice.SpeechService = "deepgram";
+
+        using (ConsoleCapture console = new())
+        {
+            rig.Parts.ApplyDictationSettings(deepgramHearsQuestions);
+            Assert.DoesNotContain("Dictation speechModel", console.Text); // Blank means the default, Nemotron: nothing to warn about.
+        }
+        Assert.Empty(dictationProblems);
+        Assert.Contains("Deepgram needs your Deepgram key to listen", Assert.Single(questionProblems));
+
+        using (ConsoleCapture console = new())
+        {
+            rig.Parts.ApplyDictationSettings(Dictation(shortcut: "ctrl+alt+space", speechModel: "whisper"));
+            Assert.Contains("Dictation speechModel \"whisper\" isn't", console.Text);
+        }
+        Assert.Single(questionProblems); // Questions are back on this PC: nothing more to report.
     });
 
     private static ClickyConfiguration Dictation(string shortcut, string speechModel = "nemotron", bool polish = false, string polishModel = "",

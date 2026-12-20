@@ -57,6 +57,21 @@ public sealed class ClickyConfigurationStoreTests : IDisposable
     }
 
     [Fact]
+    public void NullVoiceServices_InAHandEditedFile_LeaveQuestionsAndTheVoiceOnThisPC()
+    {
+        Directory.CreateDirectory(temporaryTestDirectoryPath);
+        File.WriteAllText(TemporaryConfigurationFilePath, """{ "voice": { "speechService": null, "voiceService": null } }""");
+
+        using ClickyConfigurationStore clickyConfigurationStore = ClickyConfigurationStore.LoadOrCreate(TemporaryConfigurationFilePath);
+
+        ClickyConfiguration loadedConfiguration = clickyConfigurationStore.CurrentConfiguration;
+        Assert.Null(clickyConfigurationStore.ConfigurationLoadErrorMessage);
+        Assert.Null(loadedConfiguration.Voice.SpeechService); // System.Text.Json keeps the null in a non-nullable string.
+        Assert.Equal("", loadedConfiguration.GetServiceFor(ServiceJob.Questions));
+        Assert.Equal("", loadedConfiguration.GetServiceFor(ServiceJob.Voice));
+    }
+
+    [Fact]
     public void MeetingDevices_DefaultToWindowsDefault_AndRoundTripTheirIds()
     {
         Directory.CreateDirectory(temporaryTestDirectoryPath);

@@ -19,7 +19,8 @@ namespace Clicky.Windows.Tests;
 /// <summary>
 /// The history peek as a real window on an STA dispatcher: hover timing, the keyboard path (focus, Up/Down, Esc and giving the
 /// keyboard back), what Narrator reads, Copy, session stepping and live turns. The pointer, the clock, the clipboard and the
-/// focus hand-back are swapped for fakes, so a test run never moves the user's mouse, clipboard or focus.
+/// focus hand-back are swapped for fakes, so a test run never moves the user's mouse, clipboard or focus. The peek sits on a copy of
+/// the main monitor far off every screen, so the user's real pointer can't hover it mid-test.
 /// </summary>
 public sealed class HistoryPeekWindowTests
 {
@@ -41,7 +42,8 @@ public sealed class HistoryPeekWindowTests
         public PeekRig(bool animations = false, string shortcut = "ctrl+alt")
         {
             MatchTheAppsDpiAwareness();
-            Monitors = new DisplayMonitorCatalog();
+            DisplayMonitor offScreenMonitor = OffScreenMainMonitor();
+            Monitors = new DisplayMonitorCatalog(() => [offScreenMonitor]);
             Log = new ConversationLog(folder, () => Clock);
             Window = new HistoryPeekWindow(Monitors, Log, () => shortcut)
             {
@@ -69,7 +71,11 @@ public sealed class HistoryPeekWindowTests
             Window.FollowPointer();
         }
 
-        /// <summary>Rests the pointer in the hot zone until the peek opens.</summary>
+        /// <summary>
+        /// Rests the pointer in the hot zone until the peek opens. Tests that only need the peek open use this, not ShowFromTray:
+        /// a tray-opened peek is the active window and closes when any other app takes the foreground (HandleDeactivated), which
+        /// another process on the PC can do in the middle of a pump.
+        /// </summary>
         public void OpenByHover()
         {
             Cursor = Window.HotZoneCentre;
@@ -93,6 +99,16 @@ public sealed class HistoryPeekWindowTests
             Monitors.Dispose();
             if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         }
+    }
+
+    /// <summary>The real main monitor's size and DPI, moved far off every screen (a real pointer there raised MouseEnter mid-test).</summary>
+    private static DisplayMonitor OffScreenMainMonitor()
+    {
+        using DisplayMonitorCatalog realMonitors = new();
+        DisplayMonitor mainMonitor = realMonitors.Monitors[0];
+        PixelRect Moved(PixelRect rect) => new(rect.Left - mainMonitor.Bounds.Left - 30000, rect.Top - mainMonitor.Bounds.Top - 30000,
+            rect.Right - mainMonitor.Bounds.Left - 30000, rect.Bottom - mainMonitor.Bounds.Top - 30000);
+        return new DisplayMonitor("PEEKTEST", Moved(mainMonitor.Bounds), Moved(mainMonitor.WorkArea), mainMonitor.DpiX, mainMonitor.DpiY, isPrimary: true);
     }
 
     /// <summary>The app is PerMonitorV2 through its manifest; the test host is not, so match it on this thread (physical pixels).</summary>
@@ -374,8 +390,8 @@ public sealed class HistoryPeekWindowTests
         using PeekRig rig = new();
         (_, ConversationTurn asked) = rig.Ask("Where is Save?", "Top **right**.");
         (_, ConversationTurn followUp) = rig.Ask("", "Now click it.");
-        rig.Window.ShowFromTray();
-        Pump(); // Laid out: only a visible element counts as keyboard-focusable.
+        rig.OpenByHover();
+        rig.Window.UpdateLayout(); // Laid out: only a visible element counts as keyboard-focusable.
 
         AutomationPeer peer = UIElementAutomationPeer.CreatePeerForElement(rig.Window.Turns[0]);
         Assert.Equal(AutomationControlType.ListItem, peer.GetAutomationControlType());
@@ -570,7 +586,7 @@ public sealed class HistoryPeekWindowTests
         rig.Window.AddTurn(session, turn);
         Assert.Empty(rig.Window.Turns);
 
-        rig.Window.ShowFromTray();
+        rig.OpenByHover();
         (session, turn) = rig.Ask("q2", "a2");
         rig.Window.AddTurn(session, turn);
         Pump();
@@ -625,8 +641,7 @@ public sealed class HistoryPeekWindowTests
         using PeekRig rig = new();
         string longAnswer = string.Join(" ", Enumerable.Repeat("This answer is long enough to wrap over several lines.", 6));
         for (int index = 0; index < 12; index++) rig.Ask($"question {index}", longAnswer);
-        rig.Window.ShowFromTray();
-        Pump();
+        rig.OpenByHover();
         ScrollViewer scroller = rig.Window.TurnsScroller;
         Assert.True(scroller.ScrollableHeight > 0);
         Assert.Equal(scroller.ScrollableHeight, scroller.VerticalOffset, precision: 0);
