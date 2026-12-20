@@ -253,6 +253,9 @@ public sealed class SettingsWindowTests
         rig.Window.SearchBox.Text = "no such setting";
         Assert.Equal("No setting matches.", rig.Window.PageContent.Children.OfType<TextBlock>().Single().Text);
 
+        rig.Window.SearchBox.Text = "old api"; // Only the moved dictation API settings match, and they are hidden: so is their heading.
+        Assert.Equal(Visibility.Collapsed, rig.Window.PageContent.Children.OfType<TextBlock>().Single(heading => heading.Text == "DICTATION").Visibility);
+
         rig.Window.ShowPage(SettingsCatalog.HistoryPage);
         Assert.Equal("", rig.Window.SearchBox.Text);
         Assert.Equal(["CONVERSATION HISTORY", "LOGS AND RECORDINGS"], rig.Window.PageContent.Children.OfType<TextBlock>().Select(heading => heading.Text));
@@ -332,6 +335,135 @@ public sealed class SettingsWindowTests
             SettingsWindow.CheckService = null;
         }
     });
+
+    [Fact]
+    public void AServiceKey_IsSavedWithEnter_AndCheckAgainAsksTheServiceAfresh()
+    {
+        List<string> checkedProviders = [];
+        TaskCompletionSource<ServiceCheckResult> check = new();
+        Task<ServiceCheckResult> Checker(string provider, ClickyConfiguration configuration, CancellationToken cancellationToken)
+        {
+            checkedProviders.Add(provider);
+            return check.Task;
+        }
+
+        RunWithServiceChecker(Checker, rig =>
+        {
+            rig.Window.ShowPage(SettingsCatalog.ApiKeysPage);
+            const string Id = "Setting.meeting.transcription.deepgram.apiKey";
+            PasswordBox keyBox = rig.Control<PasswordBox>(Id);
+            TextBlock message = rig.Control<TextBlock>(Id + ".Message");
+            ToggleButton speak = rig.Control<ToggleButton>("Setting.service.deepgram.voice");
+
+            keyBox.Password = "dg-key";
+            rig.Press(keyBox, Key.Tab); // Only Enter saves.
+            Assert.Equal("", rig.Store.CurrentConfiguration.Meeting.Transcription.Deepgram.ApiKey);
+            rig.Press(keyBox, Key.Enter);
+            Assert.Equal("dg-key", UserSecret.RevealKey(rig.Store.CurrentConfiguration.Meeting.Transcription.Deepgram.ApiKey, "test"));
+            Assert.Equal("", keyBox.Password);
+            Assert.Equal(["deepgram"], checkedProviders);
+            Assert.Equal("Checking what this key can do…", message.Text);
+
+            rig.Store.UpdateAndSave(configuration => configuration.Voice.KokoroSpeed = 1.1); // A change while the check is out asks nothing more.
+            Assert.Single(checkedProviders);
+            Assert.Equal("Checking what this key can do…", message.Text);
+
+            check.SetResult(new ServiceCheckResult(true, "Works (model nova-3).", false, "No voice on this plan."));
+            rig.PumpDispatcher();
+            Assert.Equal(Visibility.Collapsed, message.Visibility);
+            Assert.False(speak.IsEnabled);
+
+            check = new TaskCompletionSource<ServiceCheckResult>(); // Say the plan has voices now.
+            rig.Click(rig.Control<Button>(Id + ".Check"));
+            Assert.Equal(["deepgram", "deepgram"], checkedProviders); // The remembered result is forgotten, so the same key is tried again.
+            Assert.Equal("Checking what this key can do…", message.Text);
+            check.SetResult(new ServiceCheckResult(true, "Works (model nova-3).", true, "Works."));
+            rig.PumpDispatcher();
+            Assert.True(speak.IsEnabled);
+            Assert.EndsWith("Speaking the replies: Works.", rig.Control<TextBlock>(Id + ".Note").Text);
+        });
+    }
+
+    [Fact]
+    public void AFailedKeyCheck_SaysSoWithoutTheErrorText_AndIsNotRetriedOnEveryChange()
+    {
+        int checkCount = 0;
+        TaskCompletionSource<ServiceCheckResult> check = new();
+        Task<ServiceCheckResult> Checker(string provider, ClickyConfiguration configuration, CancellationToken cancellationToken)
+        {
+            checkCount++;
+            return check.Task;
+        }
+
+        RunWithServiceChecker(Checker, rig =>
+        {
+            rig.Window.ShowPage(SettingsCatalog.ApiKeysPage);
+            const string Id = "Setting.meeting.transcription.assemblyAi.apiKey";
+            TextBlock message = rig.Control<TextBlock>(Id + ".Message");
+            rig.ClipboardText = "as-key";
+            rig.Click(rig.Control<Button>(Id + ".Paste"));
+
+            check.SetException(new HttpRequestException("as-key was refused"));
+            rig.PumpDispatcher();
+            Assert.Equal("Couldn't check the key.", message.Text); // Never the exception text, which could hold the key.
+            Assert.Equal("", rig.Control<TextBlock>(Id + ".Note").Text); // Nothing was found out, so nothing is remembered.
+
+            rig.Store.UpdateAndSave(configuration => configuration.Voice.KokoroSpeed = 1.1);
+            Assert.Equal(1, checkCount);
+            Assert.Equal("Couldn't check the key.", message.Text);
+
+            rig.Press(rig.Control<PasswordBox>(Id), Key.Enter); // The box is empty after the paste saved.
+            rig.Store.UpdateAndSave(configuration => configuration.Voice.KokoroSpeed = 1.2); // A refresh never overwrites a newer message.
+            Assert.Equal(1, checkCount);
+            Assert.Equal("Paste or type a key first.", message.Text);
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReopenedSettings_ShowAKeyCheckStillOut_AndThenHowItEnded(bool checkFinishes)
+    {
+        int checkCount = 0;
+        TaskCompletionSource<ServiceCheckResult> check = new();
+        Task<ServiceCheckResult> Checker(string provider, ClickyConfiguration configuration, CancellationToken cancellationToken)
+        {
+            checkCount++;
+            return check.Task;
+        }
+
+        RunWithServiceChecker(Checker, rig =>
+        {
+            const string Id = "Setting.meeting.transcription.openAiCompatible.apiKey";
+            rig.Window.ShowPage(SettingsCatalog.ApiKeysPage);
+            rig.ClipboardText = "custom-key";
+            rig.Click(rig.Control<Button>(Id + ".Paste"));
+            rig.Window.Close(); // Closed while the key is being tried.
+
+            SettingsWindow reopened = new(rig.Store, null, SettingsCatalog.Create([])) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -32000, Top = -32000 };
+            reopened.Show();
+            try
+            {
+                reopened.ShowPage(SettingsCatalog.ApiKeysPage);
+                TextBlock message = Descendants<TextBlock>(reopened).Single(text => AutomationProperties.GetAutomationId(text) == Id + ".Message");
+                Assert.Equal("Checking what this key can do…", message.Text);
+                Assert.Equal(1, checkCount); // The same key isn't tried twice at once.
+
+                if (checkFinishes) check.SetResult(new ServiceCheckResult(true, "Works (model whisper-1).", true, "Works."));
+                else check.SetException(new HttpRequestException("custom-key was refused"));
+                rig.PumpDispatcher();
+                // The closed window refreshed only itself when its check ended; this one catches up on its next refresh.
+                rig.Store.UpdateAndSave(configuration => configuration.Voice.KokoroSpeed = 1.1);
+
+                Assert.Equal(checkFinishes ? "" : "Couldn't check the key.", message.Text);
+                Assert.Equal(1, checkCount);
+            }
+            finally
+            {
+                reopened.Close();
+            }
+        });
+    }
 
     [Fact]
     public void SaveTurnsUntil_IsShownReadOnly() => RunWithWindow(rig =>
@@ -511,6 +643,20 @@ public sealed class SettingsWindowTests
             using WindowRig rig = new(configurationFileText, apiKeyTester);
             testAction(rig);
         });
+
+    /// <summary>Runs <paramref name="testAction"/> with service keys tried by <paramref name="serviceChecker"/>, never a real service.</summary>
+    private static void RunWithServiceChecker(ServiceChecker serviceChecker, Action<WindowRig> testAction) => RunWithWindow(rig =>
+    {
+        SettingsWindow.CheckService = serviceChecker;
+        try
+        {
+            testAction(rig);
+        }
+        finally
+        {
+            SettingsWindow.CheckService = null;
+        }
+    });
 
     private static void RunWithDialog(string provider, ApiKeyTester? apiKeyTester, Action<WindowRig> testAction) => StaTestThread.Run(() =>
     {

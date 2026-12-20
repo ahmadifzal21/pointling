@@ -614,6 +614,5 @@ internal static class SettingsCatalog
                 ? setting.Kind is SettingKind.Text && !setting.JsonPath.StartsWith(customPath, StringComparison.Ordinal)
                 : setting.Page is VoicePage or DictationPage or MeetingsPage && !SimpleSettings.Contains(setting.JsonPath)
         })];
-        return settings;
     }
 }

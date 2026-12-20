@@ -18,12 +18,13 @@ public sealed class UiaOutlineReaderTests
     public async Task ForegroundWindowSeamRejectsMissingAndChangedWindows()
     {
         ForegroundAppInfo frontApp = new(Environment.ProcessId + 100, "editor", "Editor");
+        UiaReadOperation operation = new("Control outline test"); // Not the app's slot: another test's real read may still hold that.
         Assert.Null(await UiaOutlineReader.ReadAsync(frontApp, () => IntPtr.Zero,
             _ => throw new InvalidOperationException("No window to inspect"),
-            (_, _) => throw new InvalidOperationException("No window to read")));
+            (_, _) => throw new InvalidOperationException("No window to read"), operation));
         Assert.Null(await UiaOutlineReader.ReadAsync(frontApp, () => new IntPtr(7),
             _ => frontApp.ProcessId + 1,
-            (_, _) => throw new InvalidOperationException("Foreground process changed")));
+            (_, _) => throw new InvalidOperationException("Foreground process changed"), operation));
         UiaOutlineSnapshot expected = new("outline", new Dictionary<string, Rect>());
         UiaOutlineSnapshot? actual = await UiaOutlineReader.ReadAsync(frontApp, () => new IntPtr(7),
             _ => frontApp.ProcessId, (windowHandle, actualFrontApp) =>
@@ -31,7 +32,7 @@ public sealed class UiaOutlineReaderTests
                 Assert.Equal(new IntPtr(7), windowHandle);
                 Assert.Same(frontApp, actualFrontApp);
                 return expected;
-            });
+            }, operation);
         Assert.Same(expected, actual);
     }
 

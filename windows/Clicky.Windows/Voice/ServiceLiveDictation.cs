@@ -48,7 +48,7 @@ internal sealed class ServiceLiveDictation : ILiveTranscription
         {
             lock (gate)
             {
-                if (failure is not null || isStopping) return;
+                if (isStopping) return; // Never a second drop: the FinishAsync below ends the stream's retries.
                 failure = reason;
             }
             _ = stream.FinishAsync(TimeSpan.Zero); // No retries: the audio of the gap would be missing from the note.

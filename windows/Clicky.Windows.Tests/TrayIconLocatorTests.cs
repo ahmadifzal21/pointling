@@ -33,7 +33,8 @@ public sealed class TrayIconLocatorTests
     {
         TrayIconLocation where = new(null, ChevronRect);
         int reads = 0;
-        TrayIconLocator locator = new(() => { reads++; return reads == 3 ? throw new InvalidOperationException("Explorer restarting") : where; },
+        bool isExplorerRestarting = false;
+        TrayIconLocator locator = new(() => { reads++; return isExplorerRestarting ? throw new InvalidOperationException("Explorer restarting") : where; },
             TimeSpan.FromMilliseconds(10));
         Assert.Null(locator.Latest); // Not tracking.
         locator.Track(false); // Off while off: nothing to stop.
@@ -41,7 +42,10 @@ public sealed class TrayIconLocatorTests
         locator.Track(true);
         Assert.Equal(where, locator.Latest); // Read at once.
         locator.Track(true); // Already on: no second loop.
-        Assert.True(SpinWait.SpinUntil(() => reads >= 3 && locator.Latest is null, TimeSpan.FromSeconds(5)), "a failed read should give null");
+        // Reads keep failing until the null is seen: a single failed read lasts only one 10 ms interval, which a busy test thread can miss.
+        isExplorerRestarting = true;
+        Assert.True(SpinWait.SpinUntil(() => locator.Latest is null, TimeSpan.FromSeconds(5)), "a failed read should give null");
+        isExplorerRestarting = false;
         where = new TrayIconLocation(FlyoutIcon, null);
         Assert.True(SpinWait.SpinUntil(() => locator.Latest == where, TimeSpan.FromSeconds(5)), "the change was never seen");
 

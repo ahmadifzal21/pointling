@@ -49,11 +49,12 @@ internal static class UiaOutlineReader
     ];
 
     public static Task<UiaOutlineSnapshot?> ReadAsync(ForegroundAppInfo? frontApp) =>
-        ReadAsync(frontApp, GetForegroundWindow, GetWindowProcessId, ReadWindow);
+        ReadAsync(frontApp, GetForegroundWindow, GetWindowProcessId, ReadWindow, ReadOperation);
 
+    /// <param name="operation">The app's one outline slot; tests pass their own, so a real read another test left running can't hold it.</param>
     internal static Task<UiaOutlineSnapshot?> ReadAsync(ForegroundAppInfo? frontApp,
         Func<IntPtr> getForegroundWindow, Func<IntPtr, int> getWindowProcessId,
-        Func<IntPtr, ForegroundAppInfo, UiaOutlineSnapshot?> readWindow)
+        Func<IntPtr, ForegroundAppInfo, UiaOutlineSnapshot?> readWindow, UiaReadOperation operation)
     {
         if (frontApp is null || frontApp.ProcessId == Environment.ProcessId)
             return Task.FromResult<UiaOutlineSnapshot?>(null);
@@ -61,7 +62,7 @@ internal static class UiaOutlineReader
         if (windowHandle == IntPtr.Zero) return Task.FromResult<UiaOutlineSnapshot?>(null);
         int processId = getWindowProcessId(windowHandle);
         if (processId != frontApp.ProcessId) return Task.FromResult<UiaOutlineSnapshot?>(null);
-        return ReadOperation.ReadAsync(() => readWindow(windowHandle, frontApp), CallerBudget);
+        return operation.ReadAsync(() => readWindow(windowHandle, frontApp), CallerBudget);
     }
 
     [ExcludeFromCodeCoverage(Justification = "Opens the real foreground UIA provider; eligibility and snapshot decisions are tested through BuildWindowSnapshot.")]

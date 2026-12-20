@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net.Http;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Meeting;
@@ -14,7 +15,8 @@ namespace Clicky.Windows.Voice;
 internal sealed class DictationSpeechToText(ISpeechToTextTranscriber pushToTalkTranscriber, HttpClient? apiHttpClient = null,
     Func<IMeetingSocket>? createServiceSocket = null, string use = "dictation") : ISpeechToTextTranscriber
 {
-
+    private readonly Func<IMeetingSocket> createServiceSocket = createServiceSocket
+        ?? ([ExcludeFromCodeCoverage(Justification = "Opens a real WebSocket to a paid service; tests pass a scripted socket.")] () => new ClientMeetingSocket());
     private readonly object gate = new();
     private string speechModel = DictationSettings.NemotronSpeechModel;
     private ApiDictationTranscriber? api;
@@ -98,7 +100,7 @@ internal sealed class DictationSpeechToText(ISpeechToTextTranscriber pushToTalkT
                     Console.WriteLine($"Speech to text ({use}): {service.Name} hears this, live ({service.Uri.Host}{service.Uri.AbsolutePath}, model \"{service.Model}\").");
                     return new ServiceLiveDictation(service.Name,
                         new MeetingLiveStream(protocol, service.Uri, protocol.Headers(UserSecret.RevealKey(service.ApiKey, $"the {service.Name} key")),
-                            createServiceSocket ?? (() => new ClientMeetingSocket())),
+                            createServiceSocket),
                         pushToTalkTranscriber.TranscribeAsync, Report);
                 }
                 catch (InvalidOperationException exception) // The key was encrypted on another PC.

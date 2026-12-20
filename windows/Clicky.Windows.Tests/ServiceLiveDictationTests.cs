@@ -149,6 +149,76 @@ public sealed class ServiceLiveDictationTests
     }
 
     [Fact]
+    public void WithoutTheServicesSettings_NemotronHearsTheNote_AndTheMissingKeyIsReported()
+    {
+        using DictationSpeechToText dictation = new(new FakeSpeechToTextTranscriber(_ => Task.FromResult("heard locally")), createServiceSocket: () => new ScriptedSocket());
+        List<string> problems = [];
+        dictation.StatusChanged += problems.Add;
+
+        dictation.Use(new DictationSettings { SpeechModel = "deepgram" }); // No meeting settings at all.
+        Assert.Null(dictation.BeginLiveTranscription());
+        MeetingTranscriptionSettings withoutElevenLabs = new() { ElevenLabs = null! };
+        dictation.Use(new DictationSettings { SpeechModel = "elevenlabs" }, withoutElevenLabs);
+        Assert.Null(dictation.BeginLiveTranscription());
+
+        Assert.Equal(2, problems.Count);
+        Assert.Contains("needs your Deepgram key", problems[0]);
+        Assert.Contains("needs your ElevenLabs key", problems[1]);
+    }
+
+    [Fact]
+    public void AKeyEncryptedOnAnotherPc_LeavesTheNoteToNemotron_AndSaysToPutItInAgain()
+    {
+        (DictationSpeechToText dictation, ScriptedSocket socket, List<string> problems, _) = Rig("elevenlabs", apiKey: UserSecret.KeyPrefix + "AAAA"); // Valid base64 that this PC can't decrypt.
+
+        Assert.Null(dictation.BeginLiveTranscription()); // The fake Nemotron has no live model: the note goes to it at the stop.
+        Assert.Null(socket.Uri); // ElevenLabs was never asked.
+        string problem = Assert.Single(problems);
+        Assert.Contains("the ElevenLabs key was encrypted by another Windows account or PC", problem);
+        Assert.EndsWith("Nemotron hears this note.", problem);
+    }
+
+    [Theory]
+    [InlineData(true, "heard locally")]
+    [InlineData(false, "")]
+    public async Task AServiceThatNeverConnects_LeavesTheNoteToTheLocalModel_UnlessNothingWasSaid(bool somethingWasSaid, string expectedText)
+    {
+        (DictationSpeechToText dictation, ScriptedSocket socket, List<string> problems, List<float[]> heardLocally) = Rig("elevenlabs");
+        using ILiveTranscription live = dictation.BeginLiveTranscription()!;
+
+        live.Append(somethingWasSaid ? LoudSecond : new float[SpeechClip.SampleRateHertz]); // The service never takes the connection.
+
+        Assert.Equal(expectedText, await live.FinishAsync(CancellationToken.None));
+        int[] expectedLocalNoteLengths = somethingWasSaid ? [SpeechClip.SampleRateHertz] : []; // A silent note isn't worth the local model.
+        Assert.Equal(expectedLocalNoteLengths, heardLocally.Select(samples => samples.Length));
+        Assert.Equal(0, socket.SentCount());
+        Assert.Empty(problems); // Nothing dropped mid-note.
+    }
+
+    [Fact]
+    public async Task AServiceThatFailsAfterTheStop_KeepsTheWordsItHeard_AndReportsNothing()
+    {
+        (DictationSpeechToText dictation, ScriptedSocket socket, List<string> problems, List<float[]> heardLocally) = Rig("elevenlabs");
+        using ILiveTranscription live = dictation.BeginLiveTranscription()!;
+        socket.ConnectGate.SetResult();
+        live.Append(LoudSecond);
+        socket.Incoming.Writer.TryWrite(Committed("Hello world."));
+        await Until(() => live.StableWordCount == 2); // Heard before anyone watches the text.
+        List<string> heard = [];
+        live.TextChanged += heard.Add;
+        socket.Incoming.Writer.TryWrite(Partial("and more"));
+        await Until(() => heard.Count == 1);
+        Assert.Equal("Hello world. and more", heard[0]); // A late watcher still gets the whole note so far.
+
+        Task<string> finishing = live.FinishAsync(CancellationToken.None);
+        socket.Incoming.Writer.TryWrite("""{"message_type":"quota_exceeded","error":"out of credit"}""");
+
+        Assert.Equal("Hello world. and more", await finishing);
+        Assert.Empty(problems); // The note had already stopped: no "stopped listening".
+        Assert.Empty(heardLocally);
+    }
+
+    [Fact]
     public void WordsTheServiceMayStillRewrite_WaitForAPause_BeforeTheyAreCorrected()
     {
         DictationTranscript transcript = new();
@@ -165,6 +235,13 @@ public sealed class ServiceLiveDictationTests
     private sealed class AnsweringServer(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(respond(request));
+    }
+
+    /// <summary>Takes the request and never answers, until the caller gives up.</summary>
+    private sealed class SilentServer : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            new TaskCompletionSource<HttpResponseMessage>().Task.WaitAsync(cancellationToken);
     }
 
     private static ClickyConfiguration WithKey(string provider)
@@ -244,5 +321,63 @@ public sealed class ServiceLiveDictationTests
         Assert.True(Settings.ServiceCheck.Offers(custom, "openai-compatible", ServiceJob.Voice)); // A changed model is unknown again.
         Settings.ServiceCheck.Forget("openai-compatible", custom);
         Assert.False(Settings.ServiceCheck.Offers(new ClickyConfiguration(), "elevenlabs", ServiceJob.Questions)); // No key, no offer.
+    }
+
+    [Fact]
+    public void AServiceWithNoVoice_IsNeverOfferedToSpeak_AndTheModelOnThisPc_IsNotAKeyService()
+    {
+        ClickyConfiguration assemblyAiKey = WithKey("assemblyai");
+
+        Assert.True(Settings.ServiceCheck.Offers(assemblyAiKey, "assemblyai", ServiceJob.Questions)); // Not checked yet: offered to listen.
+        Assert.False(Settings.ServiceCheck.Offers(assemblyAiKey, "assemblyai", ServiceJob.Voice)); // A key doesn't give AssemblyAI a voice.
+        Assert.False(Settings.ServiceCheck.Offers(assemblyAiKey, MeetingTranscriptionSettings.LocalProvider, ServiceJob.Questions));
+    }
+
+    [Fact]
+    public async Task AKeyTurnedDownWhileConnecting_IsReportedWithTheServicesReason()
+    {
+        const string turnedDown = "streaming.assemblyai.com turned the key down (HTTP 401)";
+        ScriptedSocket refusing = new();
+        refusing.ConnectGate.SetException(new ApiKeyRejectedException(turnedDown));
+
+        Settings.ServiceCheckResult refused = await Settings.ServiceCheck.CheckAsync("assemblyai", WithKey("assemblyai"), CancellationToken.None, () => refusing);
+
+        Assert.Equal((false, turnedDown, false, "AssemblyAI has no voice."), (refused.CanListen, refused.ListenNote, refused.CanSpeak, refused.SpeakNote));
+    }
+
+    [Fact]
+    public async Task AServiceOnItsDefaultModel_SaysJustWorks_AndAVoiceThatNeverAnswers_IsNoAnswerInTime()
+    {
+        TimeSpan refusalWait = Settings.ServiceCheck.RefusalWait;
+        Settings.ServiceCheck.RefusalWait = TimeSpan.FromMilliseconds(150);
+        try
+        {
+            ClickyConfiguration defaultModel = WithKey("deepgram");
+            defaultModel.Meeting.Transcription.Deepgram.Model = ""; // Empty: Deepgram picks its own model.
+            ScriptedSocket listening = new();
+            listening.ConnectGate.SetResult();
+            using HttpClient silentVoice = new(new SilentServer()) { Timeout = TimeSpan.FromMilliseconds(100) };
+
+            Settings.ServiceCheckResult result = await Settings.ServiceCheck.CheckAsync("deepgram", defaultModel, CancellationToken.None, () => listening, silentVoice);
+
+            Assert.Equal((true, "Works.", false, "No answer in time."), (result.CanListen, result.ListenNote, result.CanSpeak, result.SpeakNote));
+            Assert.DoesNotContain("model=", listening.Uri!.Query); // No model was asked for.
+        }
+        finally
+        {
+            Settings.ServiceCheck.RefusalWait = refusalWait;
+        }
+    }
+
+    [Fact]
+    public async Task CalledLikeTheApp_WithNoSocketGiven_TheRealSocketIsTried_AndItsFailureIsTheNote()
+    {
+        ClickyConfiguration onThisPc = WithKey("assemblyai");
+        onThisPc.Meeting.Transcription.AssemblyAi.BaseUrl = "https://127.0.0.1:0"; // Port 0 of this PC: the real socket fails at once and nothing leaves the PC.
+
+        Settings.ServiceCheckResult result = await Settings.ServiceCheck.CheckAsync("assemblyai", onThisPc, CancellationToken.None);
+
+        // The real ClientWebSocket's own failure: a factory that threw would wait out ConnectWait ("didn't answer"), and a null socket would fail with "Object reference".
+        Assert.Equal((false, "couldn't connect (Unable to connect to the remote server)"), (result.CanListen, result.ListenNote));
     }
 }

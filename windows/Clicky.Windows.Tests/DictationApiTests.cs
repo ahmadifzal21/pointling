@@ -155,6 +155,28 @@ public sealed class DictationApiTests : IDisposable
     }
 
     [Fact]
+    public async Task TheCustomApiUnderApiKeys_HearsTheNote_WithTheDictationLanguageAndPrompt()
+    {
+        FakeServer server = new((_, _) => Json(HttpStatusCode.OK, """{"text":"from the custom api"}"""));
+        using DictationSpeechToText dictation = new(new FakeSpeechToTextTranscriber(_ => Task.FromResult("nemotron")), apiHttpClient: new HttpClient(server));
+        MeetingTranscriptionSettings meeting = new();
+        meeting.OpenAiCompatible.BaseUrl = "https://speech.example.com/v1";
+        meeting.OpenAiCompatible.Model = "whisper-custom";
+        meeting.OpenAiCompatible.ApiKey = "sk-custom";
+        dictation.Use(Picked("api", new DictationApiSettings { Language = "de", Prompt = "Pointling, Juno" }), meeting);
+
+        Assert.Null(dictation.BeginLiveTranscription());
+        Assert.Contains("speech.example.com", dictation.ListeningNotice);
+        Assert.Equal("from the custom api", await dictation.TranscribeAsync(new float[1600], CancellationToken.None));
+
+        (HttpRequestMessage request, string body) = Assert.Single(server.Requests);
+        Assert.Equal("https://speech.example.com/v1/audio/transcriptions", request.RequestUri!.ToString());
+        Assert.Equal("Bearer sk-custom", request.Headers.Authorization!.ToString());
+        foreach (string field in new[] { "whisper-custom", "name=language\r\n\r\nde\r\n", "Pointling, Juno" })
+            Assert.Contains(field, body);
+    }
+
+    [Fact]
     public async Task ApiFailing_MeansNemotronHearsTheSameAudio_AndSaysWhy()
     {
         FakeServer server = new((_, _) => Json(HttpStatusCode.Unauthorized, "{}"));
