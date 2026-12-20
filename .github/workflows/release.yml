@@ -88,7 +88,7 @@ jobs:
       - name: Download the models the tests load
         run: ./.github/scripts/download-test-models.ps1
 
-      # The 100% coverage gate runs on the owner's PC before every merge, test copy and release (AGENTS.md); the tag
+      # The 100% coverage gate runs on the owner's PC before every test copy and release (AGENTS.md); the tag
       # carries the proof (checked above). A runner has no real desktop: Windows Graphics Capture and big-monitor window
       # placement can't run there, so those tests (Category=RealDesktop) are skipped and coverage isn't enforced here.
       # Every other test must pass before anything ships.

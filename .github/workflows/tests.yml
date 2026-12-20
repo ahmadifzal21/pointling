@@ -1,6 +1,7 @@
 # Pointling tests: on each pull request into main and each push to main, every Windows test that can run without a real
 # desktop, with one retry, as release.yml's test step does. A runner has no real desktop, so coverage isn't measured
-# here: the 100% gate runs on the owner's PC before every merge, test copy and release. See AGENTS.md.
+# here: on the owner's PC, test-affected.ps1 checks each pull request's changed lines before it merges, and the 100% gate
+# runs before every test copy and release. See AGENTS.md.
 name: Tests (Windows)
 
 on:
@@ -38,6 +39,13 @@ jobs:
       # The tag-message, key and rate logic release.yml relies on; a second, no restore needed.
       - name: Self-test the test gate script
         run: ./windows/test-all.ps1 -SelfTest
+
+      # The test picker and the per-change check (test-affected.ps1): their parsing and picking rules, no build needed.
+      - name: Self-test the test picker and the per-change check
+        run: |
+          python windows/select_tests.py --selftest
+          if ($LASTEXITCODE -ne 0) { throw 'select_tests.py --selftest failed.' }
+          ./windows/test-affected.ps1 -SelfTest
 
       - name: Restore
         run: |
