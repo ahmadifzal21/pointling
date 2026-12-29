@@ -505,6 +505,7 @@ the rest of the reply. Long sessions are restarted from a short text history to 
 cd windows
 dotnet build Clicky.Windows.sln
 dotnet test Clicky.Windows.Tests        # every test (about 2,700): parsing, pacing, drawing, walkthroughs, sessions, tools
+pwsh -File test-affected.ps1            # each change (needs Python 3.10+ and git): the tests it reaches, then every changed line, branch and file covered
 pwsh -File test-all.ps1                 # full gate: every test, serial, 100% line + branch coverage; stamped per code version
 ```
 
